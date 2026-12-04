@@ -50,8 +50,12 @@ import {
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
 import { formatBytes } from "@/lib/format";
-import { downloadTrackForOffline, resolvePlayableAudio } from "@/lib/offline";
-import type { RepeatMode, Track } from "@/lib/types";
+import {
+  downloadTrackForOffline,
+  prefetchStreamUrl,
+  resolvePlayableAudio,
+} from "@/lib/offline";
+import type { RepeatMode, SaavnQuality, Track } from "@/lib/types";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 type TabId = "discover" | "downloads" | "likes" | "playlists";
@@ -102,8 +106,12 @@ export default function PulseApp() {
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const preloadCleanupRef = useRef<(() => void) | null>(null);
+  const playTapTimeRef = useRef<number | null>(null);
+  const sessionRestoredRef = useRef<boolean>(false);
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const playReqSeqRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
   const searchControllerRef = useRef<AbortController | null>(null);
@@ -117,6 +125,7 @@ export default function PulseApp() {
   const [duration, setDuration] = useState(0);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
+  const [saavnQuality, setSaavnQuality] = useState<SaavnQuality>("160kbps");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
 
@@ -317,6 +326,9 @@ export default function PulseApp() {
       if (!track || !audio) return;
 
       const reqId = ++playReqSeqRef.current;
+      if (playTapTimeRef.current === null) {
+        playTapTimeRef.current = performance.now();
+      }
       setIsLoadingTrack(true);
       setCurrentTime(0);
       setDuration(track.duration || 0);
@@ -328,7 +340,7 @@ export default function PulseApp() {
 
       try {
         setYtEmbedTrack(null);
-        const resolved = await resolvePlayableAudio(track);
+        const resolved = await resolvePlayableAudio(track, saavnQuality);
         if (reqId !== playReqSeqRef.current) {
           resolved.cleanup();
           return;
@@ -359,16 +371,18 @@ export default function PulseApp() {
         }
       }
     },
-    [showToast]
+    [saavnQuality, showToast]
   );
 
-  // Play single track (and fetch Spotify-style related auto-queue when online)
+  // Play single track (optimistic mini-player + background radio fetch)
   const playTrackWithRadio = useCallback(
     async (track: Track) => {
+      playTapTimeRef.current = performance.now();
       unlockAudio();
       const initialQueue = [track];
       setQueue(initialQueue);
       setQueueIndex(0);
+      setIsLoadingTrack(true);
       await loadAndPlayIndex(initialQueue, 0);
 
       // Populate related tracks in the background if online
@@ -400,12 +414,42 @@ export default function PulseApp() {
   const playTrackList = useCallback(
     async (tracks: Track[], startIndex = 0) => {
       if (tracks.length === 0) return;
+      playTapTimeRef.current = performance.now();
       unlockAudio();
       setQueue(tracks);
       setQueueIndex(startIndex);
+      setIsLoadingTrack(true);
       await loadAndPlayIndex(tracks, startIndex);
     },
     [loadAndPlayIndex, unlockAudio]
+  );
+
+  const handlePlayNext = useCallback(
+    (track: Track) => {
+      if (queue.length === 0 || queueIndex < 0) {
+        playTrackWithRadio(track);
+        return;
+      }
+      setQueue((prev) => {
+        const next = [...prev];
+        next.splice(queueIndex + 1, 0, track);
+        return next;
+      });
+      showToast(`Playing "${track.title}" next`);
+    },
+    [playTrackWithRadio, queue.length, queueIndex, showToast]
+  );
+
+  const handleAddToQueue = useCallback(
+    (track: Track) => {
+      if (queue.length === 0 || queueIndex < 0) {
+        playTrackWithRadio(track);
+        return;
+      }
+      setQueue((prev) => [...prev, track]);
+      showToast(`Added "${track.title}" to queue`);
+    },
+    [playTrackWithRadio, queue.length, queueIndex, showToast]
   );
 
   const sendYtCommand = useCallback((func: string, args: unknown[] = []) => {
@@ -551,6 +595,18 @@ export default function PulseApp() {
       }
     };
     const onPlay = () => setIsPlaying(true);
+    const onPlaying = () => {
+      if (playTapTimeRef.current !== null) {
+        const elapsed = performance.now() - playTapTimeRef.current;
+        const active = currentTrackRef.current;
+        console.log(
+          `[Pulse] Tap -> first audio (${active?.source ?? "unknown"}, ${
+            audio.src.startsWith("blob:") ? "offline" : "network"
+          }): ${elapsed.toFixed(0)} ms`
+        );
+        playTapTimeRef.current = null;
+      }
+    };
     const onPause = () => setIsPlaying(false);
     const onEnded = () => handleNext();
     const onError = () => {
@@ -569,6 +625,7 @@ export default function PulseApp() {
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("play", onPlay);
+    audio.addEventListener("playing", onPlaying);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("error", onError);
@@ -577,16 +634,115 @@ export default function PulseApp() {
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("playing", onPlaying);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);
     };
   }, [handleNext, showToast]);
 
+  // Preload the next track in the queue (blob URL if downloaded, or stream URL + hidden audio)
+  useEffect(() => {
+    if (preloadCleanupRef.current) {
+      preloadCleanupRef.current();
+      preloadCleanupRef.current = null;
+    }
+    const nextIdx = queueIndex + 1;
+    const nextTrack =
+      nextIdx >= 0 && nextIdx < queue.length ? queue[nextIdx] : null;
+    const preloader = preloadAudioRef.current;
+    if (!nextTrack || !preloader) return;
+
+    let cancelled = false;
+    resolvePlayableAudio(nextTrack, saavnQuality)
+      .then((resolved) => {
+        if (cancelled) {
+          resolved.cleanup();
+          return;
+        }
+        preloadCleanupRef.current = resolved.cleanup;
+        preloader.src = resolved.url;
+        preloader.load();
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [queue, queueIndex, saavnQuality]);
+
+  // Restore last playback session paused on app open
+  useEffect(() => {
+    let cancelled = false;
+    db.playbackSession
+      .get("last")
+      .then(async (session) => {
+        if (cancelled || !session || session.queue.length === 0) {
+          sessionRestoredRef.current = true;
+          return;
+        }
+        setQueue(session.queue);
+        setQueueIndex(session.queueIndex);
+        setShuffle(session.shuffle);
+        setRepeatMode(session.repeatMode);
+        setSaavnQuality(session.saavnQuality || "160kbps");
+        setCurrentTime(session.position || 0);
+
+        const track = session.queue[session.queueIndex];
+        const audio = audioRef.current;
+        if (track && audio) {
+          try {
+            const resolved = await resolvePlayableAudio(
+              track,
+              session.saavnQuality || "160kbps"
+            );
+            if (cancelled) {
+              resolved.cleanup();
+              return;
+            }
+            cleanupRef.current = resolved.cleanup;
+            setIsOfflinePlayback(resolved.isOffline);
+            audio.src = resolved.url;
+            audio.currentTime = session.position || 0;
+          } catch {
+            // Ignore restore audio error
+          }
+        }
+        sessionRestoredRef.current = true;
+      })
+      .catch(() => {
+        sessionRestoredRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist playback session to IndexedDB (debounced)
+  useEffect(() => {
+    if (!sessionRestoredRef.current) return;
+    const timer = setTimeout(() => {
+      db.playbackSession
+        .put({
+          key: "last",
+          queue,
+          queueIndex,
+          position: currentTime,
+          shuffle,
+          repeatMode,
+          saavnQuality,
+          updatedAt: Date.now(),
+        })
+        .catch(() => {});
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [queue, queueIndex, currentTime, shuffle, repeatMode, saavnQuality]);
+
   // Cleanup object URLs on unmount
   useEffect(() => {
     return () => {
       if (cleanupRef.current) cleanupRef.current();
+      if (preloadCleanupRef.current) preloadCleanupRef.current();
     };
   }, []);
 
@@ -834,8 +990,9 @@ export default function PulseApp() {
 
   return (
     <div className="min-h-dvh bg-white text-zinc-900 flex flex-col">
-      {/* Hidden native audio element */}
-      <audio ref={audioRef} playsInline preload="metadata" />
+      {/* Hidden native audio elements (primary + preloader) */}
+      <audio ref={audioRef} playsInline preload="auto" />
+      <audio ref={preloadAudioRef} playsInline preload="auto" className="hidden" />
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-100 bg-white/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
@@ -1078,6 +1235,13 @@ export default function PulseApp() {
                     isDownloaded={offlineIdSet.has(track.id)}
                     downloadProgress={downloadProgress[track.id]}
                     onPlay={playTrackWithRadio}
+                    onPointerDown={(t) => {
+                      if (t.source === "youtube") {
+                        prefetchStreamUrl(t, saavnQuality);
+                      }
+                    }}
+                    onPlayNext={handlePlayNext}
+                    onAddToQueue={handleAddToQueue}
                     onToggleLike={handleToggleLike}
                     onDownload={handleDownloadTrack}
                     onAddToPlaylist={setPickerTrack}
@@ -1557,6 +1721,8 @@ export default function PulseApp() {
       <AccountModal
         open={accountOpen}
         user={user}
+        saavnQuality={saavnQuality}
+        onChangeSaavnQuality={setSaavnQuality}
         onClose={() => setAccountOpen(false)}
       />
 

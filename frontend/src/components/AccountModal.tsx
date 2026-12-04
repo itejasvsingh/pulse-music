@@ -10,13 +10,23 @@ import {
   signUpEmail,
 } from "@/lib/firebase";
 
+import type { SaavnQuality } from "@/lib/types";
+
 interface AccountModalProps {
   open: boolean;
   user: User | null;
+  saavnQuality: SaavnQuality;
+  onChangeSaavnQuality: (q: SaavnQuality) => void;
   onClose: () => void;
 }
 
-export function AccountModal({ open, user, onClose }: AccountModalProps) {
+export function AccountModal({
+  open,
+  user,
+  saavnQuality,
+  onChangeSaavnQuality,
+  onClose,
+}: AccountModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -189,6 +199,33 @@ export function AccountModal({ open, user, onClose }: AccountModalProps) {
             </button>
           </form>
         )}
+
+        <div className="mt-4 pt-4 border-t border-zinc-100 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-zinc-800">
+              Saavn Audio Quality
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              160kbps starts faster on mobile
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl bg-zinc-100 p-1">
+            {(["160kbps", "320kbps"] as const).map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => onChangeSaavnQuality(q)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  saavnQuality === q
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                {q === "160kbps" ? "160k" : "320k"}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

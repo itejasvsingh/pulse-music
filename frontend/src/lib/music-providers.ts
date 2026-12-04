@@ -57,13 +57,23 @@ function pickSaavnImage(image: SaavnSong["image"]): string {
   return "";
 }
 
-function pickSaavnDownloadUrl(urls: SaavnSong["downloadUrl"]): string | undefined {
+function pickSaavnDownloadUrl(
+  urls: SaavnSong["downloadUrl"],
+  preferredQuality: "160kbps" | "320kbps" = "160kbps"
+): string | undefined {
   if (!Array.isArray(urls) || urls.length === 0) return undefined;
-  const preferred =
-    urls.find((u) => u.quality === "320kbps") ??
-    urls.find((u) => u.quality === "160kbps") ??
-    urls[urls.length - 1];
-  return preferred?.url;
+  if (preferredQuality === "160kbps") {
+    return (
+      urls.find((u) => u.quality === "160kbps")?.url ??
+      urls.find((u) => u.quality === "320kbps")?.url ??
+      urls[urls.length - 1]?.url
+    );
+  }
+  return (
+    urls.find((u) => u.quality === "320kbps")?.url ??
+    urls.find((u) => u.quality === "160kbps")?.url ??
+    urls[urls.length - 1]?.url
+  );
 }
 
 function mapSaavnSong(song: SaavnSong): Track | null {
@@ -79,6 +89,9 @@ function mapSaavnSong(song: SaavnSong): Track | null {
   const album = decodeHtml(song.album?.name || "Single");
   const duration = Number(song.duration) || 0;
 
+  const streamUrl160 = pickSaavnDownloadUrl(song.downloadUrl, "160kbps");
+  const streamUrl320 = pickSaavnDownloadUrl(song.downloadUrl, "320kbps");
+
   return {
     id: song.id,
     source: "saavn",
@@ -87,7 +100,9 @@ function mapSaavnSong(song: SaavnSong): Track | null {
     album,
     image: pickSaavnImage(song.image),
     duration,
-    streamUrl: pickSaavnDownloadUrl(song.downloadUrl),
+    streamUrl: streamUrl160 ?? streamUrl320,
+    streamUrl160,
+    streamUrl320,
   };
 }
 
@@ -108,7 +123,10 @@ export async function searchSaavn(query: string, limit = 20): Promise<Track[]> {
   return results.map(mapSaavnSong).filter((t): t is Track => t !== null);
 }
 
-export async function getSaavnStream(id: string): Promise<string> {
+export async function getSaavnStream(
+  id: string,
+  quality: "160kbps" | "320kbps" = "160kbps"
+): Promise<string> {
   const res = await fetch(`${SAAVN_BASE}/songs/${encodeURIComponent(id)}`, {
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(8000),
@@ -121,7 +139,7 @@ export async function getSaavnStream(id: string): Promise<string> {
   const song: SaavnSong | undefined = Array.isArray(json?.data)
     ? json.data[0]
     : json?.data;
-  const url = pickSaavnDownloadUrl(song?.downloadUrl);
+  const url = pickSaavnDownloadUrl(song?.downloadUrl, quality);
   if (!url) {
     throw new Error("No playable Saavn audio URL found");
   }

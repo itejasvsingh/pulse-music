@@ -1,5 +1,5 @@
 import { db } from "./db";
-import type { Track } from "./types";
+import type { SaavnQuality, Track } from "./types";
 
 export interface ResolvedAudio {
   url: string;
@@ -8,11 +8,85 @@ export interface ResolvedAudio {
   cleanup: () => void;
 }
 
+const CLIENT_STREAM_TTL_MS = 25 * 60 * 1000;
+const clientStreamCache = new Map<
+  string,
+  { url: string; expiresAt: number }
+>();
+const inflightStreamRequests = new Map<string, Promise<string>>();
+
+function getCachedClientStream(key: string): string | null {
+  const entry = clientStreamCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    clientStreamCache.delete(key);
+    return null;
+  }
+  return entry.url;
+}
+
+async function fetchStreamUrlCached(
+  track: Track,
+  quality: SaavnQuality
+): Promise<string> {
+  if (track.source === "saavn") {
+    const direct =
+      quality === "320kbps"
+        ? track.streamUrl320 || track.streamUrl
+        : track.streamUrl160 || track.streamUrl;
+    if (direct) return direct;
+  }
+
+  const key = `${track.source}:${track.id}:${track.source === "saavn" ? quality : "default"}`;
+  const cached = getCachedClientStream(key);
+  if (cached) return cached;
+
+  const existing = inflightStreamRequests.get(key);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const res = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error || "Failed to fetch stream URL");
+    }
+    const data = (await res.json()) as { url: string };
+    if (!data.url) {
+      throw new Error("Stream URL was empty");
+    }
+    clientStreamCache.set(key, {
+      url: data.url,
+      expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
+    });
+    return data.url;
+  })();
+
+  inflightStreamRequests.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightStreamRequests.delete(key);
+  }
+}
+
+export function prefetchStreamUrl(
+  track: Track,
+  quality: SaavnQuality = "160kbps"
+): void {
+  if (track.source === "saavn" && (track.streamUrl160 || track.streamUrl)) {
+    return;
+  }
+  fetchStreamUrlCached(track, quality).catch(() => {});
+}
+
 /**
  * Offline-first audio resolver: checks IndexedDB before touching the network.
  */
 export async function resolvePlayableAudio(
-  track: Track
+  track: Track,
+  quality: SaavnQuality = "160kbps"
 ): Promise<ResolvedAudio> {
   const offline = await db.offlineDownloads.get(track.id);
   if (offline?.audioBlob) {
@@ -31,28 +105,9 @@ export async function resolvePlayableAudio(
     };
   }
 
-  if (track.source === "saavn" && track.streamUrl) {
-    return {
-      url: track.streamUrl,
-      isOffline: false,
-      cleanup: () => {},
-    };
-  }
-
-  const res = await fetch(
-    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error || "Failed to fetch stream URL");
-  }
-  const data = (await res.json()) as { url: string };
-  if (!data.url) {
-    throw new Error("Stream URL was empty");
-  }
-
+  const url = await fetchStreamUrlCached(track, quality);
   return {
-    url: data.url,
+    url,
     isOffline: false,
     cleanup: () => {},
   };

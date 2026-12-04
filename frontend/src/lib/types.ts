@@ -1,4 +1,5 @@
 export type TrackSource = "saavn" | "youtube";
+export type SaavnQuality = "160kbps" | "320kbps";
 
 export interface Track {
   id: string;
@@ -9,6 +10,8 @@ export interface Track {
   image: string;
   duration: number; // seconds
   streamUrl?: string;
+  streamUrl160?: string;
+  streamUrl320?: string;
 }
 
 export type RepeatMode = "off" | "all" | "one";

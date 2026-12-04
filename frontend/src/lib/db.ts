@@ -45,11 +45,23 @@ export interface OfflineDownloadRecord {
   downloadedAt: number;
 }
 
+export interface PlaybackSessionRecord {
+  key: string; // "last"
+  queue: Track[];
+  queueIndex: number;
+  position: number;
+  shuffle: boolean;
+  repeatMode: "off" | "all" | "one";
+  saavnQuality: "160kbps" | "320kbps";
+  updatedAt: number;
+}
+
 class PulseDatabase extends Dexie {
   likedTracks!: Table<LikedTrackRecord, string>;
   playlists!: Table<PlaylistRecord, number>;
   playlistTracks!: Table<PlaylistTrackRecord, number>;
   offlineDownloads!: Table<OfflineDownloadRecord, string>;
+  playbackSession!: Table<PlaybackSessionRecord, string>;
 
   constructor() {
     super("pulse_music_db");
@@ -58,6 +70,13 @@ class PulseDatabase extends Dexie {
       playlists: "++id, name, createdAt",
       playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
       offlineDownloads: "id, source, downloadedAt",
+    });
+    this.version(2).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      playbackSession: "key, updatedAt",
     });
   }
 }

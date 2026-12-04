@@ -4,11 +4,15 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   Heart,
+  ListEnd,
   ListPlus,
+  ListStart,
   Loader2,
+  MoreVertical,
   Music2,
   Trash2,
 } from "lucide-react";
+import { useState } from "react";
 import { formatDuration } from "@/lib/format";
 import type { Track } from "@/lib/types";
 
@@ -20,6 +24,9 @@ interface TrackRowProps {
   isDownloaded: boolean;
   downloadProgress?: number; // 0..100 when downloading
   onPlay: (track: Track) => void;
+  onPointerDown?: (track: Track) => void;
+  onPlayNext?: (track: Track) => void;
+  onAddToQueue?: (track: Track) => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
@@ -34,17 +41,21 @@ export function TrackRow({
   isDownloaded,
   downloadProgress,
   onPlay,
+  onPointerDown,
+  onPlayNext,
+  onAddToQueue,
   onToggleLike,
   onDownload,
   onAddToPlaylist,
   onRemove,
 }: TrackRowProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
 
   return (
     <div
-      className={`group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
+      className={`relative group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
         isActive
           ? "bg-zinc-100 ring-1 ring-zinc-200"
           : "hover:bg-zinc-50 active:bg-zinc-100"
@@ -53,6 +64,7 @@ export function TrackRow({
       {/* Tap artwork + info to play */}
       <button
         type="button"
+        onPointerDown={() => onPointerDown?.(track)}
         onClick={() => onPlay(track)}
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
@@ -146,6 +158,55 @@ export function TrackRow({
             <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700" />
           )}
         </button>
+
+        {(onPlayNext || onAddToQueue) && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="More track options"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+            >
+              <MoreVertical className="h-4 w-4" />
+            </button>
+            {menuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg">
+                  {onPlayNext && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlayNext(track);
+                        setMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                    >
+                      <ListStart className="h-3.5 w-3.5" />
+                      Play next
+                    </button>
+                  )}
+                  {onAddToQueue && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddToQueue(track);
+                        setMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                    >
+                      <ListEnd className="h-3.5 w-3.5" />
+                      Add to queue
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {onRemove && (
           <button
