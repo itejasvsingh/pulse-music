@@ -39,9 +39,15 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const upstreamHeaders: HeadersInit = {
-    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+  const upstreamHeaders: Record<string, string> = {
+    "User-Agent":
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
   };
+  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "");
+  const secret = process.env.PULSE_API_SECRET || "";
+  if (backendUrl && secret && parsed.toString().startsWith(backendUrl)) {
+    upstreamHeaders["X-Pulse-Secret"] = secret;
+  }
   const rangeHeader = request.headers.get("range");
   if (rangeHeader) {
     upstreamHeaders["Range"] = rangeHeader;

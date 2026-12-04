@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  findStrictSaavnMatch,
   getSaavnStream,
   getYouTubeStream,
-  searchSaavn,
 } from "@/lib/music-providers";
 
 interface CachedStream {
@@ -44,6 +44,7 @@ export async function GET(request: NextRequest) {
     searchParams.get("quality") === "320kbps" ? "320kbps" : "160kbps";
   const title = searchParams.get("title")?.trim() ?? "";
   const artist = searchParams.get("artist")?.trim() ?? "";
+  const duration = Number(searchParams.get("duration")) || 0;
 
   if (!id) {
     return NextResponse.json({ error: "Missing 'id'" }, { status: 400 });
@@ -68,24 +69,21 @@ export async function GET(request: NextRequest) {
         setCached(cacheKey, url, "youtube");
         return NextResponse.json({ id, source, url, cached: false });
       } catch (ytErr) {
-        // Fallback: try matching the song on Saavn for native <audio> playback
-        const query = [title, artist].filter(Boolean).join(" ").trim();
-        if (query) {
+        // Strict Saavn fallback: only use if title, artist & duration (±5s) closely match
+        if (title) {
           try {
-            const matches = await searchSaavn(query, 3);
-            const best = matches.find(
-              (m) => Boolean(m.streamUrl160 || m.streamUrl)
+            const matchedUrl = await findStrictSaavnMatch(
+              title,
+              artist,
+              duration,
+              quality
             );
-            const bestUrl =
-              quality === "320kbps"
-                ? best?.streamUrl320 || best?.streamUrl
-                : best?.streamUrl160 || best?.streamUrl;
-            if (bestUrl) {
-              setCached(cacheKey, bestUrl, "saavn-fallback");
+            if (matchedUrl) {
+              setCached(cacheKey, matchedUrl, "saavn-fallback");
               return NextResponse.json({
                 id,
                 source: "saavn-fallback",
-                url: bestUrl,
+                url: matchedUrl,
                 cached: false,
               });
             }

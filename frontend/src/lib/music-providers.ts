@@ -2,14 +2,6 @@ import type { Track } from "./types";
 
 const SAAVN_BASE = "https://saavn.sumit.co/api";
 
-const PIPED_INSTANCES = [
-  "https://api.piped.private.coffee",
-  "https://pipedapi.kavin.rocks",
-  "https://pipedapi.moomoo.me",
-  "https://pipedapi.r4fo.com",
-  "https://pipedapi.nosebs.ru",
-];
-
 function decodeHtml(str: string): string {
   return str
     .replace(/&amp;/g, "&")
@@ -163,61 +155,76 @@ export async function getSaavnRelated(id: string, limit = 15): Promise<Track[]> 
   return items.map(mapSaavnSong).filter((t): t is Track => t !== null);
 }
 
-// --- YouTube (Piped API + optional YTDLP_BACKEND_URL) ---
+// --- YouTube (FastAPI yt-dlp Backend via YTDLP_BACKEND_URL) ---
 
-async function fetchFromPiped<T>(path: string): Promise<T> {
-  const attempts = PIPED_INSTANCES.map(async (base) => {
-    const res = await fetch(`${base}${path}`, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "PulsePWA/1.0",
-      },
-      signal: AbortSignal.timeout(4000),
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      throw new Error(`${base} returned ${res.status}`);
-    }
-    return (await res.json()) as T;
-  });
-
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    throw new Error("All Piped instances failed");
+function getBackendConfig(): { url: string; headers: HeadersInit } {
+  const url = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
+  if (!url) {
+    throw new Error("YouTube backend (YTDLP_BACKEND_URL) is not configured");
   }
+  const secret = process.env.PULSE_API_SECRET || "";
+  const headers: HeadersInit = { Accept: "application/json" };
+  if (secret) {
+    headers["X-Pulse-Secret"] = secret;
+  }
+  return { url, headers };
 }
 
-function extractVideoId(urlOrId?: string): string | null {
-  if (!urlOrId) return null;
-  const match = urlOrId.match(/[?&]v=([^&]+)/);
-  if (match?.[1]) return match[1];
-  if (/^[a-zA-Z0-9_-]{11}$/.test(urlOrId)) return urlOrId;
+function normalizeText(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/\([^)]*(official|video|audio|lyric|lyrics|hd|4k|visualizer|remastered)[^)]*\)/gi, "")
+    .replace(/\[[^\]]*(official|video|audio|lyric|lyrics|hd|4k|visualizer|remastered)[^\]]*\]/gi, "")
+    .replace(/\b(ft\.?|feat\.?|featuring)\b/gi, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function findStrictSaavnMatch(
+  title: string,
+  artist: string,
+  durationSeconds: number,
+  quality: "160kbps" | "320kbps" = "160kbps"
+): Promise<string | null> {
+  const normTitle = normalizeText(title);
+  const normArtist = normalizeText(artist);
+  if (!normTitle) return null;
+
+  const query = [normTitle, normArtist].filter(Boolean).join(" ").trim();
+  const candidates = await searchSaavn(query, 6);
+
+  for (const c of candidates) {
+    const cTitle = normalizeText(c.title);
+    const cArtist = normalizeText(c.artist);
+
+    const titleMatch =
+      cTitle === normTitle ||
+      cTitle.includes(normTitle) ||
+      normTitle.includes(cTitle);
+    if (!titleMatch) continue;
+
+    if (normArtist && normArtist !== "youtube" && normArtist !== "unknown") {
+      const artistTokens = normArtist.split(" ").filter((w) => w.length > 1);
+      const artistMatch =
+        cArtist.includes(normArtist) ||
+        normArtist.includes(cArtist) ||
+        artistTokens.some((tok) => cArtist.includes(tok));
+      if (!artistMatch) continue;
+    }
+
+    if (durationSeconds > 0 && c.duration > 0) {
+      if (Math.abs(c.duration - durationSeconds) > 5) continue;
+    }
+
+    const url =
+      quality === "320kbps"
+        ? c.streamUrl320 || c.streamUrl
+        : c.streamUrl160 || c.streamUrl;
+    if (url) return url;
+  }
+
   return null;
-}
-
-interface PipedSearchItem {
-  url?: string;
-  title?: string;
-  uploaderName?: string;
-  thumbnail?: string;
-  duration?: number;
-  type?: string;
-}
-
-function mapPipedItem(item: PipedSearchItem): Track | null {
-  const videoId = extractVideoId(item.url);
-  if (!videoId) return null;
-  return {
-    id: videoId,
-    source: "youtube",
-    title: item.title || "Untitled",
-    artist: item.uploaderName || "YouTube",
-    album: "YouTube",
-    image:
-      item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    duration: Number(item.duration) || 0,
-  };
 }
 
 function parseDurationString(val?: string | number): number {
@@ -297,136 +304,75 @@ export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
 ): Promise<Track[]> {
-  const ytdlpBackend = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "");
-  if (ytdlpBackend) {
-    try {
-      const mode = filter === "videos" ? "video" : "music";
-      const res = await fetch(
-        `${ytdlpBackend}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
-        { signal: AbortSignal.timeout(8000), cache: "no-store" }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const results = (json?.results ?? []) as Array<{
-          video_id: string;
-          title: string;
-          artist: string;
-          thumbnail: string;
-          duration: string | number;
-        }>;
-        return results.map((r) => ({
-          id: r.video_id,
-          source: "youtube" as const,
-          title: r.title,
-          artist: r.artist,
-          album: "YouTube",
-          image: r.thumbnail,
-          duration: parseDurationString(r.duration),
-        }));
-      }
-    } catch {
-      // Fall through to Piped API
+  const { url: backendUrl, headers } = getBackendConfig();
+  const mode = filter === "videos" ? "video" : "music";
+  const res = await fetch(
+    `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
+    {
+      headers,
+      signal: AbortSignal.timeout(10000),
+      cache: "no-store",
     }
-  }
-
-  const data = await fetchFromPiped<{ items?: PipedSearchItem[] }>(
-    `/search?q=${encodeURIComponent(query)}&filter=${filter}`
   );
-  const items = data.items ?? [];
-  return items
-    .map(mapPipedItem)
-    .filter((t): t is Track => t !== null)
-    .slice(0, 20);
-}
-
-interface PipedAudioStream {
-  url?: string;
-  mimeType?: string;
-  bitrate?: number;
-}
-
-interface PipedStreamsResponse {
-  audioStreams?: PipedAudioStream[];
-  relatedStreams?: PipedSearchItem[];
+  if (!res.ok) {
+    throw new Error(`YouTube search failed (${res.status})`);
+  }
+  const json = await res.json();
+  const results = (json?.results ?? []) as Array<{
+    video_id: string;
+    title: string;
+    artist: string;
+    thumbnail: string;
+    duration: string | number;
+  }>;
+  return results.map((r) => ({
+    id: r.video_id,
+    source: "youtube" as const,
+    title: r.title,
+    artist: r.artist,
+    album: "YouTube",
+    image: r.thumbnail,
+    duration: parseDurationString(r.duration),
+  }));
 }
 
 export async function getYouTubeStream(videoId: string): Promise<string> {
-  const ytdlpBackend = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "");
-  if (ytdlpBackend) {
-    try {
-      const res = await fetch(
-        `${ytdlpBackend}/api/stream/${encodeURIComponent(videoId)}?type=audio`,
-        { signal: AbortSignal.timeout(8000), cache: "no-store" }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.url) return json.url;
-      }
-    } catch {
-      // Fall through to Piped API
-    }
-  }
-
-  const data = await fetchFromPiped<PipedStreamsResponse>(
-    `/streams/${encodeURIComponent(videoId)}`
-  );
-  const streams = data.audioStreams ?? [];
-
-  // CRITICAL FOR iOS SAFARI: Filter specifically for audio/mp4 (.m4a / AAC)
-  const mp4AudioStreams = streams
-    .filter(
-      (s) =>
-        Boolean(s.url) &&
-        typeof s.mimeType === "string" &&
-        s.mimeType.toLowerCase().includes("audio/mp4")
-    )
-    .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-
-  const best = mp4AudioStreams[0];
-  if (!best?.url) {
-    throw new Error("No iOS-compatible audio/mp4 stream found on YouTube");
-  }
-  return best.url;
+  const { url: backendUrl } = getBackendConfig();
+  // Stream through /api/proxy-audio -> backend /api/audio/{videoId}
+  // so Range headers, secret auth, and IP binding all work seamlessly on iPhone.
+  return `/api/proxy-audio?url=${encodeURIComponent(
+    `${backendUrl}/api/audio/${encodeURIComponent(videoId)}`
+  )}`;
 }
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
-  const ytdlpBackend = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "");
-  if (ytdlpBackend) {
-    try {
-      const res = await fetch(
-        `${ytdlpBackend}/api/radio/${encodeURIComponent(videoId)}`,
-        { signal: AbortSignal.timeout(8000), cache: "no-store" }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const tracks = (json?.tracks ?? []) as Array<{
-          video_id: string;
-          title: string;
-          artist: string;
-          thumbnail: string;
-          duration: string | number;
-        }>;
-        return tracks.slice(0, 15).map((r) => ({
-          id: r.video_id,
-          source: "youtube" as const,
-          title: r.title,
-          artist: r.artist,
-          album: "YouTube",
-          image: r.thumbnail,
-          duration: parseDurationString(r.duration),
-        }));
-      }
-    } catch {
-      // Fall through to Piped API
+  const { url: backendUrl, headers } = getBackendConfig();
+  const res = await fetch(
+    `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
+    {
+      headers,
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
     }
-  }
-
-  const data = await fetchFromPiped<PipedStreamsResponse>(
-    `/streams/${encodeURIComponent(videoId)}`
   );
-  const related = data.relatedStreams ?? [];
-  return related
-    .map(mapPipedItem)
-    .filter((t): t is Track => t !== null && t.id !== videoId)
-    .slice(0, 15);
+  if (!res.ok) {
+    throw new Error(`YouTube radio lookup failed (${res.status})`);
+  }
+  const json = await res.json();
+  const tracks = (json?.tracks ?? []) as Array<{
+    video_id: string;
+    title: string;
+    artist: string;
+    thumbnail: string;
+    duration: string | number;
+  }>;
+  return tracks.slice(0, 15).map((r) => ({
+    id: r.video_id,
+    source: "youtube" as const,
+    title: r.title,
+    artist: r.artist,
+    album: "YouTube",
+    image: r.thumbnail,
+    duration: parseDurationString(r.duration),
+  }));
 }
