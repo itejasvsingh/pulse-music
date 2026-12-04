@@ -169,6 +169,24 @@ export default function PulseApp() {
     }
     return "system";
   });
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [showA2hsHint, setShowA2hsHint] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof navigator === "undefined") {
+      return false;
+    }
+    try {
+      if (localStorage.getItem("pulse_a2hs_dismissed") === "1") return false;
+      const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        Boolean((navigator as { standalone?: boolean }).standalone);
+      return isIos && !isStandalone;
+    } catch {
+      return false;
+    }
+  });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
 
@@ -287,6 +305,18 @@ export default function PulseApp() {
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [themeMode]);
+
+  // Track online/offline status for unobtrusive offline banner
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -1660,6 +1690,41 @@ export default function PulseApp() {
           </div>
         </div>
       </header>
+
+      {/* Unobtrusive Offline Banner */}
+      {!isOnline && (
+        <div className="bg-zinc-900 dark:bg-zinc-800 text-white text-xs font-medium py-1.5 px-4 text-center flex items-center justify-center gap-1.5">
+          <WifiOff className="h-3.5 w-3.5" />
+          <span>Offline — downloaded tracks play normally</span>
+        </div>
+      )}
+
+      {/* One-time iOS Add to Home Screen Hint */}
+      {showA2hsHint && (
+        <div className="mx-auto w-full max-w-2xl px-4 pt-3">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-700 dark:text-zinc-300">
+            <span>
+              Install <strong>Pulse</strong> on iPhone: tap{" "}
+              <strong>Share</strong> then <strong>Add to Home Screen</strong>.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss install hint"
+              onClick={() => {
+                setShowA2hsHint(false);
+                try {
+                  localStorage.setItem("pulse_a2hs_dismissed", "1");
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+              className="rounded-full p-1 text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Scrollable Content */}
       <main

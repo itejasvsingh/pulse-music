@@ -1,10 +1,12 @@
-const CACHE_NAME = "pulse-shell-v2";
+const CACHE_NAME = "pulse-shell-v3";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-192-maskable.png",
+  "/icon-512-maskable.png",
 ];
 
 async function pruneCache(cacheName, maxEntries) {
