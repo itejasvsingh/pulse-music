@@ -65,12 +65,12 @@ export function PlaylistPickerModal({
         role="dialog"
         aria-modal="true"
         aria-label="Add to playlist"
-        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 shadow-2xl border border-zinc-200 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 p-5 shadow-2xl border border-zinc-200 dark:border-zinc-800 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-zinc-900">
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
               Add to Playlist
             </h3>
             <p className="truncate text-xs text-zinc-500">{track.title}</p>
@@ -79,7 +79,7 @@ export function PlaylistPickerModal({
             type="button"
             onClick={onClose}
             aria-label="Close playlist picker"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
           >
             <X className="h-4 w-4" />
           </button>
@@ -91,12 +91,12 @@ export function PlaylistPickerModal({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New playlist name..."
-            className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:bg-white"
+            className="flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
           />
           <button
             type="submit"
             disabled={!newName.trim() || busy}
-            className="flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
           >
             <Plus className="h-4 w-4" />
             Create

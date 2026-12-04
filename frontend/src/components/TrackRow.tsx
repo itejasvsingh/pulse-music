@@ -62,8 +62,8 @@ export function TrackRow({
     <div
       className={`relative group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
         isActive
-          ? "bg-zinc-100 ring-1 ring-zinc-200"
-          : "hover:bg-zinc-50 active:bg-zinc-100"
+          ? "bg-zinc-100 dark:bg-zinc-800/90 ring-1 ring-zinc-200 dark:ring-zinc-700"
+          : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
       }`}
     >
       {/* Tap artwork + info to play */}
@@ -102,7 +102,9 @@ export function TrackRow({
           <div className="flex items-center gap-1.5">
             <p
               className={`truncate text-sm font-medium ${
-                isActive ? "text-zinc-950" : "text-zinc-900"
+                isActive
+                  ? "text-zinc-950 dark:text-white"
+                  : "text-zinc-900 dark:text-zinc-100"
               }`}
             >
               {track.title}
@@ -203,7 +205,7 @@ export function TrackRow({
                   className="fixed inset-0 z-20"
                   onClick={() => setMenuOpen(false)}
                 />
-                <div className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg">
+                <div className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-lg">
                   {onPlayNext && (
                     <button
                       type="button"
@@ -211,7 +213,7 @@ export function TrackRow({
                         onPlayNext(track);
                         setMenuOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
                     >
                       <ListStart className="h-3.5 w-3.5" />
                       Play next
@@ -224,7 +226,7 @@ export function TrackRow({
                         onAddToQueue(track);
                         setMenuOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
                     >
                       <ListEnd className="h-3.5 w-3.5" />
                       Add to queue

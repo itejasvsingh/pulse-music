@@ -60,7 +60,7 @@ import {
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
-import type { DeezerTrack, RepeatMode, SaavnQuality, Track } from "@/lib/types";
+import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 type TabId = "discover" | "downloads" | "likes" | "playlists";
@@ -148,6 +148,18 @@ export default function PulseApp() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [saavnQuality, setSaavnQuality] = useState<SaavnQuality>("160kbps");
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    if (typeof window === "undefined") return "system";
+    try {
+      const saved = localStorage.getItem("pulse_theme");
+      if (saved === "light" || saved === "dark" || saved === "system") {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return "system";
+  });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
 
@@ -241,6 +253,31 @@ export default function PulseApp() {
       })
       .catch(() => {});
   }, []);
+
+  // Apply dark class on <html> and update theme-color meta tag
+  useEffect(() => {
+    const root = document.documentElement;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const apply = () => {
+      const isDark =
+        themeMode === "dark" || (themeMode === "system" && mq.matches);
+      root.classList.toggle("dark", isDark);
+      const metas = document.querySelectorAll('meta[name="theme-color"]');
+      metas.forEach((m) =>
+        m.setAttribute("content", isDark ? "#09090b" : "#ffffff")
+      );
+    };
+
+    apply();
+    try {
+      localStorage.setItem("pulse_theme", themeMode);
+    } catch {
+      // Ignore storage errors
+    }
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [themeMode]);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -1420,19 +1457,19 @@ export default function PulseApp() {
   };
 
   return (
-    <div className="min-h-dvh bg-white text-zinc-900 flex flex-col">
+    <div className="min-h-dvh bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
       {/* Hidden native audio elements (primary + preloader) */}
       <audio ref={audioRef} playsInline preload="auto" />
       <audio ref={preloadAudioRef} playsInline preload="auto" className="hidden" />
 
       {/* Top App Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-100 bg-white/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-30 border-b border-zinc-100 dark:border-zinc-800 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white">
-              <div className="h-3 w-3 rounded-full border-2 border-white" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900">
+              <div className="h-3 w-3 rounded-full border-2 border-current" />
             </div>
-            <span className="text-lg font-bold tracking-tight text-zinc-950">
+            <span className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
               Pulse
             </span>
           </div>
@@ -1500,7 +1537,7 @@ export default function PulseApp() {
                   setShowSuggestions(true);
                 }}
                 placeholder="Search songs, artists, remixes..."
-                className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 py-3 pl-10 pr-10 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition focus:border-zinc-400 focus:bg-white"
+                className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-3 pl-10 pr-10 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none transition focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
               />
               {query && (
                 <button
@@ -2061,7 +2098,7 @@ export default function PulseApp() {
       {/* Persistent Mini-Player docked above Bottom Nav */}
       {currentTrack && (
         <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2">
-          <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white/95 p-2 shadow-lg backdrop-blur-md">
+          <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-2 shadow-lg backdrop-blur-md">
             <button
               type="button"
               onClick={() => setNowPlayingOpen(true)}
@@ -2082,10 +2119,10 @@ export default function PulseApp() {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-zinc-900">
+                <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                   {currentTrack.title}
                 </p>
-                <p className="truncate text-xs text-zinc-500">
+                <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
                   {currentTrack.artist}
                 </p>
               </div>
@@ -2121,7 +2158,7 @@ export default function PulseApp() {
       )}
 
       {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
           {(
             [
@@ -2138,7 +2175,9 @@ export default function PulseApp() {
                 type="button"
                 onClick={() => setActiveTab(id)}
                 className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
-                  active ? "text-zinc-950" : "text-zinc-400 hover:text-zinc-700"
+                  active
+                    ? "text-zinc-950 dark:text-white"
+                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                 }`}
               >
                 <Icon
@@ -2196,6 +2235,8 @@ export default function PulseApp() {
       <AccountModal
         open={accountOpen}
         user={user}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
         saavnQuality={saavnQuality}
         onChangeSaavnQuality={setSaavnQuality}
         onExportLibrary={handleExportLibrary}

@@ -15,6 +15,7 @@ export interface Track {
 }
 
 export type RepeatMode = "off" | "all" | "one";
+export type ThemeMode = "system" | "light" | "dark";
 
 export interface DeezerTrack {
   deezerId: string;

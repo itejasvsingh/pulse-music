@@ -19,11 +19,13 @@ import {
   signOutUser,
   signUpEmail,
 } from "@/lib/firebase";
-import type { SaavnQuality } from "@/lib/types";
+import type { SaavnQuality, ThemeMode } from "@/lib/types";
 
 interface AccountModalProps {
   open: boolean;
   user: User | null;
+  themeMode: ThemeMode;
+  onChangeThemeMode: (mode: ThemeMode) => void;
   saavnQuality: SaavnQuality;
   onChangeSaavnQuality: (q: SaavnQuality) => void;
   onExportLibrary: () => Promise<void>;
@@ -34,6 +36,8 @@ interface AccountModalProps {
 export function AccountModal({
   open,
   user,
+  themeMode,
+  onChangeThemeMode,
   saavnQuality,
   onChangeSaavnQuality,
   onExportLibrary,
@@ -108,7 +112,7 @@ export function AccountModal({
         role="dialog"
         aria-modal="true"
         aria-label="Account"
-        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 shadow-2xl border border-zinc-200 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 p-5 shadow-2xl border border-zinc-200 dark:border-zinc-800 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
@@ -118,7 +122,7 @@ export function AccountModal({
             ) : (
               <CloudOff className="h-5 w-5 text-zinc-400" />
             )}
-            <h3 className="text-base font-semibold text-zinc-900">
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
               {user ? "Cloud Sync Active" : "Account & Cloud Sync"}
             </h3>
           </div>
@@ -126,7 +130,7 @@ export function AccountModal({
             type="button"
             onClick={onClose}
             aria-label="Close account dialog"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
           >
             <X className="h-4 w-4" />
           </button>
@@ -265,17 +269,45 @@ export function AccountModal({
           </form>
         )}
 
-        {/* Audio Quality */}
-        <div className="mt-4 pt-4 border-t border-zinc-100 flex items-center justify-between">
+        {/* Theme Setting */}
+        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-zinc-800">
+            <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+              Appearance
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              Theme preference
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1">
+            {(["system", "light", "dark"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => onChangeThemeMode(m)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
+                  themeMode === m
+                    ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500 dark:text-zinc-400"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Audio Quality */}
+        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
               Saavn Audio Quality
             </p>
             <p className="text-[11px] text-zinc-400">
               160kbps starts faster on mobile
             </p>
           </div>
-          <div className="inline-flex rounded-xl bg-zinc-100 p-1">
+          <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1">
             {(["160kbps", "320kbps"] as const).map((q) => (
               <button
                 key={q}
@@ -283,8 +315,8 @@ export function AccountModal({
                 onClick={() => onChangeSaavnQuality(q)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   saavnQuality === q
-                    ? "bg-white text-zinc-900 shadow-xs"
-                    : "text-zinc-500"
+                    ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500 dark:text-zinc-400"
                 }`}
               >
                 {q === "160kbps" ? "160k" : "320k"}

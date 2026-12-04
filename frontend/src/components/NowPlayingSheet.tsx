@@ -94,7 +94,7 @@ export function NowPlayingSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
-      className="fixed inset-0 z-50 flex flex-col bg-white text-zinc-900 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
     >
       {/* Top Header */}
       <div className="flex items-center justify-between px-5 py-3">
@@ -102,7 +102,7 @@ export function NowPlayingSheet({
           type="button"
           onClick={onClose}
           aria-label="Collapse player"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-700 transition hover:bg-zinc-200 active:scale-95"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
         >
           <ChevronDown className="h-5 w-5" />
         </button>
@@ -218,10 +218,10 @@ export function NowPlayingSheet({
             {/* Title, Artist & Quick Actions */}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-xl font-bold tracking-tight text-zinc-900">
+                <h2 className="truncate text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
                   {track.title}
                 </h2>
-                <p className="truncate text-sm text-zinc-500 mt-0.5">
+                <p className="truncate text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
                   {track.artist}
                 </p>
               </div>
@@ -306,7 +306,7 @@ export function NowPlayingSheet({
                 type="button"
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? "Pause" : "Play"}
-                className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg transition hover:bg-zinc-800 active:scale-95"
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-lg transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
               >
                 {isPlaying ? (
                   <Pause className="h-7 w-7 fill-current" />

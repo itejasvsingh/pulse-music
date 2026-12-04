@@ -1,8 +1,14 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --background: #ffffff;
   --foreground: #18181b;
+}
+
+html.dark {
+  --background: #09090b;
+  --foreground: #f4f4f5;
 }
 
 @theme inline {
@@ -34,6 +40,10 @@ input[type="range"].pulse-slider::-webkit-slider-runnable-track {
   background: #e4e4e7;
 }
 
+html.dark input[type="range"].pulse-slider::-webkit-slider-runnable-track {
+  background: #27272a;
+}
+
 input[type="range"].pulse-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -43,4 +53,8 @@ input[type="range"].pulse-slider::-webkit-slider-thumb {
   border-radius: 9999px;
   background: #18181b;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+html.dark input[type="range"].pulse-slider::-webkit-slider-thumb {
+  background: #fafafa;
 }

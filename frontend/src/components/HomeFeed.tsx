@@ -149,7 +149,7 @@ export function HomeFeed({
       {recentlyPlayed.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-zinc-900">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
               Recently Played
             </h2>
             <button
@@ -183,7 +183,7 @@ export function HomeFeed({
                     </div>
                   )}
                 </div>
-                <p className="truncate text-xs font-semibold text-zinc-900">
+                <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   {t.title}
                 </p>
                 <p className="truncate text-[11px] text-zinc-500">{t.artist}</p>
@@ -280,7 +280,7 @@ export function HomeFeed({
           {/* Trending Artists */}
           {feed.trendingArtists.length > 0 && (
             <section className="space-y-2.5">
-              <h2 className="text-base font-bold text-zinc-900">
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                 Trending Artists
               </h2>
               <div className="flex gap-3 overflow-x-auto pb-1">
@@ -319,7 +319,7 @@ export function HomeFeed({
           {feed.indiaChart.length > 0 && (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-zinc-900">
+                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                   India Top Charts
                 </h2>
                 <button
@@ -381,7 +381,7 @@ export function HomeFeed({
           {feed.globalTop50.length > 0 && (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-zinc-900">
+                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                   Global Top 50
                 </h2>
                 <div className="flex items-center gap-2">
