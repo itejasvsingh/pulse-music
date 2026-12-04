@@ -191,7 +191,7 @@ export async function downloadTrackForOffline(
 
   if (!remoteUrl) {
     const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&offlineDownload=true&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`,
       { signal }
     );
     if (!streamRes.ok) {
@@ -225,6 +225,10 @@ export async function downloadTrackForOffline(
     } catch {
       // CORS or network error -> fall back to proxy
     }
+  }
+
+  if (!audioRes && remoteUrl.startsWith("/api/proxy-audio?")) {
+    audioRes = await fetch(remoteUrl, { signal });
   }
 
   if (!audioRes) {

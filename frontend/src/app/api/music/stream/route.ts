@@ -45,6 +45,7 @@ export async function GET(request: NextRequest) {
   const title = searchParams.get("title")?.trim() ?? "";
   const artist = searchParams.get("artist")?.trim() ?? "";
   const duration = Number(searchParams.get("duration")) || 0;
+  const offlineDownload = searchParams.get("offlineDownload") === "true";
 
   if (!id) {
     return NextResponse.json({ error: "Missing 'id'" }, { status: 400 });
@@ -69,6 +70,10 @@ export async function GET(request: NextRequest) {
         setCached(cacheKey, url, "youtube");
         return NextResponse.json({ id, source, url, cached: false });
       } catch (ytErr) {
+        if (offlineDownload) {
+          throw ytErr;
+        }
+
         // Strict Saavn fallback: only use if title, artist & duration (±5s) closely match
         if (title) {
           try {
