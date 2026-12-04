@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searchSaavn, searchYouTube } from "@/lib/music-providers";
+import {
+  extractYouTubeUrlId,
+  getYouTubeTrackById,
+  searchSaavn,
+  searchYouTube,
+} from "@/lib/music-providers";
 import type { Track } from "@/lib/types";
 
 function interleaveTracks(a: Track[], b: Track[]): Track[] {
@@ -27,6 +32,12 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const directYtId = extractYouTubeUrlId(query);
+    if (directYtId) {
+      const track = await getYouTubeTrackById(directYtId);
+      return NextResponse.json({ query, source: "youtube", tracks: [track] });
+    }
+
     if (source === "saavn") {
       const tracks = await searchSaavn(query, 20);
       return NextResponse.json({ query, source, tracks });

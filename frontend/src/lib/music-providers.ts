@@ -212,6 +212,69 @@ function parseDurationString(val?: string | number): number {
   return parts[0] || 0;
 }
 
+export function extractYouTubeUrlId(input: string): string | null {
+  const trimmed = input.trim();
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtu.be") {
+      const id = url.pathname.split("/").filter(Boolean)[0];
+      return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "music.youtube.com"
+    ) {
+      const v = url.searchParams.get("v");
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = url.pathname.split("/").filter(Boolean);
+      if (
+        (parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "live") &&
+        parts[1] &&
+        /^[a-zA-Z0-9_-]{11}$/.test(parts[1])
+      ) {
+        return parts[1];
+      }
+    }
+  } catch {
+    // Not a URL
+  }
+  return null;
+}
+
+export async function getYouTubeTrackById(videoId: string): Promise<Track> {
+  const res = await fetch(
+    `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${videoId}`
+    )}&format=json`,
+    {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`YouTube lookup failed (${res.status})`);
+  }
+  const data = (await res.json()) as {
+    title?: string;
+    author_name?: string;
+    thumbnail_url?: string;
+  };
+  return {
+    id: videoId,
+    source: "youtube",
+    title: data.title || "YouTube Track",
+    artist: data.author_name || "YouTube",
+    album: "YouTube",
+    image:
+      data.thumbnail_url ||
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    duration: 0,
+  };
+}
+
 export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
