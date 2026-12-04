@@ -45,13 +45,15 @@ export async function GET(request: NextRequest) {
   const title = searchParams.get("title")?.trim() ?? "";
   const artist = searchParams.get("artist")?.trim() ?? "";
   const duration = Number(searchParams.get("duration")) || 0;
-  const offlineDownload = searchParams.get("offlineDownload") === "true";
+  const preferSaavnFallback = searchParams.get("preferSaavnFallback") === "1";
 
   if (!id) {
     return NextResponse.json({ error: "Missing 'id'" }, { status: 400 });
   }
 
-  const cacheKey = `${source}:${id}:${source === "saavn" ? quality : "default"}`;
+  const cacheKey = `${source}:${id}:${
+    source === "saavn" || preferSaavnFallback ? quality : "default"
+  }${preferSaavnFallback ? ":saavn-fallback" : ""}`;
   const cached = getCached(cacheKey);
   if (cached) {
     return NextResponse.json({ id, source: cached.source, url: cached.url, cached: true });
@@ -65,39 +67,37 @@ export async function GET(request: NextRequest) {
     }
 
     if (source === "youtube") {
-      try {
-        const url = await getYouTubeStream(id);
-        setCached(cacheKey, url, "youtube");
-        return NextResponse.json({ id, source, url, cached: false });
-      } catch (ytErr) {
-        if (offlineDownload) {
-          throw ytErr;
+      if (!preferSaavnFallback) {
+        try {
+          const url = await getYouTubeStream(id);
+          setCached(cacheKey, url, "youtube");
+          return NextResponse.json({ id, source, url, cached: false });
+        } catch (ytErr) {
+          // Fall through to strict Saavn match below
+          if (!title) throw ytErr;
         }
-
-        // Strict Saavn fallback: only use if title, artist & duration (±5s) closely match
-        if (title) {
-          try {
-            const matchedUrl = await findStrictSaavnMatch(
-              title,
-              artist,
-              duration,
-              quality
-            );
-            if (matchedUrl) {
-              setCached(cacheKey, matchedUrl, "saavn-fallback");
-              return NextResponse.json({
-                id,
-                source: "saavn-fallback",
-                url: matchedUrl,
-                cached: false,
-              });
-            }
-          } catch {
-            // Fall through to 502
-          }
-        }
-        throw ytErr;
       }
+
+      // Strict Saavn fallback: only use if title, artist & duration (±5s) closely match
+      if (title) {
+        const matchedUrl = await findStrictSaavnMatch(
+          title,
+          artist,
+          duration,
+          quality
+        );
+        if (matchedUrl) {
+          setCached(cacheKey, matchedUrl, "saavn-fallback");
+          return NextResponse.json({
+            id,
+            source: "saavn-fallback",
+            url: matchedUrl,
+            cached: false,
+          });
+        }
+      }
+
+      throw new Error("No playable stream found for YouTube track");
     }
 
     return NextResponse.json(

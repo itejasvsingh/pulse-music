@@ -398,13 +398,67 @@ export async function searchYouTube(
     .slice(0, 20);
 }
 
+export interface PipedAudioStream {
+  url?: string;
+  mimeType?: string;
+  bitrate?: number;
+}
+
+export function selectBestPipedAudioStream(
+  audioStreams?: PipedAudioStream[]
+): string {
+  const streams = audioStreams ?? [];
+  const mp4Streams = streams
+    .filter(
+      (s) =>
+        Boolean(s.url) &&
+        typeof s.mimeType === "string" &&
+        s.mimeType.toLowerCase().includes("audio/mp4")
+    )
+    .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+
+  const best = mp4Streams[0];
+  if (!best?.url) {
+    throw new Error("No iOS-compatible audio/mp4 stream found on Piped");
+  }
+  return best.url;
+}
+
+/**
+ * YouTube playback fallback order:
+ * 1. FastAPI yt-dlp backend (/api/audio/{videoId} via /api/proxy-audio) if YTDLP_BACKEND_URL is set
+ * 2. Piped /streams/{id} (highest-bitrate audio/mp4 for iOS Safari)
+ * 3. Strict Saavn match (handled in /api/music/stream when getYouTubeStream throws)
+ * 4. Hidden in-app YouTube iframe player (last resort in page.tsx)
+ */
 export async function getYouTubeStream(videoId: string): Promise<string> {
-  const { url: backendUrl } = getBackendConfig();
-  // Stream through /api/proxy-audio -> backend /api/audio/{videoId}
-  // so Range headers, secret auth, and IP binding all work seamlessly on iPhone.
-  return `/api/proxy-audio?url=${encodeURIComponent(
-    `${backendUrl}/api/audio/${encodeURIComponent(videoId)}`
-  )}`;
+  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
+  if (backendUrl) {
+    try {
+      const { headers } = getBackendConfig();
+      const res = await fetch(
+        `${backendUrl}/api/stream/${encodeURIComponent(videoId)}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(5000),
+          cache: "no-store",
+        }
+      );
+      if (res.ok) {
+        return `/api/proxy-audio?url=${encodeURIComponent(
+          `${backendUrl}/api/audio/${encodeURIComponent(videoId)}`
+        )}`;
+      }
+    } catch {
+      // Backend failed — fall through to Piped before giving up
+    }
+  }
+
+  const data = await fetchPipedSearchFallback<{
+    audioStreams?: PipedAudioStream[];
+  }>(`/streams/${encodeURIComponent(videoId)}`);
+
+  return selectBestPipedAudioStream(data.audioStreams);
 }
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
