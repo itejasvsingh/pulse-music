@@ -3,12 +3,11 @@ import type { Track } from "./types";
 const SAAVN_BASE = "https://saavn.sumit.co/api";
 
 const PIPED_INSTANCES = [
-  "https://pipedapi.kavin.rocks",
-  "https://pipedapi.tokhmi.xyz",
-  "https://pipedapi.moomoo.me",
-  "https://pipedapi.syncpundit.io",
   "https://api.piped.private.coffee",
-  "https://pipedapi.adminforge.de",
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi.moomoo.me",
+  "https://pipedapi.r4fo.com",
+  "https://pipedapi.nosebs.ru",
 ];
 
 function decodeHtml(str: string): string {
@@ -149,29 +148,26 @@ export async function getSaavnRelated(id: string, limit = 15): Promise<Track[]> 
 // --- YouTube (Piped API + optional YTDLP_BACKEND_URL) ---
 
 async function fetchFromPiped<T>(path: string): Promise<T> {
-  let lastError: unknown = null;
-  for (const base of PIPED_INSTANCES) {
-    try {
-      const res = await fetch(`${base}${path}`, {
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "PulsePWA/1.0",
-        },
-        signal: AbortSignal.timeout(4000),
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        lastError = new Error(`${base} returned ${res.status}`);
-        continue;
-      }
-      return (await res.json()) as T;
-    } catch (err) {
-      lastError = err;
+  const attempts = PIPED_INSTANCES.map(async (base) => {
+    const res = await fetch(`${base}${path}`, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "PulsePWA/1.0",
+      },
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`${base} returned ${res.status}`);
     }
+    return (await res.json()) as T;
+  });
+
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    throw new Error("All Piped instances failed");
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("All Piped instances failed");
 }
 
 function extractVideoId(urlOrId?: string): string | null {

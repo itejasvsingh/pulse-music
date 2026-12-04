@@ -31,6 +31,14 @@ export async function resolvePlayableAudio(
     };
   }
 
+  if (track.source === "saavn" && track.streamUrl) {
+    return {
+      url: track.streamUrl,
+      isOffline: false,
+      cleanup: () => {},
+    };
+  }
+
   const res = await fetch(
     `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}`
   );
@@ -44,7 +52,7 @@ export async function resolvePlayableAudio(
   }
 
   return {
-    url: `/api/proxy-audio?url=${encodeURIComponent(data.url)}`,
+    url: data.url,
     isOffline: false,
     cleanup: () => {},
   };

@@ -148,6 +148,18 @@ export default function PulseApp() {
     []
   );
 
+  const SILENT_WAV =
+    "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+  const unlockAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!audio.src) {
+      audio.src = SILENT_WAV;
+      audio.play().catch(() => {});
+    }
+  }, []);
+
   // Core audio loader
   const loadAndPlayIndex = useCallback(
     async (list: Track[], index: number) => {
@@ -174,8 +186,12 @@ export default function PulseApp() {
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
+        const msg =
+          err instanceof Error ? err.message : "Unable to play this track";
         showToast(
-          err instanceof Error ? err.message : "Unable to play this track"
+          track.source === "youtube" && msg.includes("failed")
+            ? "YouTube stream unavailable — try Saavn for instant playback"
+            : msg
         );
       } finally {
         setIsLoadingTrack(false);
@@ -187,6 +203,7 @@ export default function PulseApp() {
   // Play single track (and fetch Spotify-style related auto-queue when online)
   const playTrackWithRadio = useCallback(
     async (track: Track) => {
+      unlockAudio();
       const initialQueue = [track];
       setQueue(initialQueue);
       setQueueIndex(0);
@@ -214,18 +231,19 @@ export default function PulseApp() {
         }
       }
     },
-    [loadAndPlayIndex]
+    [loadAndPlayIndex, unlockAudio]
   );
 
   // Play an explicit list (Likes, Downloads, Playlist)
   const playTrackList = useCallback(
     async (tracks: Track[], startIndex = 0) => {
       if (tracks.length === 0) return;
+      unlockAudio();
       setQueue(tracks);
       setQueueIndex(startIndex);
       await loadAndPlayIndex(tracks, startIndex);
     },
-    [loadAndPlayIndex]
+    [loadAndPlayIndex, unlockAudio]
   );
 
   const handleTogglePlay = useCallback(async () => {
