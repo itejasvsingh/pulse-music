@@ -463,41 +463,69 @@ export async function getYouTubeStream(videoId: string): Promise<string> {
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
   const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
-  if (!backendUrl) {
+  if (backendUrl) {
+    try {
+      const { headers } = getBackendConfig();
+      const res = await fetch(
+        `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(8000),
+          cache: "no-store",
+        }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const tracks = (json?.tracks ?? []) as Array<{
+          video_id: string;
+          title: string;
+          artist: string;
+          thumbnail: string;
+          duration: string | number;
+        }>;
+        return tracks.slice(0, 15).map((r) => ({
+          id: r.video_id,
+          source: "youtube" as const,
+          title: r.title,
+          artist: r.artist,
+          album: "YouTube",
+          image: r.thumbnail,
+          duration: parseDurationString(r.duration),
+        }));
+      }
+    } catch {
+      // Fall through to Piped relatedStreams
+    }
+  }
+
+  try {
+    const data = await fetchPipedSearchFallback<{
+      relatedStreams?: Array<{
+        url?: string;
+        title?: string;
+        uploaderName?: string;
+        thumbnail?: string;
+        duration?: number;
+      }>;
+    }>(`/streams/${encodeURIComponent(videoId)}`);
+
+    return (data.relatedStreams ?? [])
+      .map((item): Track | null => {
+        const vid = extractPipedVideoId(item.url);
+        if (!vid || vid === videoId) return null;
+        return {
+          id: vid,
+          source: "youtube" as const,
+          title: item.title || "Untitled",
+          artist: item.uploaderName || "YouTube",
+          album: "YouTube",
+          image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          duration: Number(item.duration) || 0,
+        };
+      })
+      .filter((t): t is Track => t !== null)
+      .slice(0, 15);
+  } catch {
     return [];
   }
-  const { headers } = getBackendConfig();
-  let res: Response;
-  try {
-    res = await fetch(
-      `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
-      {
-        headers,
-        signal: AbortSignal.timeout(8000),
-        cache: "no-store",
-      }
-    );
-  } catch {
-    throw new Error("YouTube backend unreachable");
-  }
-  if (!res.ok) {
-    throw new Error("YouTube backend unreachable");
-  }
-  const json = await res.json();
-  const tracks = (json?.tracks ?? []) as Array<{
-    video_id: string;
-    title: string;
-    artist: string;
-    thumbnail: string;
-    duration: string | number;
-  }>;
-  return tracks.slice(0, 15).map((r) => ({
-    id: r.video_id,
-    source: "youtube" as const,
-    title: r.title,
-    artist: r.artist,
-    album: "YouTube",
-    image: r.thumbnail,
-    duration: parseDurationString(r.duration),
-  }));
 }

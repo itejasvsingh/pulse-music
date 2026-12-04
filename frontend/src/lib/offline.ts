@@ -177,7 +177,7 @@ export async function downloadTrackForOffline(
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
   quality: SaavnQuality = "160kbps"
-): Promise<void> {
+): Promise<{ usedSaavnFallback: boolean }> {
   await ensurePersistentStorage();
   onProgress?.(2);
 
@@ -191,18 +191,15 @@ export async function downloadTrackForOffline(
 
   if (!remoteUrl) {
     const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&offlineDownload=true&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`,
       { signal }
     );
     if (!streamRes.ok) {
-      const err = await streamRes.json().catch(() => ({}));
-      const rawMsg = String(err?.error || "");
-      if (rawMsg.includes("YTDLP_BACKEND_URL")) {
-        throw new Error(
-          "YouTube offline downloads require the yt-dlp backend (try Saavn)"
-        );
+      if (track.source === "youtube") {
+        throw new Error("No downloadable version found. Try the Saavn source.");
       }
-      throw new Error(rawMsg || "Failed to get download stream");
+      const err = await streamRes.json().catch(() => ({}));
+      throw new Error(String(err?.error || "Failed to get download stream"));
     }
     const streamJson = (await streamRes.json()) as {
       url: string;
@@ -211,38 +208,67 @@ export async function downloadTrackForOffline(
     remoteUrl = streamJson.url;
     resolvedSource = streamJson.source;
   }
-  if (!remoteUrl) throw new Error("Empty stream URL");
-
-  // Try direct fetch from Saavn CDN first to avoid Vercel serverless limits;
-  // fall back to /api/proxy-audio if CORS blocks it.
-  let audioRes: Response | null = null;
-  if (track.source === "saavn" || resolvedSource === "saavn-fallback") {
-    try {
-      const directRes = await fetch(remoteUrl, { signal });
-      if (directRes.ok) {
-        audioRes = directRes;
-      }
-    } catch {
-      // CORS or network error -> fall back to proxy
-    }
-  }
-
-  if (!audioRes && remoteUrl.startsWith("/api/proxy-audio?")) {
-    audioRes = await fetch(remoteUrl, { signal });
-  }
-
-  if (!audioRes) {
-    audioRes = await fetch(
-      `/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`,
-      { signal }
+  if (!remoteUrl) {
+    throw new Error(
+      track.source === "youtube"
+        ? "No downloadable version found. Try the Saavn source."
+        : "Empty stream URL"
     );
   }
 
+  const fetchViaCdnOrProxy = async (
+    url: string,
+    tryDirectCdn: boolean
+  ): Promise<Response> => {
+    if (url.startsWith("/api/proxy-audio")) {
+      return fetch(url, { signal });
+    }
+    if (tryDirectCdn) {
+      try {
+        const directRes = await fetch(url, { signal });
+        if (directRes.ok) return directRes;
+      } catch {
+        // CORS or network error -> fall back to proxy
+      }
+    }
+    return fetch(`/api/proxy-audio?url=${encodeURIComponent(url)}`, {
+      signal,
+    });
+  };
+
+  let usedSaavnFallback =
+    track.source === "youtube" && resolvedSource === "saavn-fallback";
+
+  let audioRes = await fetchViaCdnOrProxy(
+    remoteUrl,
+    track.source === "saavn" || resolvedSource === "saavn-fallback"
+  );
+
+  // If Piped/googlevideo URL failed (403/IP-bound), ask stream route for strict Saavn match
+  if (
+    !audioRes.ok &&
+    track.source === "youtube" &&
+    resolvedSource !== "saavn-fallback"
+  ) {
+    const fallbackRes = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&preferSaavnFallback=1`,
+      { signal }
+    );
+    if (fallbackRes.ok) {
+      const fbJson = (await fallbackRes.json()) as {
+        url?: string;
+        source?: string;
+      };
+      if (fbJson.url) {
+        usedSaavnFallback = true;
+        audioRes = await fetchViaCdnOrProxy(fbJson.url, true);
+      }
+    }
+  }
+
   if (!audioRes.ok) {
-    if (track.source === "youtube" && resolvedSource !== "saavn-fallback") {
-      throw new Error(
-        "YouTube offline download blocked (IP-bound stream) — try Saavn"
-      );
+    if (track.source === "youtube") {
+      throw new Error("No downloadable version found. Try the Saavn source.");
     }
     throw new Error(`Audio download failed (${audioRes.status})`);
   }
@@ -309,4 +335,5 @@ export async function downloadTrackForOffline(
   });
 
   onProgress?.(100);
+  return { usedSaavnFallback };
 }

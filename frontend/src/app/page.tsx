@@ -1155,7 +1155,7 @@ export default function PulseApp() {
         controller.signal,
         saavnQuality
       )
-        .then(async () => {
+        .then(async (result) => {
           if (user) {
             await upsertCloudDownloadManifest(user.uid, next).catch(() => {});
           }
@@ -1164,7 +1164,11 @@ export default function PulseApp() {
             delete copy[next.id];
             return copy;
           });
-          showToast(`Downloaded "${next.title}"`);
+          showToast(
+            result.usedSaavnFallback
+              ? "Saved the Saavn version"
+              : `Downloaded "${next.title}"`
+          );
         })
         .catch((err) => {
           setDownloadProgress((prev) => {
