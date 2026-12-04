@@ -4,7 +4,7 @@ import { Loader2, Music2, Play, Shuffle, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { db } from "@/lib/db";
 import { formatDuration } from "@/lib/format";
-import type { DeezerArtist, DeezerGenre, DeezerTrack } from "@/lib/types";
+import type { DeezerArtist, DeezerGenre, DeezerTrack, Track } from "@/lib/types";
 
 interface HomeFeedData {
   globalTop50: DeezerTrack[];
@@ -15,6 +15,9 @@ interface HomeFeedData {
 }
 
 interface HomeFeedProps {
+  recentlyPlayed: Track[];
+  onPlayRecent: (tracks: Track[], index: number) => void;
+  onClearRecent: () => void;
   unavailableIds: Set<string>;
   resolvingId: string | null;
   onSelectArtist: (artistId: string) => void;
@@ -24,6 +27,9 @@ interface HomeFeedProps {
 }
 
 export function HomeFeed({
+  recentlyPlayed,
+  onPlayRecent,
+  onClearRecent,
   unavailableIds,
   resolvingId,
   onSelectArtist,
@@ -137,6 +143,54 @@ export function HomeFeed({
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           <span>Offline — showing last cached Home charts.</span>
         </div>
+      )}
+
+      {/* Recently Played (local only) */}
+      {recentlyPlayed.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-zinc-900">
+              Recently Played
+            </h2>
+            <button
+              type="button"
+              onClick={onClearRecent}
+              className="text-xs font-semibold text-zinc-500 hover:text-zinc-900"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {recentlyPlayed.map((t, idx) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onPlayRecent(recentlyPlayed, idx)}
+                className="w-28 shrink-0 space-y-1.5 text-left"
+              >
+                <div className="aspect-square overflow-hidden rounded-2xl bg-zinc-100 border border-zinc-200/70">
+                  {t.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={t.image}
+                      alt={t.title}
+                      className="h-full w-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                      <Music2 className="h-5 w-5" />
+                    </div>
+                  )}
+                </div>
+                <p className="truncate text-xs font-semibold text-zinc-900">
+                  {t.title}
+                </p>
+                <p className="truncate text-[11px] text-zinc-500">{t.artist}</p>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Genres Chips */}

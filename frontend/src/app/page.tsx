@@ -31,7 +31,7 @@ import { HomeFeed } from "@/components/HomeFeed";
 import { NowPlayingSheet } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
-import { db, toTrack } from "@/lib/db";
+import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
   createCloudPlaylist,
@@ -171,6 +171,15 @@ export default function PulseApp() {
     () => db.offlineDownloads.orderBy("downloadedAt").reverse().toArray(),
     [],
     []
+  );
+  const recentRecords = useLiveQuery(
+    () => db.recentlyPlayed.orderBy("playedAt").reverse().toArray(),
+    [],
+    []
+  );
+  const recentlyPlayed = useMemo(
+    () => recentRecords.map(toTrack),
+    [recentRecords]
   );
 
   const activeLikes: Track[] = useMemo(
@@ -416,6 +425,7 @@ export default function PulseApp() {
         await audio.play();
         if (reqId === playReqSeqRef.current) {
           setIsPlaying(true);
+          recordRecentlyPlayed(track).catch(() => {});
         }
       } catch (err) {
         if (reqId !== playReqSeqRef.current) return;
@@ -1631,6 +1641,12 @@ export default function PulseApp() {
                 />
               ) : (
                 <HomeFeed
+                  recentlyPlayed={recentlyPlayed}
+                  onPlayRecent={(tracks, idx) => playTrackList(tracks, idx)}
+                  onClearRecent={async () => {
+                    await db.recentlyPlayed.clear();
+                    showToast("Cleared recently played");
+                  }}
                   unavailableIds={unavailableDeezerIds}
                   resolvingId={resolvingDeezerId}
                   onSelectArtist={(id) => setSelectedArtistId(id)}

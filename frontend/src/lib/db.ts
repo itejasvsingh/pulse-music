@@ -74,6 +74,17 @@ export interface HomeCacheRecord {
   updatedAt: number;
 }
 
+export interface RecentlyPlayedRecord {
+  id: string;
+  source: TrackSource;
+  title: string;
+  artist: string;
+  album: string;
+  image: string;
+  duration: number;
+  playedAt: number;
+}
+
 class PulseDatabase extends Dexie {
   likedTracks!: Table<LikedTrackRecord, string>;
   playlists!: Table<PlaylistRecord, number>;
@@ -83,6 +94,7 @@ class PulseDatabase extends Dexie {
   syncMeta!: Table<SyncMetaRecord, string>;
   deezerResolved!: Table<DeezerResolvedRecord, string>;
   homeCache!: Table<HomeCacheRecord, string>;
+  recentlyPlayed!: Table<RecentlyPlayedRecord, string>;
 
   constructor() {
     super("pulse_music_db");
@@ -117,6 +129,39 @@ class PulseDatabase extends Dexie {
       deezerResolved: "deezerId, resolvedAt",
       homeCache: "key, updatedAt",
     });
+    this.version(5).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
+      deezerResolved: "deezerId, resolvedAt",
+      homeCache: "key, updatedAt",
+      recentlyPlayed: "id, playedAt",
+    });
+  }
+}
+
+export async function recordRecentlyPlayed(track: Track): Promise<void> {
+  if (!track.id || track.id.startsWith("dz:")) return;
+  await db.recentlyPlayed.put({
+    id: track.id,
+    source: track.source,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    image: track.image,
+    duration: track.duration,
+    playedAt: Date.now(),
+  });
+  const count = await db.recentlyPlayed.count();
+  if (count > 30) {
+    const oldest = await db.recentlyPlayed
+      .orderBy("playedAt")
+      .limit(count - 30)
+      .toArray();
+    await db.recentlyPlayed.bulkDelete(oldest.map((r) => r.id));
   }
 }
 
