@@ -299,45 +299,103 @@ export async function getYouTubeTrackById(videoId: string): Promise<Track> {
   };
 }
 
+const PIPED_FALLBACK_INSTANCES = [
+  "https://api.piped.private.coffee",
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi.moomoo.me",
+];
+
+async function fetchPipedSearchFallback<T>(path: string): Promise<T> {
+  const attempts = PIPED_FALLBACK_INSTANCES.map(async (base) => {
+    const res = await fetch(`${base}${path}`, {
+      headers: { Accept: "application/json", "User-Agent": "PulsePWA/1.0" },
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`${base} returned ${res.status}`);
+    return (await res.json()) as T;
+  });
+  return Promise.any(attempts);
+}
+
+function extractPipedVideoId(urlOrId?: string): string | null {
+  if (!urlOrId) return null;
+  const match = urlOrId.match(/[?&]v=([^&]+)/);
+  if (match?.[1]) return match[1];
+  if (/^[a-zA-Z0-9_-]{11}$/.test(urlOrId)) return urlOrId;
+  return null;
+}
+
 export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
 ): Promise<Track[]> {
-  const { url: backendUrl, headers } = getBackendConfig();
-  const mode = filter === "videos" ? "video" : "music";
-  let res: Response;
-  try {
-    res = await fetch(
-      `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
-      {
-        headers,
-        signal: AbortSignal.timeout(10000),
-        cache: "no-store",
-      }
-    );
-  } catch {
-    throw new Error("YouTube backend unreachable");
+  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
+  if (backendUrl) {
+    const { headers } = getBackendConfig();
+    const mode = filter === "videos" ? "video" : "music";
+    let res: Response;
+    try {
+      res = await fetch(
+        `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(10000),
+          cache: "no-store",
+        }
+      );
+    } catch {
+      throw new Error("YouTube backend unreachable");
+    }
+    if (!res.ok) {
+      throw new Error("YouTube backend unreachable");
+    }
+    const json = await res.json();
+    const results = (json?.results ?? []) as Array<{
+      video_id: string;
+      title: string;
+      artist: string;
+      thumbnail: string;
+      duration: string | number;
+    }>;
+    return results.map((r) => ({
+      id: r.video_id,
+      source: "youtube" as const,
+      title: r.title,
+      artist: r.artist,
+      album: "YouTube",
+      image: r.thumbnail,
+      duration: parseDurationString(r.duration),
+    }));
   }
-  if (!res.ok) {
-    throw new Error("YouTube backend unreachable");
-  }
-  const json = await res.json();
-  const results = (json?.results ?? []) as Array<{
-    video_id: string;
-    title: string;
-    artist: string;
-    thumbnail: string;
-    duration: string | number;
-  }>;
-  return results.map((r) => ({
-    id: r.video_id,
-    source: "youtube" as const,
-    title: r.title,
-    artist: r.artist,
-    album: "YouTube",
-    image: r.thumbnail,
-    duration: parseDurationString(r.duration),
-  }));
+
+  // Fallback to Piped search when YTDLP_BACKEND_URL is not configured
+  const data = await fetchPipedSearchFallback<{
+    items?: Array<{
+      url?: string;
+      title?: string;
+      uploaderName?: string;
+      thumbnail?: string;
+      duration?: number;
+    }>;
+  }>(`/search?q=${encodeURIComponent(query)}&filter=${filter}`);
+
+  return (data.items ?? [])
+    .map((item): Track | null => {
+      const vid = extractPipedVideoId(item.url);
+      if (!vid) return null;
+      return {
+        id: vid,
+        source: "youtube" as const,
+        title: item.title || "Untitled",
+        artist: item.uploaderName || "YouTube",
+        album: "YouTube",
+        image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+        duration: Number(item.duration) || 0,
+      };
+    })
+    .filter((t): t is Track => t !== null)
+    .slice(0, 20);
 }
 
 export async function getYouTubeStream(videoId: string): Promise<string> {
