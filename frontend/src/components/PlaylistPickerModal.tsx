@@ -2,15 +2,22 @@
 
 import { ListMusic, Plus, X } from "lucide-react";
 import { useState } from "react";
-import type { PlaylistRecord } from "@/lib/db";
 import type { Track } from "@/lib/types";
+
+export interface PickerPlaylistItem {
+  id?: string | number;
+  name: string;
+}
 
 interface PlaylistPickerModalProps {
   track: Track | null;
-  playlists: PlaylistRecord[];
+  playlists: PickerPlaylistItem[];
   onClose: () => void;
-  onSelectPlaylist: (playlistId: number, track: Track) => Promise<void>;
-  onCreatePlaylist: (name: string) => Promise<number>;
+  onSelectPlaylist: (
+    playlistId: string | number,
+    track: Track
+  ) => Promise<void>;
+  onCreatePlaylist: (name: string) => Promise<string | number>;
 }
 
 export function PlaylistPickerModal({

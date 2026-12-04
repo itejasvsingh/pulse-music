@@ -1,9 +1,12 @@
 "use client";
 
+import type { User } from "firebase/auth";
 import {
   ArrowLeft,
   ArrowUpLeft,
   ChevronRight,
+  Cloud,
+  CloudDownload,
   Compass,
   Download,
   HardDrive,
@@ -17,14 +20,35 @@ import {
   Search,
   SkipForward,
   Trash2,
+  User as UserIcon,
   WifiOff,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AccountModal } from "@/components/AccountModal";
 import { NowPlayingSheet } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
 import { db, toTrack } from "@/lib/db";
+import {
+  addCloudPlaylistTrack,
+  createCloudPlaylist,
+  deleteCloudDownloadManifest,
+  deleteCloudPlaylist,
+  mergeLocalLibraryToFirestore,
+  removeCloudPlaylistTrack,
+  subscribeAuth,
+  subscribeCloudDownloadsManifest,
+  subscribeCloudLikes,
+  subscribeCloudPlaylistTracks,
+  subscribeCloudPlaylists,
+  toggleCloudLike,
+  upsertCloudDownloadManifest,
+  type CloudDownloadManifest,
+  type CloudLikedTrack,
+  type CloudPlaylist,
+  type CloudPlaylistTrack,
+} from "@/lib/firebase";
 import { formatBytes } from "@/lib/format";
 import { downloadTrackForOffline, resolvePlayableAudio } from "@/lib/offline";
 import type { RepeatMode, Track } from "@/lib/types";
@@ -50,11 +74,25 @@ export default function PulseApp() {
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   // Playlists tab state
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(
-    null
-  );
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<
+    string | number | null
+  >(null);
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
+
+  // Firebase Auth & Cloud state
+  const [user, setUser] = useState<User | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [cloudLikes, setCloudLikes] = useState<CloudLikedTrack[]>([]);
+  const [cloudPlaylists, setCloudPlaylists] = useState<CloudPlaylist[]>([]);
+  const [cloudPlaylistTracks, setCloudPlaylistTracks] = useState<
+    CloudPlaylistTrack[]
+  >([]);
+  const [cloudDownloads, setCloudDownloads] = useState<CloudDownloadManifest[]>(
+    []
+  );
+  const [restoringDownloads, setRestoringDownloads] = useState(false);
+  const mergedUidRef = useRef<string | null>(null);
 
   // Download progress state: trackId -> 0..100
   const [downloadProgress, setDownloadProgress] = useState<
@@ -104,13 +142,30 @@ export default function PulseApp() {
     []
   );
 
+  const activeLikes: Track[] = useMemo(
+    () => (user ? cloudLikes : likedRecords.map(toTrack)),
+    [user, cloudLikes, likedRecords]
+  );
+
+  const activePlaylists = useMemo(
+    () => (user ? cloudPlaylists : playlists),
+    [user, cloudPlaylists, playlists]
+  );
+
   const likedIdSet = useMemo(
-    () => new Set(likedRecords.map((r) => r.id)),
-    [likedRecords]
+    () => new Set(activeLikes.map((r) => r.id)),
+    [activeLikes]
   );
   const offlineIdSet = useMemo(
     () => new Set(offlineRecords.map((r) => r.id)),
     [offlineRecords]
+  );
+  const missingManifestTracks = useMemo(
+    () =>
+      user
+        ? cloudDownloads.filter((d) => !offlineIdSet.has(d.id))
+        : [],
+    [user, cloudDownloads, offlineIdSet]
   );
   const totalOfflineBytes = useMemo(
     () => offlineRecords.reduce((sum, r) => sum + (r.sizeBytes || 0), 0),
@@ -133,6 +188,47 @@ export default function PulseApp() {
     const timer = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Subscribe to Firebase Auth
+  useEffect(() => {
+    return subscribeAuth((fbUser) => {
+      setUser(fbUser);
+      setSelectedPlaylistId(null);
+    });
+  }, []);
+
+  // On sign-in: merge local Dexie library once, then listen to Firestore snapshots
+  useEffect(() => {
+    if (!user) return;
+    const uid = user.uid;
+
+    if (mergedUidRef.current !== uid) {
+      mergedUidRef.current = uid;
+      mergeLocalLibraryToFirestore(uid).catch(() => {});
+    }
+
+    const unsubLikes = subscribeCloudLikes(uid, setCloudLikes);
+    const unsubPlaylists = subscribeCloudPlaylists(uid, setCloudPlaylists);
+    const unsubDownloads = subscribeCloudDownloadsManifest(
+      uid,
+      setCloudDownloads
+    );
+
+    return () => {
+      unsubLikes();
+      unsubPlaylists();
+      unsubDownloads();
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || typeof selectedPlaylistId !== "string") return;
+    return subscribeCloudPlaylistTracks(
+      user.uid,
+      selectedPlaylistId,
+      setCloudPlaylistTracks
+    );
+  }, [user, selectedPlaylistId]);
 
   // Search handler with AbortController + sequence guard
   const runSearch = useCallback(
@@ -552,8 +648,13 @@ export default function PulseApp() {
   // Library actions
   const handleToggleLike = useCallback(
     async (track: Track) => {
-      const exists = await db.likedTracks.get(track.id);
-      if (exists) {
+      const currentlyLiked = likedIdSet.has(track.id);
+      if (user) {
+        await toggleCloudLike(user.uid, track, currentlyLiked);
+        showToast(currentlyLiked ? "Removed from Likes" : "Saved to Likes");
+        return;
+      }
+      if (currentlyLiked) {
         await db.likedTracks.delete(track.id);
         showToast("Removed from Likes");
       } else {
@@ -570,7 +671,7 @@ export default function PulseApp() {
         showToast("Saved to Likes");
       }
     },
-    [showToast]
+    [likedIdSet, showToast, user]
   );
 
   const handleDownloadTrack = useCallback(
@@ -581,6 +682,9 @@ export default function PulseApp() {
         await downloadTrackForOffline(track, (pct) => {
           setDownloadProgress((prev) => ({ ...prev, [track.id]: pct }));
         });
+        if (user) {
+          await upsertCloudDownloadManifest(user.uid, track).catch(() => {});
+        }
         showToast(`Downloaded "${track.title}" for offline playback`);
       } catch (err) {
         setDownloadProgress((prev) => {
@@ -593,12 +697,44 @@ export default function PulseApp() {
         );
       }
     },
-    [offlineIdSet, showToast]
+    [offlineIdSet, showToast, user]
   );
+
+  const handleRestoreDownloads = useCallback(async () => {
+    if (restoringDownloads || missingManifestTracks.length === 0) return;
+    setRestoringDownloads(true);
+    const queueList = [...missingManifestTracks];
+    const worker = async () => {
+      while (queueList.length > 0) {
+        const next = queueList.shift();
+        if (!next) break;
+        const already = await db.offlineDownloads.get(next.id);
+        if (already) continue;
+        try {
+          setDownloadProgress((prev) => ({ ...prev, [next.id]: 1 }));
+          await downloadTrackForOffline(next, (pct) => {
+            setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
+          });
+        } catch {
+          setDownloadProgress((prev) => {
+            const copy = { ...prev };
+            delete copy[next.id];
+            return copy;
+          });
+        }
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    setRestoringDownloads(false);
+    showToast("Downloads restore finished");
+  }, [missingManifestTracks, restoringDownloads, showToast]);
 
   const handleDeleteOffline = useCallback(
     async (track: Track) => {
       await db.offlineDownloads.delete(track.id);
+      if (user) {
+        await deleteCloudDownloadManifest(user.uid, track.id).catch(() => {});
+      }
       setDownloadProgress((prev) => {
         const copy = { ...prev };
         delete copy[track.id];
@@ -606,29 +742,41 @@ export default function PulseApp() {
       });
       showToast("Removed offline download");
     },
-    [showToast]
+    [showToast, user]
   );
 
-  const handleCreatePlaylist = useCallback(async (name: string) => {
-    const id = await db.playlists.add({
-      name: name.trim(),
-      createdAt: Date.now(),
-    });
-    return Number(id);
-  }, []);
+  const handleCreatePlaylist = useCallback(
+    async (name: string): Promise<string | number> => {
+      if (user) {
+        return createCloudPlaylist(user.uid, name);
+      }
+      const id = await db.playlists.add({
+        name: name.trim(),
+        createdAt: Date.now(),
+      });
+      return Number(id);
+    },
+    [user]
+  );
 
   const handleAddTrackToPlaylist = useCallback(
-    async (playlistId: number, track: Track) => {
+    async (playlistId: string | number, track: Track) => {
+      if (user && typeof playlistId === "string") {
+        const added = await addCloudPlaylistTrack(user.uid, playlistId, track);
+        showToast(added ? "Added to playlist" : "Already in playlist");
+        return;
+      }
+      const numericId = Number(playlistId);
       const existing = await db.playlistTracks
         .where("[playlistId+id]")
-        .equals([playlistId, track.id])
+        .equals([numericId, track.id])
         .first();
       if (existing) {
         showToast("Already in playlist");
         return;
       }
       await db.playlistTracks.add({
-        playlistId,
+        playlistId: numericId,
         id: track.id,
         source: track.source,
         title: track.title,
@@ -640,35 +788,43 @@ export default function PulseApp() {
       });
       showToast("Added to playlist");
     },
-    [showToast]
+    [showToast, user]
   );
 
   const handleDeletePlaylist = useCallback(
-    async (playlistId: number) => {
-      await db.transaction("rw", db.playlists, db.playlistTracks, async () => {
-        await db.playlistTracks.where("playlistId").equals(playlistId).delete();
-        await db.playlists.delete(playlistId);
-      });
+    async (playlistId: string | number) => {
+      if (user && typeof playlistId === "string") {
+        await deleteCloudPlaylist(user.uid, playlistId);
+      } else {
+        const numericId = Number(playlistId);
+        await db.transaction("rw", db.playlists, db.playlistTracks, async () => {
+          await db.playlistTracks
+            .where("playlistId")
+            .equals(numericId)
+            .delete();
+          await db.playlists.delete(numericId);
+        });
+      }
       if (selectedPlaylistId === playlistId) {
         setSelectedPlaylistId(null);
       }
       showToast("Playlist deleted");
     },
-    [selectedPlaylistId, showToast]
+    [selectedPlaylistId, showToast, user]
   );
 
   const selectedPlaylist = useMemo(
-    () => playlists.find((p) => p.id === selectedPlaylistId) ?? null,
-    [playlists, selectedPlaylistId]
+    () => activePlaylists.find((p) => p.id === selectedPlaylistId) ?? null,
+    [activePlaylists, selectedPlaylistId]
   );
 
-  const selectedPlaylistTracks = useMemo(
-    () =>
-      selectedPlaylistId
-        ? allPlaylistTracks.filter((t) => t.playlistId === selectedPlaylistId)
-        : [],
-    [allPlaylistTracks, selectedPlaylistId]
-  );
+  const selectedPlaylistTracks: Track[] = useMemo(() => {
+    if (!selectedPlaylistId) return [];
+    if (user) return cloudPlaylistTracks;
+    return allPlaylistTracks
+      .filter((t) => t.playlistId === selectedPlaylistId)
+      .map(toTrack);
+  }, [allPlaylistTracks, cloudPlaylistTracks, selectedPlaylistId, user]);
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
@@ -692,12 +848,38 @@ export default function PulseApp() {
               Pulse
             </span>
           </div>
-          {isOfflinePlayback && currentTrack && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
-              <WifiOff className="h-3.5 w-3.5" />
-              Playing Offline
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {isOfflinePlayback && currentTrack && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                <WifiOff className="h-3.5 w-3.5" />
+                Playing Offline
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              aria-label="Account and cloud sync"
+              className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition active:scale-95 ${
+                user
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+              }`}
+            >
+              {user ? (
+                <>
+                  <Cloud className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline max-w-[120px] truncate">
+                    {user.email}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <UserIcon className="h-3.5 w-3.5" />
+                  <span>Sync</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -939,6 +1121,34 @@ export default function PulseApp() {
               )}
             </div>
 
+            {missingManifestTracks.length > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-3.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-zinc-900">
+                    Cloud downloads available
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {missingManifestTracks.length}{" "}
+                    {missingManifestTracks.length === 1 ? "track" : "tracks"}{" "}
+                    not on this device yet
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={restoringDownloads}
+                  onClick={handleRestoreDownloads}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {restoringDownloads ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CloudDownload className="h-3.5 w-3.5" />
+                  )}
+                  Restore downloads ({missingManifestTracks.length})
+                </button>
+              </div>
+            )}
+
             {offlineRecords.length === 0 ? (
               <div className="py-16 text-center space-y-2">
                 <Download className="mx-auto h-8 w-8 text-zinc-300" />
@@ -983,14 +1193,14 @@ export default function PulseApp() {
               <div>
                 <h2 className="text-lg font-bold text-zinc-900">Liked Songs</h2>
                 <p className="text-xs text-zinc-500">
-                  {likedRecords.length}{" "}
-                  {likedRecords.length === 1 ? "track" : "tracks"}
+                  {activeLikes.length}{" "}
+                  {activeLikes.length === 1 ? "track" : "tracks"}
                 </p>
               </div>
-              {likedRecords.length > 0 && (
+              {activeLikes.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => playTrackList(likedRecords.map(toTrack), 0)}
+                  onClick={() => playTrackList(activeLikes, 0)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
@@ -999,7 +1209,7 @@ export default function PulseApp() {
               )}
             </div>
 
-            {likedRecords.length === 0 ? (
+            {activeLikes.length === 0 ? (
               <div className="py-16 text-center space-y-2">
                 <Heart className="mx-auto h-8 w-8 text-zinc-300" />
                 <p className="text-sm font-medium text-zinc-700">
@@ -1011,26 +1221,21 @@ export default function PulseApp() {
               </div>
             ) : (
               <div className="space-y-1">
-                {likedRecords.map((rec, idx) => {
-                  const track = toTrack(rec);
-                  return (
-                    <TrackRow
-                      key={rec.id}
-                      track={track}
-                      isActive={currentTrack?.id === track.id}
-                      isPlaying={isPlaying}
-                      isLiked={true}
-                      isDownloaded={offlineIdSet.has(track.id)}
-                      downloadProgress={downloadProgress[track.id]}
-                      onPlay={() =>
-                        playTrackList(likedRecords.map(toTrack), idx)
-                      }
-                      onToggleLike={handleToggleLike}
-                      onDownload={handleDownloadTrack}
-                      onAddToPlaylist={setPickerTrack}
-                    />
-                  );
-                })}
+                {activeLikes.map((track, idx) => (
+                  <TrackRow
+                    key={track.id}
+                    track={track}
+                    isActive={currentTrack?.id === track.id}
+                    isPlaying={isPlaying}
+                    isLiked={true}
+                    isDownloaded={offlineIdSet.has(track.id)}
+                    downloadProgress={downloadProgress[track.id]}
+                    onPlay={() => playTrackList(activeLikes, idx)}
+                    onToggleLike={handleToggleLike}
+                    onDownload={handleDownloadTrack}
+                    onAddToPlaylist={setPickerTrack}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -1053,9 +1258,7 @@ export default function PulseApp() {
                   {selectedPlaylistTracks.length > 0 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        playTrackList(selectedPlaylistTracks.map(toTrack), 0)
-                      }
+                      onClick={() => playTrackList(selectedPlaylistTracks, 0)}
                       className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
@@ -1080,35 +1283,39 @@ export default function PulseApp() {
                   </p>
                 ) : (
                   <div className="space-y-1">
-                    {selectedPlaylistTracks.map((rec, idx) => {
-                      const track = toTrack(rec);
-                      return (
-                        <TrackRow
-                          key={`${rec.playlistId}-${rec.id}`}
-                          track={track}
-                          isActive={currentTrack?.id === track.id}
-                          isPlaying={isPlaying}
-                          isLiked={likedIdSet.has(track.id)}
-                          isDownloaded={offlineIdSet.has(track.id)}
-                          downloadProgress={downloadProgress[track.id]}
-                          onPlay={() =>
-                            playTrackList(
-                              selectedPlaylistTracks.map(toTrack),
-                              idx
-                            )
+                    {selectedPlaylistTracks.map((track, idx) => (
+                      <TrackRow
+                        key={`${selectedPlaylistId}-${track.id}`}
+                        track={track}
+                        isActive={currentTrack?.id === track.id}
+                        isPlaying={isPlaying}
+                        isLiked={likedIdSet.has(track.id)}
+                        isDownloaded={offlineIdSet.has(track.id)}
+                        downloadProgress={downloadProgress[track.id]}
+                        onPlay={() =>
+                          playTrackList(selectedPlaylistTracks, idx)
+                        }
+                        onToggleLike={handleToggleLike}
+                        onDownload={handleDownloadTrack}
+                        onAddToPlaylist={setPickerTrack}
+                        onRemove={async () => {
+                          if (user && typeof selectedPlaylistId === "string") {
+                            await removeCloudPlaylistTrack(
+                              user.uid,
+                              selectedPlaylistId,
+                              track.id
+                            );
+                            showToast("Removed from playlist");
+                          } else if (typeof selectedPlaylistId === "number") {
+                            await db.playlistTracks
+                              .where("[playlistId+id]")
+                              .equals([selectedPlaylistId, track.id])
+                              .delete();
+                            showToast("Removed from playlist");
                           }
-                          onToggleLike={handleToggleLike}
-                          onDownload={handleDownloadTrack}
-                          onAddToPlaylist={setPickerTrack}
-                          onRemove={async () => {
-                            if (rec.entryId) {
-                              await db.playlistTracks.delete(rec.entryId);
-                              showToast("Removed from playlist");
-                            }
-                          }}
-                        />
-                      );
-                    })}
+                        }}
+                      />
+                    ))}
                   </div>
                 )}
               </>
@@ -1143,7 +1350,7 @@ export default function PulseApp() {
                   </button>
                 </form>
 
-                {playlists.length === 0 ? (
+                {activePlaylists.length === 0 ? (
                   <div className="py-16 text-center space-y-2">
                     <ListMusic className="mx-auto h-8 w-8 text-zinc-300" />
                     <p className="text-sm font-medium text-zinc-700">
@@ -1155,10 +1362,12 @@ export default function PulseApp() {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {playlists.map((pl) => {
-                      const count = allPlaylistTracks.filter(
-                        (t) => t.playlistId === pl.id
-                      ).length;
+                    {activePlaylists.map((pl) => {
+                      const count = user
+                        ? null
+                        : allPlaylistTracks.filter(
+                            (t) => t.playlistId === pl.id
+                          ).length;
                       return (
                         <div
                           key={pl.id}
@@ -1177,7 +1386,9 @@ export default function PulseApp() {
                                 {pl.name}
                               </p>
                               <p className="text-xs text-zinc-500">
-                                {count} {count === 1 ? "track" : "tracks"}
+                                {count === null
+                                  ? "Cloud playlist"
+                                  : `${count} ${count === 1 ? "track" : "tracks"}`}
                               </p>
                             </div>
                             <ChevronRight className="h-4 w-4 text-zinc-400" />
@@ -1336,10 +1547,17 @@ export default function PulseApp() {
       {/* Add-to-Playlist Modal */}
       <PlaylistPickerModal
         track={pickerTrack}
-        playlists={playlists}
+        playlists={activePlaylists}
         onClose={() => setPickerTrack(null)}
         onSelectPlaylist={handleAddTrackToPlaylist}
         onCreatePlaylist={handleCreatePlaylist}
+      />
+
+      {/* Account & Cloud Sync Modal */}
+      <AccountModal
+        open={accountOpen}
+        user={user}
+        onClose={() => setAccountOpen(false)}
       />
 
       {/* Hidden in-app YouTube audio fallback player (controlled by Mini-Player) */}

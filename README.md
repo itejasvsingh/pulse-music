@@ -1,0 +1,39 @@
+# Pulse
+
+Ad-free hybrid music PWA (Next.js 16 App Router + Dexie IndexedDB + Firebase Auth & Firestore + optional FastAPI `yt-dlp` backend).
+
+## Local Development
+
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+## Firebase Setup (Cloud Sync)
+
+1. Create a Firebase project in the [Firebase Console](https://console.firebase.google.com/).
+2. Enable **Authentication → Sign-in method → Email/Password**.
+3. Enable **Cloud Firestore** (Standard edition).
+4. Add your Vercel domain (e.g. `pulse-music-steel.vercel.app`) under **Authentication → Settings → Authorized domains**.
+5. Deploy Firestore Security Rules from the repo root:
+   ```bash
+   npx firebase-tools login
+   npx firebase-tools use <YOUR_FIREBASE_PROJECT_ID>
+   npx firebase-tools deploy --only firestore:rules
+   ```
+6. Copy your Firebase web config into `frontend/.env.local` (and into Vercel Project Environment Variables):
+   - `NEXT_PUBLIC_FIREBASE_API_KEY`
+   - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
+   - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
+   - `NEXT_PUBLIC_FIREBASE_APP_ID`
+   - `YTDLP_BACKEND_URL` (optional, for YouTube audio extraction)
+
+## Deploy to Vercel
+
+Push to `main` (linked to Vercel with Root Directory `frontend/`) or run:
+```bash
+cd frontend
+npx vercel --prod
+```

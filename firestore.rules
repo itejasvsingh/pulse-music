@@ -1,0 +1,188 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures
+    // scoped strictly under users/{uid}:
+    //
+    // Collection: users/{uid}/likes
+    // Document ID: {trackId}
+    // Fields:
+    //   - id: string (required, 1..256 chars) - Track identifier
+    //   - source: string (required, in ['saavn', 'youtube']) - Music provider
+    //   - title: string (required, 1..500 chars) - Track title
+    //   - artist: string (required, 0..500 chars) - Artist name(s)
+    //   - album: string (required, 0..500 chars) - Album name
+    //   - image: string (required, 0..2048 chars) - Artwork URL or path
+    //   - duration: number (required, >= 0) - Duration in seconds
+    //   - addedAt: number (required, > 0) - Epoch timestamp in ms
+    //
+    // Collection: users/{uid}/playlists
+    // Document ID: {playlistId}
+    // Fields:
+    //   - name: string (required, 1..200 chars) - Playlist name
+    //   - createdAt: number (required, > 0, immutable) - Epoch timestamp in ms
+    //
+    // Collection: users/{uid}/playlists/{playlistId}/tracks
+    // Document ID: {trackId}
+    // Fields:
+    //   - id: string (required, 1..256 chars) - Track identifier
+    //   - source: string (required, in ['saavn', 'youtube']) - Music provider
+    //   - title: string (required, 1..500 chars) - Track title
+    //   - artist: string (required, 0..500 chars) - Artist name(s)
+    //   - album: string (required, 0..500 chars) - Album name
+    //   - image: string (required, 0..2048 chars) - Artwork URL or path
+    //   - duration: number (required, >= 0) - Duration in seconds
+    //   - addedAt: number (required, > 0) - Epoch timestamp in ms
+    //
+    // Collection: users/{uid}/downloads
+    // Document ID: {trackId}
+    // Fields:
+    //   - id: string (required, 1..256 chars) - Track identifier
+    //   - source: string (required, in ['saavn', 'youtube']) - Music provider
+    //   - title: string (required, 1..500 chars) - Track title
+    //   - artist: string (required, 0..500 chars) - Artist name(s)
+    //   - album: string (required, 0..500 chars) - Album name
+    //   - image: string (required, 0..2048 chars) - Artwork URL or path
+    //   - duration: number (required, >= 0) - Duration in seconds
+    //   - downloadedAt: number (required, > 0) - Epoch timestamp in ms
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target userId path
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Validate that all required fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the incoming document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string type and length bounds
+    function validStringLength(value, minLen, maxLen) {
+      return value is string &&
+        value.size() >= minLen &&
+        value.size() <= maxLen;
+    }
+
+    // Validate that specified fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    // Validate shared track metadata fields
+    function isValidTrackCore(data) {
+      return validStringLength(data.id, 1, 256) &&
+        data.source is string &&
+        data.source in ['saavn', 'youtube'] &&
+        validStringLength(data.title, 1, 500) &&
+        validStringLength(data.artist, 0, 500) &&
+        validStringLength(data.album, 0, 500) &&
+        validStringLength(data.image, 0, 2048) &&
+        data.duration is number &&
+        data.duration >= 0;
+    }
+
+    // Validate users/{uid}/likes/{trackId} and users/{uid}/playlists/{playlistId}/tracks/{trackId}
+    function isValidAddedTrack(data) {
+      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedAt'];
+      return hasRequiredFields(allowedFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidTrackCore(data) &&
+        data.addedAt is number &&
+        data.addedAt > 0;
+    }
+
+    // Validate users/{uid}/playlists/{playlistId}
+    function isValidPlaylist(data) {
+      let allowedFields = ['name', 'createdAt'];
+      return hasRequiredFields(allowedFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        validStringLength(data.name, 1, 200) &&
+        data.createdAt is number &&
+        data.createdAt > 0;
+    }
+
+    // Validate users/{uid}/downloads/{trackId}
+    function isValidDownloadedTrack(data) {
+      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'downloadedAt'];
+      return hasRequiredFields(allowedFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidTrackCore(data) &&
+        data.downloadedAt is number &&
+        data.downloadedAt > 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      // Liked tracks
+      match /likes/{trackId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidAddedTrack(request.resource.data);
+        allow update: if isOwner(uid) && isValidAddedTrack(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // User playlists
+      match /playlists/{playlistId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidPlaylist(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidPlaylist(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+
+        // Tracks inside a playlist
+        match /tracks/{trackId} {
+          allow read: if isOwner(uid);
+          allow create: if isOwner(uid) && isValidAddedTrack(request.resource.data);
+          allow update: if isOwner(uid) && isValidAddedTrack(request.resource.data);
+          allow delete: if isOwner(uid);
+        }
+      }
+
+      // Offline download metadata
+      match /downloads/{trackId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);
+        allow update: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
