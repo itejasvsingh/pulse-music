@@ -1,7 +1,7 @@
 "use client";
 
 import { ListMusic, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Track } from "@/lib/types";
 
 export interface PickerPlaylistItem {
@@ -30,6 +30,15 @@ export function PlaylistPickerModal({
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!track) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [track, onClose]);
+
   if (!track) return null;
 
   const handleCreateAndAdd = async (e: React.FormEvent) => {
@@ -53,6 +62,9 @@ export function PlaylistPickerModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add to playlist"
         className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 shadow-2xl border border-zinc-200 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -66,6 +78,7 @@ export function PlaylistPickerModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close playlist picker"
             className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
           >
             <X className="h-4 w-4" />

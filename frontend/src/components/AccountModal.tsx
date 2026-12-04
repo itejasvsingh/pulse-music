@@ -2,7 +2,7 @@
 
 import type { User } from "firebase/auth";
 import { Cloud, CloudOff, Loader2, LogOut, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   isFirebaseConfigured,
   signInEmail,
@@ -32,6 +32,15 @@ export function AccountModal({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 

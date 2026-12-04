@@ -17,7 +17,7 @@ import {
   SkipForward,
   WifiOff,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatDuration } from "@/lib/format";
 import type { RepeatMode, Track } from "@/lib/types";
 
@@ -74,6 +74,15 @@ export function NowPlayingSheet({
 }: NowPlayingSheetProps) {
   const [showQueue, setShowQueue] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open || !track) return null;
 
   const isDownloading =
@@ -81,7 +90,12 @@ export function NowPlayingSheet({
   const effectiveDuration = duration > 0 ? duration : track.duration || 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-white text-zinc-900 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Now playing"
+      className="fixed inset-0 z-50 flex flex-col bg-white text-zinc-900 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+    >
       {/* Top Header */}
       <div className="flex items-center justify-between px-5 py-3">
         <button
@@ -250,6 +264,7 @@ export function NowPlayingSheet({
             <div className="space-y-1.5">
               <input
                 type="range"
+                aria-label="Seek audio position"
                 min={0}
                 max={effectiveDuration || 100}
                 step={1}
