@@ -96,7 +96,6 @@ export default function PulseApp() {
     []
   );
   const [restoringDownloads, setRestoringDownloads] = useState(false);
-  const mergedUidRef = useRef<string | null>(null);
 
   // Download progress state: trackId -> 0..100
   const [downloadProgress, setDownloadProgress] = useState<
@@ -215,15 +214,20 @@ export default function PulseApp() {
     });
   }, []);
 
-  // On sign-in: merge local Dexie library once, then listen to Firestore snapshots
+  // On sign-in: merge local Dexie library once (persisted in IndexedDB), then listen to Firestore
   useEffect(() => {
     if (!user) return;
     const uid = user.uid;
 
-    if (mergedUidRef.current !== uid) {
-      mergedUidRef.current = uid;
-      mergeLocalLibraryToFirestore(uid).catch(() => {});
-    }
+    mergeLocalLibraryToFirestore(uid)
+      .then((didMerge) => {
+        if (didMerge) {
+          showToast("Local library synced to cloud");
+        }
+      })
+      .catch(() => {
+        showToast("Could not sync local library to cloud");
+      });
 
     const unsubLikes = subscribeCloudLikes(uid, setCloudLikes);
     const unsubPlaylists = subscribeCloudPlaylists(uid, setCloudPlaylists);
@@ -237,7 +241,7 @@ export default function PulseApp() {
       unsubPlaylists();
       unsubDownloads();
     };
-  }, [user]);
+  }, [user, showToast]);
 
   useEffect(() => {
     if (!user || typeof selectedPlaylistId !== "string") return;

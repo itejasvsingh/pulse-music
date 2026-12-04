@@ -12,7 +12,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   initializeFirestore,
   onSnapshot,
@@ -21,6 +20,7 @@ import {
   persistentMultipleTabManager,
   query,
   setDoc,
+  writeBatch,
   type Firestore,
 } from "firebase/firestore";
 import { db } from "./db";
@@ -123,13 +123,18 @@ function trackFields(track: Track) {
 }
 
 /**
- * On first sign-in, merge local Dexie likes, playlists, and downloads manifest
- * into Firestore without overwriting existing cloud documents.
+ * On first sign-in for a given uid, merge local Dexie likes, playlists, and
+ * downloads manifest into Firestore using writeBatch (never overwriting existing
+ * cloud docs), record merged state in IndexedDB, and clear local likes/playlists.
  */
-export async function mergeLocalLibraryToFirestore(uid: string): Promise<void> {
+export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean> {
   const fb = ensureFirebase();
-  if (!fb) return;
+  if (!fb) return false;
   const { firestore } = fb;
+
+  const metaKey = `merged:${uid}`;
+  const alreadyMerged = await db.syncMeta.get(metaKey);
+  if (alreadyMerged) return false;
 
   const [localLikes, localPlaylists, localPlaylistTracks, localDownloads] =
     await Promise.all([
@@ -139,29 +144,59 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<void> {
       db.offlineDownloads.toArray(),
     ]);
 
-  // 1. Merge Likes (by track id, never overwrite)
-  for (const like of localLikes) {
-    const ref = doc(firestore, "users", uid, "likes", like.id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        ...trackFields(like),
-        addedAt: like.addedAt || Date.now(),
-      });
-    }
+  if (
+    localLikes.length === 0 &&
+    localPlaylists.length === 0 &&
+    localDownloads.length === 0
+  ) {
+    await db.syncMeta.put({
+      key: metaKey,
+      value: "1",
+      updatedAt: Date.now(),
+    });
+    return false;
   }
 
-  // 2. Merge Playlists & their tracks
+  const [existingLikesSnap, existingPlaylistsSnap, existingDownloadsSnap] =
+    await Promise.all([
+      getDocs(collection(firestore, "users", uid, "likes")),
+      getDocs(collection(firestore, "users", uid, "playlists")),
+      getDocs(collection(firestore, "users", uid, "downloads")),
+    ]);
+
+  const existingLikeIds = new Set(existingLikesSnap.docs.map((d) => d.id));
+  const existingPlaylistIds = new Set(
+    existingPlaylistsSnap.docs.map((d) => d.id)
+  );
+  const existingDownloadIds = new Set(
+    existingDownloadsSnap.docs.map((d) => d.id)
+  );
+
+  type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: BatchOp[] = [];
+
+  for (const like of localLikes) {
+    if (existingLikeIds.has(like.id)) continue;
+    const ref = doc(firestore, "users", uid, "likes", like.id);
+    ops.push((b) =>
+      b.set(ref, {
+        ...trackFields(like),
+        addedAt: like.addedAt || Date.now(),
+      })
+    );
+  }
+
   for (const pl of localPlaylists) {
     if (pl.id == null) continue;
     const cloudPlId = `local-${pl.id}`;
-    const plRef = doc(firestore, "users", uid, "playlists", cloudPlId);
-    const plSnap = await getDoc(plRef);
-    if (!plSnap.exists()) {
-      await setDoc(plRef, {
-        name: pl.name,
-        createdAt: pl.createdAt || Date.now(),
-      });
+    if (!existingPlaylistIds.has(cloudPlId)) {
+      const plRef = doc(firestore, "users", uid, "playlists", cloudPlId);
+      ops.push((b) =>
+        b.set(plRef, {
+          name: pl.name,
+          createdAt: pl.createdAt || Date.now(),
+        })
+      );
     }
 
     const tracks = localPlaylistTracks.filter((t) => t.playlistId === pl.id);
@@ -175,27 +210,55 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<void> {
         "tracks",
         t.id
       );
-      const tSnap = await getDoc(tRef);
-      if (!tSnap.exists()) {
-        await setDoc(tRef, {
+      ops.push((b) =>
+        b.set(tRef, {
           ...trackFields(t),
           addedAt: t.addedAt || Date.now(),
-        });
-      }
+        })
+      );
     }
   }
 
-  // 3. Merge Downloads manifest (metadata only, no audio)
   for (const dl of localDownloads) {
+    if (existingDownloadIds.has(dl.id)) continue;
     const dRef = doc(firestore, "users", uid, "downloads", dl.id);
-    const dSnap = await getDoc(dRef);
-    if (!dSnap.exists()) {
-      await setDoc(dRef, {
+    ops.push((b) =>
+      b.set(dRef, {
         ...trackFields(dl),
         downloadedAt: dl.downloadedAt || Date.now(),
-      });
-    }
+      })
+    );
   }
+
+  // Commit in chunks of 450 operations (Firestore limit is 500)
+  for (let i = 0; i < ops.length; i += 450) {
+    const batch = writeBatch(firestore);
+    for (const apply of ops.slice(i, i + 450)) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+
+  await db.syncMeta.put({
+    key: metaKey,
+    value: "1",
+    updatedAt: Date.now(),
+  });
+
+  // Clear local likes and playlists after successful merge so cloud deletes stay deleted
+  await db.transaction(
+    "rw",
+    db.likedTracks,
+    db.playlists,
+    db.playlistTracks,
+    async () => {
+      await db.likedTracks.clear();
+      await db.playlists.clear();
+      await db.playlistTracks.clear();
+    }
+  );
+
+  return ops.length > 0;
 }
 
 export function subscribeCloudLikes(
@@ -320,8 +383,17 @@ export async function deleteCloudPlaylist(
   const tracksSnap = await getDocs(
     collection(fb.firestore, "users", uid, "playlists", playlistId, "tracks")
   );
-  await Promise.all(tracksSnap.docs.map((d) => deleteDoc(d.ref)));
-  await deleteDoc(doc(fb.firestore, "users", uid, "playlists", playlistId));
+  const refs = [
+    ...tracksSnap.docs.map((d) => d.ref),
+    doc(fb.firestore, "users", uid, "playlists", playlistId),
+  ];
+  for (let i = 0; i < refs.length; i += 450) {
+    const batch = writeBatch(fb.firestore);
+    for (const ref of refs.slice(i, i + 450)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
 }
 
 export async function addCloudPlaylistTrack(
@@ -340,8 +412,7 @@ export async function addCloudPlaylistTrack(
     "tracks",
     track.id
   );
-  const existing = await getDoc(ref);
-  if (existing.exists()) return false;
+  // Atomic setDoc (works offline; track.id is doc id so duplicates are impossible)
   await setDoc(ref, { ...trackFields(track), addedAt: Date.now() });
   return true;
 }

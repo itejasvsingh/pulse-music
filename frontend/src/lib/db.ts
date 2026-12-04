@@ -56,12 +56,19 @@ export interface PlaybackSessionRecord {
   updatedAt: number;
 }
 
+export interface SyncMetaRecord {
+  key: string; // e.g. "merged:<uid>"
+  value: string;
+  updatedAt: number;
+}
+
 class PulseDatabase extends Dexie {
   likedTracks!: Table<LikedTrackRecord, string>;
   playlists!: Table<PlaylistRecord, number>;
   playlistTracks!: Table<PlaylistTrackRecord, number>;
   offlineDownloads!: Table<OfflineDownloadRecord, string>;
   playbackSession!: Table<PlaybackSessionRecord, string>;
+  syncMeta!: Table<SyncMetaRecord, string>;
 
   constructor() {
     super("pulse_music_db");
@@ -77,6 +84,14 @@ class PulseDatabase extends Dexie {
       playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
       offlineDownloads: "id, source, downloadedAt",
       playbackSession: "key, updatedAt",
+    });
+    this.version(3).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
     });
   }
 }

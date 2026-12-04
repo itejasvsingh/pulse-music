@@ -1,0 +1,346 @@
+[debug] [2026-12-04T10:55:24.082Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:55:24.083Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase projects:create pulse-music-2026 --display-name Pulse Music --non-interactive --json
+[debug] [2026-12-04T10:55:24.083Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:55:24.083Z] Platform:      darwin
+[debug] [2026-12-04T10:55:24.083Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:55:24.083Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:55:24.083Z] Time:          Fri Dec 04 2026 16:25:24 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:55:24.083Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:55:24.154Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:55:24.154Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[debug] [2026-12-04T10:55:24.160Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:24.160Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:24.160Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects [none]
+[debug] [2026-12-04T10:55:24.160Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects {"projectId":"pulse-music-2026","name":"Pulse Music"}
+[debug] [2026-12-04T10:55:25.576Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects 409
+[debug] [2026-12-04T10:55:25.576Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects {"error":{"code":409,"message":"Requested entity already exists","status":"ALREADY_EXISTS"}}
+[debug] [2026-12-04T10:55:25.730Z] FirebaseError: Request to https://cloudresourcemanager.googleapis.com/v1/projects had HTTP Error: 409, Requested entity already exists
+    at responseToError (/Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/firebase-tools/lib/responseToError.js:53:12)
+    at RetryOperation._fn (/Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/firebase-tools/lib/apiv2.js:470:77)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+[error] 
+[error] Error: Failed to create project because there is already a project with ID pulse-music-2026. Please try again with a unique project ID.
+[debug] [2026-12-04T10:55:37.113Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:55:37.114Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase projects:create pulse-music-tejasv-2026 --display-name Pulse Music --non-interactive --json
+[debug] [2026-12-04T10:55:37.115Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:55:37.115Z] Platform:      darwin
+[debug] [2026-12-04T10:55:37.115Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:55:37.115Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:55:37.115Z] Time:          Fri Dec 04 2026 16:25:37 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:55:37.115Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:55:37.188Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:55:37.189Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[debug] [2026-12-04T10:55:37.195Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:37.195Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:37.195Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects [none]
+[debug] [2026-12-04T10:55:37.195Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects {"projectId":"pulse-music-tejasv-2026","name":"Pulse Music"}
+[debug] [2026-12-04T10:55:39.027Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects 200
+[debug] [2026-12-04T10:55:39.027Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects {"name":"operations/create_project.global.8693415658275381464"}
+[debug] [2026-12-04T10:55:39.028Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:39.028Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:39.028Z] >>> [apiv2][query] GET https://cloudresourcemanager.googleapis.com/v1/operations/create_project.global.8693415658275381464 [none]
+[debug] [2026-12-04T10:55:40.342Z] <<< [apiv2][status] GET https://cloudresourcemanager.googleapis.com/v1/operations/create_project.global.8693415658275381464 200
+[debug] [2026-12-04T10:55:40.342Z] <<< [apiv2][body] GET https://cloudresourcemanager.googleapis.com/v1/operations/create_project.global.8693415658275381464 {"name":"operations/create_project.global.8693415658275381464","metadata":{"@type":"type.googleapis.com/google.cloudresourcemanager.v1.ProjectCreationStatus","gettable":true,"ready":true},"done":true,"response":{"@type":"type.googleapis.com/google.cloudresourcemanager.v1.Project","projectNumber":"307656895029","projectId":"pulse-music-tejasv-2026","lifecycleState":"ACTIVE","name":"Pulse Music","createTime":"2026-12-04T10:55:38.862Z"}}
+[debug] [2026-12-04T10:55:40.343Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:40.343Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:40.343Z] >>> [apiv2][query] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026:addFirebase [none]
+[debug] [2026-12-04T10:55:44.346Z] <<< [apiv2][status] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026:addFirebase 200
+[debug] [2026-12-04T10:55:44.346Z] <<< [apiv2][body] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026:addFirebase {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz"}
+[debug] [2026-12-04T10:55:44.346Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:44.346Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:44.346Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz [none]
+[debug] [2026-12-04T10:55:47.467Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz 200
+[debug] [2026-12-04T10:55:47.467Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz"}
+[debug] [2026-12-04T10:55:47.969Z] [Add Firebase Poller] Retrying task index 0
+[debug] [2026-12-04T10:55:47.969Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:47.969Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:47.969Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz [none]
+[debug] [2026-12-04T10:55:49.049Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz 200
+[debug] [2026-12-04T10:55:49.050Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz"}
+[debug] [2026-12-04T10:55:50.051Z] [Add Firebase Poller] Retrying task index 0
+[debug] [2026-12-04T10:55:50.052Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:50.052Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:50.052Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz [none]
+[debug] [2026-12-04T10:55:51.296Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz 200
+[debug] [2026-12-04T10:55:51.296Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz"}
+[debug] [2026-12-04T10:55:53.297Z] [Add Firebase Poller] Retrying task index 0
+[debug] [2026-12-04T10:55:53.298Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:53.298Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:53.298Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz [none]
+[debug] [2026-12-04T10:55:54.311Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz 200
+[debug] [2026-12-04T10:55:54.312Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz"}
+[debug] [2026-12-04T10:55:58.312Z] [Add Firebase Poller] Retrying task index 0
+[debug] [2026-12-04T10:55:58.313Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:58.313Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:55:58.313Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz [none]
+[debug] [2026-12-04T10:55:59.593Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz 200
+[debug] [2026-12-04T10:55:59.593Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz {"name":"operations/workflows/Y2M1NGNhYzMtYzMyYy00YmQwLWIwOWQtYzAzOTJiYjU3ZjMz","done":true,"response":{"@type":"type.googleapis.com/google.firebase.service.v1beta1.FirebaseProject","projectId":"pulse-music-tejasv-2026","projectNumber":"307656895029","displayName":"Pulse Music","name":"projects/pulse-music-tejasv-2026","resources":{"hostingSite":"pulse-music-tejasv-2026"}}}
+[info] 
+[info] 🎉🎉🎉 Your Firebase project is ready! 🎉🎉🎉
+[info] 
+[info] Project information:
+[info]    - Project ID: pulse-music-tejasv-2026
+[info]    - Project Name: Pulse Music
+[info] 
+[info] Firebase console is available at
+[info] https://console.firebase.google.com/project/pulse-music-tejasv-2026/overview
+[debug] [2026-12-04T10:56:13.849Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:56:13.850Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase apps:create WEB Pulse Web --project pulse-music-tejasv-2026 --non-interactive --json
+[debug] [2026-12-04T10:56:13.850Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:56:13.850Z] Platform:      darwin
+[debug] [2026-12-04T10:56:13.850Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:56:13.850Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:56:13.850Z] Time:          Fri Dec 04 2026 16:26:13 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:56:13.850Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:56:13.927Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:56:13.927Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[info] Create your WEB app in project pulse-music-tejasv-2026:
+[debug] [2026-12-04T10:56:13.933Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:13.933Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:13.934Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026 [none]
+[debug] [2026-12-04T10:56:14.564Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026 200
+[debug] [2026-12-04T10:56:14.564Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026 {"projectId":"pulse-music-tejasv-2026","projectNumber":"307656895029","displayName":"Pulse Music","name":"projects/pulse-music-tejasv-2026","resources":{"hostingSite":"pulse-music-tejasv-2026"},"state":"ACTIVE","labels":{"firebase":"enabled"},"etag":"1_b1c24539-70b9-46b3-8101-52c7bfc87da7"}
+[info] Firebase Hosting site is present: pulse-music-tejasv-2026.
+[debug] [2026-12-04T10:56:14.566Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:14.566Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:14.566Z] >>> [apiv2][query] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026/webApps [none]
+[debug] [2026-12-04T10:56:14.566Z] >>> [apiv2][body] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026/webApps {"displayName":"Pulse Web"}
+[debug] [2026-12-04T10:56:17.641Z] <<< [apiv2][status] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026/webApps 200
+[debug] [2026-12-04T10:56:17.641Z] <<< [apiv2][body] POST https://firebase.googleapis.com/v1beta1/projects/pulse-music-tejasv-2026/webApps {"name":"operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi"}
+[debug] [2026-12-04T10:56:17.642Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:17.642Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:17.642Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi [none]
+[debug] [2026-12-04T10:56:18.647Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi 200
+[debug] [2026-12-04T10:56:18.648Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi {"name":"operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi"}
+[debug] [2026-12-04T10:56:19.149Z] [Create Web app Poller] Retrying task index 0
+[debug] [2026-12-04T10:56:19.149Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:19.149Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:19.150Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi [none]
+[debug] [2026-12-04T10:56:20.179Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi 200
+[debug] [2026-12-04T10:56:20.179Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi {"name":"operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi"}
+[debug] [2026-12-04T10:56:21.181Z] [Create Web app Poller] Retrying task index 0
+[debug] [2026-12-04T10:56:21.181Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:21.181Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:21.181Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi [none]
+[debug] [2026-12-04T10:56:21.948Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi 200
+[debug] [2026-12-04T10:56:21.949Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi {"name":"operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi"}
+[debug] [2026-12-04T10:56:23.950Z] [Create Web app Poller] Retrying task index 0
+[debug] [2026-12-04T10:56:23.951Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:23.951Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:56:23.952Z] >>> [apiv2][query] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi [none]
+[debug] [2026-12-04T10:56:24.826Z] <<< [apiv2][status] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi 200
+[debug] [2026-12-04T10:56:24.827Z] <<< [apiv2][body] GET https://firebase.googleapis.com/v1beta1/operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi {"name":"operations/workflows/NGRiN2U5OWYtM2QzNi00ZDVkLTk3MGItZWNhNTAxY2RkMTBi","done":true,"response":{"@type":"type.googleapis.com/google.firebase.service.v1beta1.WebApp","name":"projects/pulse-music-tejasv-2026/webApps/1:307656895029:web:cb51e9db0177625146df7c","appId":"1:307656895029:web:cb51e9db0177625146df7c","displayName":"Pulse Web","projectId":"pulse-music-tejasv-2026","webId":"ZmIxNGI2ZDQtY2MxNy00YzVhLTlkMjAtNzNkOWNiNTEwOTIx","apiKeyId":"5fd08c29-fda5-4a64-92d5-5e1fe73d56cb","state":"ACTIVE","expireTime":"1970-01-01T00:00:00Z","etag":"1_85eb841a-7302-4cc9-8fc5-40114c8b65d8"}}
+[info] 
+[info] 🎉🎉🎉 Your Firebase WEB App is ready! 🎉🎉🎉
+[info] 
+[info] App information:
+[info]   - App ID: 1:307656895029:web:cb51e9db0177625146df7c
+[info]   - Display name: Pulse Web
+[info] 
+[info] You can run this command to print out your new app's Google Services config:
+[info]   firebase apps:sdkconfig WEB 1:307656895029:web:cb51e9db0177625146df7c
+[debug] [2026-12-04T10:57:34.259Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:57:34.260Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase firestore:databases:create (default) --location=asia-south1 --project pulse-music-tejasv-2026 --non-interactive --json
+[debug] [2026-12-04T10:57:34.260Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:57:34.260Z] Platform:      darwin
+[debug] [2026-12-04T10:57:34.260Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:57:34.260Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:57:34.260Z] Time:          Fri Dec 04 2026 16:27:34 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:57:34.261Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:57:34.705Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:57:34.705Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[debug] [2026-12-04T10:57:34.705Z] [iam] checking project pulse-music-tejasv-2026 for permissions ["datastore.databases.create","firebase.projects.get"]
+[debug] [2026-12-04T10:57:34.709Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:57:34.709Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:57:34.710Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions [none]
+[debug] [2026-12-04T10:57:34.710Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions  x-goog-user-project=pulse-music-tejasv-2026
+[debug] [2026-12-04T10:57:34.710Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.databases.create","firebase.projects.get"]}
+[debug] [2026-12-04T10:57:35.974Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions 200
+[debug] [2026-12-04T10:57:35.974Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.databases.create","firebase.projects.get"]}
+[debug] [2026-12-04T10:57:35.975Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:57:35.975Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:57:35.976Z] >>> [apiv2][query] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases databaseId=%28default%29
+[debug] [2026-12-04T10:57:35.976Z] >>> [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"locationId":"asia-south1","type":"FIRESTORE_NATIVE","databaseEdition":"STANDARD","deleteProtectionState":"DELETE_PROTECTION_DISABLED","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED","firestoreDataAccessMode":"DATA_ACCESS_MODE_UNSPECIFIED","mongodbCompatibleDataAccessMode":"DATA_ACCESS_MODE_UNSPECIFIED"}
+[debug] [2026-12-04T10:57:36.547Z] <<< [apiv2][status] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases 403
+[debug] [2026-12-04T10:57:36.548Z] <<< [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"error":{"code":403,"message":"Cloud Firestore API has not been used in project pulse-music-tejasv-2026 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","domain":"googleapis.com","metadata":{"service":"firestore.googleapis.com","serviceTitle":"Cloud Firestore API","containerInfo":"pulse-music-tejasv-2026","activationUrl":"https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026","consumer":"projects/pulse-music-tejasv-2026"}},{"@type":"type.googleapis.com/google.rpc.LocalizedMessage","locale":"en-US","message":"Cloud Firestore API has not been used in project pulse-music-tejasv-2026 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."},{"@type":"type.googleapis.com/google.rpc.Help","links":[{"description":"Google developers console API activation","url":"https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026"}]}]}}
+[error] 
+[error] Error: Request to https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases?databaseId=%28default%29 had HTTP Error: 403, Cloud Firestore API has not been used in project pulse-music-tejasv-2026 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.
+[debug] [2026-12-04T10:57:36.931Z] Error Context: {
+  "body": {
+    "error": {
+      "code": 403,
+      "message": "Cloud Firestore API has not been used in project pulse-music-tejasv-2026 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.",
+      "status": "PERMISSION_DENIED",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "SERVICE_DISABLED",
+          "domain": "googleapis.com",
+          "metadata": {
+            "service": "firestore.googleapis.com",
+            "serviceTitle": "Cloud Firestore API",
+            "containerInfo": "pulse-music-tejasv-2026",
+            "activationUrl": "https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026",
+            "consumer": "projects/pulse-music-tejasv-2026"
+          }
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+          "locale": "en-US",
+          "message": "Cloud Firestore API has not been used in project pulse-music-tejasv-2026 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.Help",
+          "links": [
+            {
+              "description": "Google developers console API activation",
+              "url": "https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=pulse-music-tejasv-2026"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "statusCode": 403
+  }
+}
+[debug] [2026-12-04T10:58:28.242Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:58:28.244Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase deploy --only firestore:rules --project pulse-music-tejasv-2026 --non-interactive
+[debug] [2026-12-04T10:58:28.244Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:58:28.244Z] Platform:      darwin
+[debug] [2026-12-04T10:58:28.244Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:58:28.244Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:58:28.244Z] Time:          Fri Dec 04 2026 16:28:28 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:58:28.244Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:58:28.908Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:58:28.909Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[debug] [2026-12-04T10:58:28.909Z] [iam] checking project pulse-music-tejasv-2026 for permissions ["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]
+[debug] [2026-12-04T10:58:28.914Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:28.914Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:28.915Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions [none]
+[debug] [2026-12-04T10:58:28.915Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions  x-goog-user-project=pulse-music-tejasv-2026
+[debug] [2026-12-04T10:58:28.915Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]}
+[debug] [2026-12-04T10:58:30.227Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions 200
+[debug] [2026-12-04T10:58:30.228Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get"]}
+[info] 
+[info] === Deploying to 'pulse-music-tejasv-2026'...
+[info] 
+[info] i  deploying firestore 
+[info] i  firestore: ensuring required API firestore.googleapis.com is enabled... 
+[debug] [2026-12-04T10:58:30.232Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:30.232Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:30.232Z] >>> [apiv2][query] GET https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com [none]
+[debug] [2026-12-04T10:58:30.232Z] >>> [apiv2][(partial)header] GET https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com  x-goog-user-project=pulse-music-tejasv-2026
+[debug] [2026-12-04T10:58:32.213Z] <<< [apiv2][status] GET https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com 200
+[debug] [2026-12-04T10:58:32.213Z] <<< [apiv2][body] GET https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com [omitted]
+[warn] ⚠  firestore: missing required API firestore.googleapis.com. Enabling now... 
+[debug] [2026-12-04T10:58:32.214Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:32.214Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:32.214Z] >>> [apiv2][query] POST https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com:enable [none]
+[debug] [2026-12-04T10:58:32.214Z] >>> [apiv2][(partial)header] POST https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com:enable  x-goog-user-project=pulse-music-tejasv-2026
+[debug] [2026-12-04T10:58:32.720Z] <<< [apiv2][status] POST https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com:enable 200
+[debug] [2026-12-04T10:58:32.720Z] <<< [apiv2][body] POST https://serviceusage.googleapis.com/v1/projects/pulse-music-tejasv-2026/services/firestore.googleapis.com:enable [omitted]
+[info] i  firestore: ensuring required API firestore.googleapis.com is enabled... 
+[debug] [2026-12-04T10:58:42.730Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:42.730Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:42.730Z] >>> [apiv2][query] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default) [none]
+[debug] [2026-12-04T10:58:44.158Z] <<< [apiv2][status] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default) 404
+[debug] [2026-12-04T10:58:44.158Z] <<< [apiv2][body] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default) {"error":{"code":404,"message":"Project 'pulse-music-tejasv-2026' or database '(default)' does not exist.","status":"NOT_FOUND"}}
+[info] i  firestore: Creating the new Firestore database (default)... 
+[debug] [2026-12-04T10:58:44.159Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:44.159Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:44.159Z] >>> [apiv2][query] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases databaseId=%28default%29
+[debug] [2026-12-04T10:58:44.159Z] >>> [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"locationId":"nam5","type":"FIRESTORE_NATIVE","databaseEdition":"STANDARD","deleteProtectionState":"DELETE_PROTECTION_DISABLED","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED"}
+[debug] [2026-12-04T10:58:45.213Z] <<< [apiv2][status] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases 200
+[debug] [2026-12-04T10:58:45.213Z] <<< [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"name":"projects/pulse-music-tejasv-2026/databases/(default)/operations/K_sRK5NQoIgOSk2bdOfkMxAqNW1hbgQiBRBKg_nwEAbYyrnlCAsKJxo","metadata":{"@type":"type.googleapis.com/google.firestore.admin.v1.CreateDatabaseMetadata"},"done":true,"response":{"@type":"type.googleapis.com/google.firestore.admin.v1.Database","name":"projects/pulse-music-tejasv-2026/databases/(default)","uid":"33e4e774-9b4d-4a0e-88a0-50932b11fb2b","createTime":"2026-12-04T10:58:45.155254Z","updateTime":"2026-12-04T10:58:45.155254Z","locationId":"nam5","type":"FIRESTORE_NATIVE","concurrencyMode":"PESSIMISTIC","versionRetentionPeriod":"3600s","earliestVersionTime":"2026-12-04T10:58:45.155254Z","appEngineIntegrationMode":"DISABLED","keyPrefix":"s","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED","deleteProtectionState":"DELETE_PROTECTION_DISABLED","databaseEdition":"STANDARD","freeTier":true,"realtimeUpdatesMode":"REALTIME_UPDATES_MODE_ENABLED","etag":"IJ/En5TMuZgDMLbDnpTMuZgD"}}
+[debug] [2026-12-04T10:58:45.214Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:45.214Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:45.214Z] >>> [apiv2][query] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default)/operations/K_sRK5NQoIgOSk2bdOfkMxAqNW1hbgQiBRBKg_nwEAbYyrnlCAsKJxo [none]
+[debug] [2026-12-04T10:58:45.565Z] <<< [apiv2][status] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default)/operations/K_sRK5NQoIgOSk2bdOfkMxAqNW1hbgQiBRBKg_nwEAbYyrnlCAsKJxo 200
+[debug] [2026-12-04T10:58:45.566Z] <<< [apiv2][body] GET https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases/(default)/operations/K_sRK5NQoIgOSk2bdOfkMxAqNW1hbgQiBRBKg_nwEAbYyrnlCAsKJxo {"name":"projects/pulse-music-tejasv-2026/databases/(default)/operations/K_sRK5NQoIgOSk2bdOfkMxAqNW1hbgQiBRBKg_nwEAbYyrnlCAsKJxo","metadata":{"@type":"type.googleapis.com/google.firestore.admin.v1.CreateDatabaseMetadata"},"done":true,"response":{"@type":"type.googleapis.com/google.firestore.admin.v1.Database","name":"projects/pulse-music-tejasv-2026/databases/(default)","uid":"33e4e774-9b4d-4a0e-88a0-50932b11fb2b","createTime":"2026-12-04T10:58:45.155254Z","updateTime":"2026-12-04T10:58:45.155254Z","locationId":"nam5","type":"FIRESTORE_NATIVE","concurrencyMode":"PESSIMISTIC","versionRetentionPeriod":"3600s","earliestVersionTime":"2026-12-04T10:58:45.155254Z","appEngineIntegrationMode":"DISABLED","keyPrefix":"s","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED","deleteProtectionState":"DELETE_PROTECTION_DISABLED","databaseEdition":"STANDARD","freeTier":true,"realtimeUpdatesMode":"REALTIME_UPDATES_MODE_ENABLED","etag":"IM2XtZTMuZgDMLbDnpTMuZgD"}}
+[info] i  cloud.firestore: checking firestore.rules for compilation errors... 
+[debug] [2026-12-04T10:58:45.569Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:45.569Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:45.570Z] >>> [apiv2][query] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026:test [none]
+[debug] [2026-12-04T10:58:45.570Z] >>> [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026:test [omitted]
+[debug] [2026-12-04T10:58:46.157Z] <<< [apiv2][status] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026:test 200
+[debug] [2026-12-04T10:58:46.158Z] <<< [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026:test {}
+[info] ✔  cloud.firestore: rules file firestore.rules compiled successfully 
+[debug] [2026-12-04T10:58:46.159Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:46.159Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:46.159Z] >>> [apiv2][query] GET https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases pageSize=10&pageToken=
+[debug] [2026-12-04T10:58:47.617Z] <<< [apiv2][status] GET https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases 200
+[debug] [2026-12-04T10:58:47.618Z] <<< [apiv2][body] GET https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases {}
+[info] i  firestore: uploading rules firestore.rules... 
+[debug] [2026-12-04T10:58:47.618Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:47.619Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:47.619Z] >>> [apiv2][query] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/rulesets [none]
+[debug] [2026-12-04T10:58:47.619Z] >>> [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/rulesets [omitted]
+[debug] [2026-12-04T10:58:49.263Z] <<< [apiv2][status] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/rulesets 200
+[debug] [2026-12-04T10:58:49.264Z] <<< [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/rulesets {"name":"projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e","source":{"files":[{"content":"rules_version = '2';\n\nservice cloud.firestore {\n  match /databases/{database}/documents {\n\n    // ===============================================================\n    // Assumed Data Model\n    // ===============================================================\n    //\n    // This security rules file assumes the following data structures\n    // scoped strictly under users/{uid}:\n    //\n    // Collection: users/{uid}/likes\n    // Document ID: {trackId}\n    // Fields:\n    //   - id: string (required, 1..256 chars) - Track identifier\n    //   - source: string (required, in ['saavn', 'youtube']) - Music provider\n    //   - title: string (required, 1..500 chars) - Track title\n    //   - artist: string (required, 0..500 chars) - Artist name(s)\n    //   - album: string (required, 0..500 chars) - Album name\n    //   - image: string (required, 0..2048 chars) - Artwork URL or path\n    //   - duration: number (required, >= 0) - Duration in seconds\n    //   - addedAt: number (required, > 0) - Epoch timestamp in ms\n    //\n    // Collection: users/{uid}/playlists\n    // Document ID: {playlistId}\n    // Fields:\n    //   - name: string (required, 1..200 chars) - Playlist name\n    //   - createdAt: number (required, > 0, immutable) - Epoch timestamp in ms\n    //\n    // Collection: users/{uid}/playlists/{playlistId}/tracks\n    // Document ID: {trackId}\n    // Fields:\n    //   - id: string (required, 1..256 chars) - Track identifier\n    //   - source: string (required, in ['saavn', 'youtube']) - Music provider\n    //   - title: string (required, 1..500 chars) - Track title\n    //   - artist: string (required, 0..500 chars) - Artist name(s)\n    //   - album: string (required, 0..500 chars) - Album name\n    //   - image: string (required, 0..2048 chars) - Artwork URL or path\n    //   - duration: number (required, >= 0) - Duration in seconds\n    //   - addedAt: number (required, > 0) - Epoch timestamp in ms\n    //\n    // Collection: users/{uid}/downloads\n    // Document ID: {trackId}\n    // Fields:\n    //   - id: string (required, 1..256 chars) - Track identifier\n    //   - source: string (required, in ['saavn', 'youtube']) - Music provider\n    //   - title: string (required, 1..500 chars) - Track title\n    //   - artist: string (required, 0..500 chars) - Artist name(s)\n    //   - album: string (required, 0..500 chars) - Album name\n    //   - image: string (required, 0..2048 chars) - Artwork URL or path\n    //   - duration: number (required, >= 0) - Duration in seconds\n    //   - downloadedAt: number (required, > 0) - Epoch timestamp in ms\n    //\n    // ===============================================================\n\n    // ===============================================================\n    // Helper Functions\n    // ===============================================================\n\n    // Check if the request is from an authenticated user\n    function isAuthenticated() {\n      return request.auth != null;\n    }\n\n    // Check if the authenticated user owns the target userId path\n    function isOwner(uid) {\n      return isAuthenticated() && request.auth.uid == uid;\n    }\n\n    // Validate that all required fields exist on the incoming document\n    function hasRequiredFields(fields) {\n      return request.resource.data.keys().hasAll(fields);\n    }\n\n    // Validate that the incoming document contains only allowed fields\n    function hasOnlyAllowedFields(fields) {\n      return request.resource.data.keys().hasOnly(fields);\n    }\n\n    // Validate string type and length bounds\n    function validStringLength(value, minLen, maxLen) {\n      return value is string &&\n        value.size() >= minLen &&\n        value.size() <= maxLen;\n    }\n\n    // Validate that specified fields have not changed on update\n    function areImmutableFieldsUnchanged(fields) {\n      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);\n    }\n\n    // ===============================================================\n    // Domain Validators (Used in BOTH create and update rules)\n    // ===============================================================\n\n    // Validate shared track metadata fields\n    function isValidTrackCore(data) {\n      return validStringLength(data.id, 1, 256) &&\n        data.source is string &&\n        data.source in ['saavn', 'youtube'] &&\n        validStringLength(data.title, 1, 500) &&\n        validStringLength(data.artist, 0, 500) &&\n        validStringLength(data.album, 0, 500) &&\n        validStringLength(data.image, 0, 2048) &&\n        data.duration is number &&\n        data.duration >= 0;\n    }\n\n    // Validate users/{uid}/likes/{trackId} and users/{uid}/playlists/{playlistId}/tracks/{trackId}\n    function isValidAddedTrack(data) {\n      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedAt'];\n      return hasRequiredFields(allowedFields) &&\n        hasOnlyAllowedFields(allowedFields) &&\n        isValidTrackCore(data) &&\n        data.addedAt is number &&\n        data.addedAt > 0;\n    }\n\n    // Validate users/{uid}/playlists/{playlistId}\n    function isValidPlaylist(data) {\n      let allowedFields = ['name', 'createdAt'];\n      return hasRequiredFields(allowedFields) &&\n        hasOnlyAllowedFields(allowedFields) &&\n        validStringLength(data.name, 1, 200) &&\n        data.createdAt is number &&\n        data.createdAt > 0;\n    }\n\n    // Validate users/{uid}/downloads/{trackId}\n    function isValidDownloadedTrack(data) {\n      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'downloadedAt'];\n      return hasRequiredFields(allowedFields) &&\n        hasOnlyAllowedFields(allowedFields) &&\n        isValidTrackCore(data) &&\n        data.downloadedAt is number &&\n        data.downloadedAt > 0;\n    }\n\n    // ===============================================================\n    // Collection Rules\n    // ===============================================================\n\n    match /users/{uid} {\n      // Liked tracks\n      match /likes/{trackId} {\n        allow read: if isOwner(uid);\n        allow create: if isOwner(uid) && isValidAddedTrack(request.resource.data);\n        allow update: if isOwner(uid) && isValidAddedTrack(request.resource.data);\n        allow delete: if isOwner(uid);\n      }\n\n      // User playlists\n      match /playlists/{playlistId} {\n        allow read: if isOwner(uid);\n        allow create: if isOwner(uid) && isValidPlaylist(request.resource.data);\n        allow update: if isOwner(uid) &&\n          isValidPlaylist(request.resource.data) &&\n          areImmutableFieldsUnchanged(['createdAt']);\n        allow delete: if isOwner(uid);\n\n        // Tracks inside a playlist\n        match /tracks/{trackId} {\n          allow read: if isOwner(uid);\n          allow create: if isOwner(uid) && isValidAddedTrack(request.resource.data);\n          allow update: if isOwner(uid) && isValidAddedTrack(request.resource.data);\n          allow delete: if isOwner(uid);\n        }\n      }\n\n      // Offline download metadata\n      match /downloads/{trackId} {\n        allow read: if isOwner(uid);\n        allow create: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);\n        allow update: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);\n        allow delete: if isOwner(uid);\n      }\n    }\n\n    // ===============================================================\n    // Default Deny\n    // ===============================================================\n\n    match /{document=**} {\n      allow read, write: if false;\n    }\n  }\n}\n","name":"firestore.rules"}]},"createTime":"2026-12-04T10:58:49.089138Z","metadata":{"services":["cloud.firestore"]}}
+[debug] [2026-12-04T10:58:49.264Z] [rules] created ruleset projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e
+[debug] [2026-12-04T10:58:49.264Z] [rules] releasing cloud.firestore with ruleset projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e
+[debug] [2026-12-04T10:58:49.264Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:49.264Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:49.265Z] >>> [apiv2][query] PATCH https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases/cloud.firestore [none]
+[debug] [2026-12-04T10:58:49.265Z] >>> [apiv2][body] PATCH https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases/cloud.firestore {"release":{"name":"projects/pulse-music-tejasv-2026/releases/cloud.firestore","rulesetName":"projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e"}}
+[debug] [2026-12-04T10:58:50.615Z] <<< [apiv2][status] PATCH https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases/cloud.firestore 404
+[debug] [2026-12-04T10:58:50.615Z] <<< [apiv2][body] PATCH https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases/cloud.firestore {"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}
+[debug] [2026-12-04T10:58:50.615Z] [rules] ruleset update failed, attempting to create instead
+[debug] [2026-12-04T10:58:50.615Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:50.615Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:58:50.616Z] >>> [apiv2][query] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases [none]
+[debug] [2026-12-04T10:58:50.616Z] >>> [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases {"name":"projects/pulse-music-tejasv-2026/releases/cloud.firestore","rulesetName":"projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e"}
+[debug] [2026-12-04T10:58:51.292Z] <<< [apiv2][status] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases 200
+[debug] [2026-12-04T10:58:51.292Z] <<< [apiv2][body] POST https://firebaserules.googleapis.com/v1/projects/pulse-music-tejasv-2026/releases {"name":"projects/pulse-music-tejasv-2026/releases/cloud.firestore","rulesetName":"projects/pulse-music-tejasv-2026/rulesets/87cb2c11-de57-48b2-be24-35da90c42b0e","createTime":"2026-12-04T10:58:51.232119Z","updateTime":"2026-12-04T10:58:51.232119Z"}
+[debug] [2026-12-04T10:58:51.292Z] [rules] created release projects/pulse-music-tejasv-2026/releases/cloud.firestore
+[info] ✔  firestore: released rules firestore.rules to cloud.firestore 
+[info] 
+[info] ✔  Deploy complete! 
+[info] 
+[info] Project Console: https://console.firebase.google.com/project/pulse-music-tejasv-2026/overview
+[debug] [2026-12-04T10:59:13.748Z] ----------------------------------------------------------------------
+[debug] [2026-12-04T10:59:13.749Z] Command:       /Users/tejasv/.nvm/versions/node/v24.17.0/bin/node /Users/tejasv/.npm/_npx/ba4f1959e38407b5/node_modules/.bin/firebase firestore:databases:create (default) --location=asia-south1 --project pulse-music-tejasv-2026 --non-interactive --json
+[debug] [2026-12-04T10:59:13.749Z] CLI Version:   15.38.1
+[debug] [2026-12-04T10:59:13.749Z] Platform:      darwin
+[debug] [2026-12-04T10:59:13.749Z] Node Version:  v24.17.0
+[debug] [2026-12-04T10:59:13.749Z] Detected Agent: antigravity
+[debug] [2026-12-04T10:59:13.749Z] Time:          Fri Dec 04 2026 16:29:13 GMT+0530 (India Standard Time)
+[debug] [2026-12-04T10:59:13.749Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-04T10:59:14.170Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-04T10:59:14.170Z] > authorizing via signed-in user (tejasvsingh001@gmail.com)
+[debug] [2026-12-04T10:59:14.170Z] [iam] checking project pulse-music-tejasv-2026 for permissions ["datastore.databases.create","firebase.projects.get"]
+[debug] [2026-12-04T10:59:14.174Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:59:14.174Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:59:14.175Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions [none]
+[debug] [2026-12-04T10:59:14.175Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions  x-goog-user-project=pulse-music-tejasv-2026
+[debug] [2026-12-04T10:59:14.175Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.databases.create","firebase.projects.get"]}
+[debug] [2026-12-04T10:59:15.500Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions 200
+[debug] [2026-12-04T10:59:15.501Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/pulse-music-tejasv-2026:testIamPermissions {"permissions":["datastore.databases.create","firebase.projects.get"]}
+[debug] [2026-12-04T10:59:15.502Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:59:15.502Z] Checked if tokens are valid: true, expires at: 1796385267979
+[debug] [2026-12-04T10:59:15.502Z] >>> [apiv2][query] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases databaseId=%28default%29
+[debug] [2026-12-04T10:59:15.502Z] >>> [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"locationId":"asia-south1","type":"FIRESTORE_NATIVE","databaseEdition":"STANDARD","deleteProtectionState":"DELETE_PROTECTION_DISABLED","pointInTimeRecoveryEnablement":"POINT_IN_TIME_RECOVERY_DISABLED","firestoreDataAccessMode":"DATA_ACCESS_MODE_UNSPECIFIED","mongodbCompatibleDataAccessMode":"DATA_ACCESS_MODE_UNSPECIFIED"}
+[debug] [2026-12-04T10:59:21.732Z] <<< [apiv2][status] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases 409
+[debug] [2026-12-04T10:59:21.732Z] <<< [apiv2][body] POST https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases {"error":{"code":409,"message":"Database already exists. Please use another database_id","status":"ALREADY_EXISTS"}}
+[error] 
+[error] Error: Request to https://firestore.googleapis.com/v1/projects/pulse-music-tejasv-2026/databases?databaseId=%28default%29 had HTTP Error: 409, Database already exists. Please use another database_id
+[debug] [2026-12-04T10:59:21.879Z] Error Context: {
+  "body": {
+    "error": {
+      "code": 409,
+      "message": "Database already exists. Please use another database_id",
+      "status": "ALREADY_EXISTS"
+    }
+  },
+  "response": {
+    "statusCode": 409
+  }
+}
