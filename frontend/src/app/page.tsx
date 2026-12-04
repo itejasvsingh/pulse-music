@@ -102,6 +102,15 @@ export default function PulseApp() {
   const [downloadProgress, setDownloadProgress] = useState<
     Record<string, number>
   >({});
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, boolean>>(
+    {}
+  );
+  const downloadQueueRef = useRef<Track[]>([]);
+  const activeDownloadsRef = useRef<number>(0);
+  const downloadControllersRef = useRef<Map<string, AbortController>>(
+    new Map()
+  );
+  const pumpDownloadQueueRef = useRef<() => void>(() => {});
   const [toast, setToast] = useState<string | null>(null);
 
   // Player state
@@ -830,31 +839,133 @@ export default function PulseApp() {
     [likedIdSet, showToast, user]
   );
 
+  const pumpDownloadQueue = useCallback(() => {
+    while (activeDownloadsRef.current < 2 && downloadQueueRef.current.length > 0) {
+      const next = downloadQueueRef.current.shift();
+      if (!next) break;
+      activeDownloadsRef.current += 1;
+      const controller = new AbortController();
+      downloadControllersRef.current.set(next.id, controller);
+
+      downloadTrackForOffline(
+        next,
+        (pct) => {
+          setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
+        },
+        controller.signal,
+        saavnQuality
+      )
+        .then(async () => {
+          if (user) {
+            await upsertCloudDownloadManifest(user.uid, next).catch(() => {});
+          }
+          setDownloadErrors((prev) => {
+            const copy = { ...prev };
+            delete copy[next.id];
+            return copy;
+          });
+          showToast(`Downloaded "${next.title}"`);
+        })
+        .catch((err) => {
+          setDownloadProgress((prev) => {
+            const copy = { ...prev };
+            delete copy[next.id];
+            return copy;
+          });
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return;
+          }
+          setDownloadErrors((prev) => ({ ...prev, [next.id]: true }));
+          showToast(
+            err instanceof Error ? err.message : "Offline download failed"
+          );
+        })
+        .finally(() => {
+          downloadControllersRef.current.delete(next.id);
+          activeDownloadsRef.current -= 1;
+          pumpDownloadQueueRef.current();
+        });
+    }
+  }, [saavnQuality, showToast, user]);
+
+  useEffect(() => {
+    pumpDownloadQueueRef.current = pumpDownloadQueue;
+  }, [pumpDownloadQueue]);
+
   const handleDownloadTrack = useCallback(
     async (track: Track) => {
       if (offlineIdSet.has(track.id)) return;
-      setDownloadProgress((prev) => ({ ...prev, [track.id]: 1 }));
-      try {
-        await downloadTrackForOffline(track, (pct) => {
-          setDownloadProgress((prev) => ({ ...prev, [track.id]: pct }));
-        });
-        if (user) {
-          await upsertCloudDownloadManifest(user.uid, track).catch(() => {});
-        }
-        showToast(`Downloaded "${track.title}" for offline playback`);
-      } catch (err) {
-        setDownloadProgress((prev) => {
-          const copy = { ...prev };
-          delete copy[track.id];
-          return copy;
-        });
-        showToast(
-          err instanceof Error ? err.message : "Offline download failed"
-        );
+      if (
+        downloadControllersRef.current.has(track.id) ||
+        downloadQueueRef.current.some((t) => t.id === track.id)
+      ) {
+        return;
       }
+      setDownloadErrors((prev) => {
+        const copy = { ...prev };
+        delete copy[track.id];
+        return copy;
+      });
+      setDownloadProgress((prev) => ({ ...prev, [track.id]: 1 }));
+      downloadQueueRef.current.push(track);
+      pumpDownloadQueue();
     },
-    [offlineIdSet, showToast, user]
+    [offlineIdSet, pumpDownloadQueue]
   );
+
+  const handleDownloadBatch = useCallback(
+    (tracks: Track[]) => {
+      const pending = tracks.filter(
+        (t) =>
+          !offlineIdSet.has(t.id) &&
+          !downloadControllersRef.current.has(t.id) &&
+          !downloadQueueRef.current.some((q) => q.id === t.id)
+      );
+      if (pending.length === 0) {
+        showToast("All tracks are already downloaded");
+        return;
+      }
+      for (const t of pending) {
+        setDownloadProgress((prev) => ({ ...prev, [t.id]: 1 }));
+        downloadQueueRef.current.push(t);
+      }
+      pumpDownloadQueue();
+      showToast(`Queued ${pending.length} downloads`);
+    },
+    [offlineIdSet, pumpDownloadQueue, showToast]
+  );
+
+  const handleCancelDownload = useCallback(
+    (track: Track) => {
+      downloadQueueRef.current = downloadQueueRef.current.filter(
+        (t) => t.id !== track.id
+      );
+      const ctrl = downloadControllersRef.current.get(track.id);
+      if (ctrl) ctrl.abort();
+      setDownloadProgress((prev) => {
+        const copy = { ...prev };
+        delete copy[track.id];
+        return copy;
+      });
+      showToast(`Cancelled "${track.title}"`);
+    },
+    [showToast]
+  );
+
+  const handleClearAllDownloads = useCallback(async () => {
+    const existing = await db.offlineDownloads.toArray();
+    await db.offlineDownloads.clear();
+    if (user) {
+      await Promise.all(
+        existing.map((r) =>
+          deleteCloudDownloadManifest(user.uid, r.id).catch(() => {})
+        )
+      );
+    }
+    setDownloadProgress({});
+    setDownloadErrors({});
+    showToast("Cleared all offline downloads");
+  }, [showToast, user]);
 
   const handleRestoreDownloads = useCallback(async () => {
     if (restoringDownloads || missingManifestTracks.length === 0) return;
@@ -1234,6 +1345,7 @@ export default function PulseApp() {
                     isLiked={likedIdSet.has(track.id)}
                     isDownloaded={offlineIdSet.has(track.id)}
                     downloadProgress={downloadProgress[track.id]}
+                    downloadError={downloadErrors[track.id]}
                     onPlay={playTrackWithRadio}
                     onPointerDown={(t) => {
                       if (t.source === "youtube") {
@@ -1244,6 +1356,7 @@ export default function PulseApp() {
                     onAddToQueue={handleAddToQueue}
                     onToggleLike={handleToggleLike}
                     onDownload={handleDownloadTrack}
+                    onCancelDownload={handleCancelDownload}
                     onAddToPlaylist={setPickerTrack}
                   />
                 ))}
@@ -1272,16 +1385,25 @@ export default function PulseApp() {
                 </div>
               </div>
               {offlineRecords.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    playTrackList(offlineRecords.map(toTrack), 0)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  Play All
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleClearAllDownloads}
+                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                  >
+                    Clear all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playTrackList(offlineRecords.map(toTrack), 0)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Play All
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1362,14 +1484,24 @@ export default function PulseApp() {
                 </p>
               </div>
               {activeLikes.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => playTrackList(activeLikes, 0)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  Play All
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadBatch(activeLikes)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => playTrackList(activeLikes, 0)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Play All
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1394,9 +1526,13 @@ export default function PulseApp() {
                     isLiked={true}
                     isDownloaded={offlineIdSet.has(track.id)}
                     downloadProgress={downloadProgress[track.id]}
+                    downloadError={downloadErrors[track.id]}
                     onPlay={() => playTrackList(activeLikes, idx)}
+                    onPlayNext={handlePlayNext}
+                    onAddToQueue={handleAddToQueue}
                     onToggleLike={handleToggleLike}
                     onDownload={handleDownloadTrack}
+                    onCancelDownload={handleCancelDownload}
                     onAddToPlaylist={setPickerTrack}
                   />
                 ))}
@@ -1420,14 +1556,24 @@ export default function PulseApp() {
                     Playlists
                   </button>
                   {selectedPlaylistTracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => playTrackList(selectedPlaylistTracks, 0)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      Play All
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadBatch(selectedPlaylistTracks)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download all
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playTrackList(selectedPlaylistTracks, 0)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        Play All
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -1456,11 +1602,15 @@ export default function PulseApp() {
                         isLiked={likedIdSet.has(track.id)}
                         isDownloaded={offlineIdSet.has(track.id)}
                         downloadProgress={downloadProgress[track.id]}
+                        downloadError={downloadErrors[track.id]}
                         onPlay={() =>
                           playTrackList(selectedPlaylistTracks, idx)
                         }
+                        onPlayNext={handlePlayNext}
+                        onAddToQueue={handleAddToQueue}
                         onToggleLike={handleToggleLike}
                         onDownload={handleDownloadTrack}
+                        onCancelDownload={handleCancelDownload}
                         onAddToPlaylist={setPickerTrack}
                         onRemove={async () => {
                           if (user && typeof selectedPlaylistId === "string") {

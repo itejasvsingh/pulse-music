@@ -113,26 +113,80 @@ export async function resolvePlayableAudio(
   };
 }
 
+let storagePersistRequested = false;
+
+async function ensurePersistentStorage(): Promise<void> {
+  if (storagePersistRequested) return;
+  storagePersistRequested = true;
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.storage &&
+      typeof navigator.storage.persist === "function"
+    ) {
+      await navigator.storage.persist();
+    }
+  } catch {
+    // Best-effort persistence request
+  }
+}
+
 export async function downloadTrackForOffline(
   track: Track,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal,
+  quality: SaavnQuality = "160kbps"
 ): Promise<void> {
-  onProgress?.(5);
+  await ensurePersistentStorage();
+  onProgress?.(2);
 
-  const streamRes = await fetch(
-    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`
-  );
-  if (!streamRes.ok) {
-    const err = await streamRes.json().catch(() => ({}));
-    throw new Error(err?.error || "Failed to get download stream");
+  let remoteUrl =
+    track.source === "saavn"
+      ? quality === "320kbps"
+        ? track.streamUrl320 || track.streamUrl
+        : track.streamUrl160 || track.streamUrl
+      : undefined;
+  let resolvedSource: string | undefined = track.source;
+
+  if (!remoteUrl) {
+    const streamRes = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`,
+      { signal }
+    );
+    if (!streamRes.ok) {
+      const err = await streamRes.json().catch(() => ({}));
+      throw new Error(err?.error || "Failed to get download stream");
+    }
+    const streamJson = (await streamRes.json()) as {
+      url: string;
+      source?: string;
+    };
+    remoteUrl = streamJson.url;
+    resolvedSource = streamJson.source;
   }
-  const { url: remoteUrl, source: resolvedSource } =
-    (await streamRes.json()) as { url: string; source?: string };
   if (!remoteUrl) throw new Error("Empty stream URL");
 
-  const audioRes = await fetch(
-    `/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`
-  );
+  // Try direct fetch from Saavn CDN first to avoid Vercel serverless limits;
+  // fall back to /api/proxy-audio if CORS blocks it.
+  let audioRes: Response | null = null;
+  if (track.source === "saavn" || resolvedSource === "saavn-fallback") {
+    try {
+      const directRes = await fetch(remoteUrl, { signal });
+      if (directRes.ok) {
+        audioRes = directRes;
+      }
+    } catch {
+      // CORS or network error -> fall back to proxy
+    }
+  }
+
+  if (!audioRes) {
+    audioRes = await fetch(
+      `/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`,
+      { signal }
+    );
+  }
+
   if (!audioRes.ok) {
     if (track.source === "youtube" && resolvedSource !== "saavn-fallback") {
       throw new Error(
@@ -160,16 +214,26 @@ export async function downloadTrackForOffline(
         onProgress?.(pct);
       }
     }
+    if (received !== contentLength) {
+      throw new Error("Incomplete download — please retry");
+    }
     audioBlob = new Blob(chunks as BlobPart[], { type: contentType });
   } else {
     onProgress?.(50);
     audioBlob = await audioRes.blob();
+    if (contentLength > 0 && audioBlob.size !== contentLength) {
+      throw new Error("Incomplete download — please retry");
+    }
+  }
+
+  if (audioBlob.size === 0) {
+    throw new Error("Downloaded audio was empty");
   }
 
   let artworkBlob: Blob | null = null;
   if (track.image) {
     try {
-      const artRes = await fetch(track.image);
+      const artRes = await fetch(track.image, { signal });
       if (artRes.ok) {
         artworkBlob = await artRes.blob();
       }

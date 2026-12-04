@@ -10,6 +10,7 @@ import {
   Loader2,
   MoreVertical,
   Music2,
+  RotateCcw,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -23,12 +24,14 @@ interface TrackRowProps {
   isLiked: boolean;
   isDownloaded: boolean;
   downloadProgress?: number; // 0..100 when downloading
+  downloadError?: boolean;
   onPlay: (track: Track) => void;
   onPointerDown?: (track: Track) => void;
   onPlayNext?: (track: Track) => void;
   onAddToQueue?: (track: Track) => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
+  onCancelDownload?: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
   onRemove?: (track: Track) => void;
 }
@@ -40,12 +43,14 @@ export function TrackRow({
   isLiked,
   isDownloaded,
   downloadProgress,
+  downloadError,
   onPlay,
   onPointerDown,
   onPlayNext,
   onAddToQueue,
   onToggleLike,
   onDownload,
+  onCancelDownload,
   onAddToPlaylist,
   onRemove,
 }: TrackRowProps) {
@@ -145,15 +150,38 @@ export function TrackRow({
 
         <button
           type="button"
-          onClick={() => onDownload(track)}
-          disabled={isDownloading || isDownloaded}
-          aria-label={isDownloaded ? "Saved offline" : "Download offline"}
-          className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-zinc-200/60 active:scale-95 disabled:opacity-90"
+          onClick={() => {
+            if (isDownloading) {
+              onCancelDownload?.(track);
+            } else {
+              onDownload(track);
+            }
+          }}
+          disabled={isDownloaded}
+          aria-label={
+            isDownloaded
+              ? "Saved offline"
+              : isDownloading
+              ? `Downloading ${downloadProgress ?? 0}%, tap to cancel`
+              : downloadError
+              ? "Retry download"
+              : "Download offline"
+          }
+          title={
+            isDownloading
+              ? `${downloadProgress ?? 0}% (tap to cancel)`
+              : downloadError
+              ? "Download failed — tap to retry"
+              : undefined
+          }
+          className="relative flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-zinc-200/60 active:scale-95 disabled:opacity-90"
         >
           {isDownloading ? (
             <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
           ) : isDownloaded ? (
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          ) : downloadError ? (
+            <RotateCcw className="h-4 w-4 text-rose-500" />
           ) : (
             <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700" />
           )}
