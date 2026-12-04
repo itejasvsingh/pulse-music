@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from "next/server";
+import { searchSaavn, searchYouTube } from "@/lib/music-providers";
+import type { Track } from "@/lib/types";
+
+function interleaveTracks(a: Track[], b: Track[]): Track[] {
+  const merged: Track[] = [];
+  const max = Math.max(a.length, b.length);
+  for (let i = 0; i < max; i++) {
+    if (i < a.length) merged.push(a[i]);
+    if (i < b.length) merged.push(b[i]);
+  }
+  return merged;
+}
+
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const query = searchParams.get("q")?.trim() ?? "";
+  const source = searchParams.get("source") ?? "saavn";
+  const ytFilter =
+    searchParams.get("ytFilter") === "videos" ? "videos" : "music_songs";
+
+  if (!query) {
+    return NextResponse.json(
+      { error: "Missing search query 'q'" },
+      { status: 400 }
+    );
+  }
+
+  try {
+    if (source === "saavn") {
+      const tracks = await searchSaavn(query, 20);
+      return NextResponse.json({ query, source, tracks });
+    }
+
+    if (source === "youtube") {
+      const tracks = await searchYouTube(query, ytFilter);
+      return NextResponse.json({ query, source, tracks });
+    }
+
+    if (source === "all") {
+      const [saavnRes, ytRes] = await Promise.allSettled([
+        searchSaavn(query, 12),
+        searchYouTube(query, ytFilter),
+      ]);
+      const saavnTracks =
+        saavnRes.status === "fulfilled" ? saavnRes.value : [];
+      const ytTracks = ytRes.status === "fulfilled" ? ytRes.value : [];
+
+      if (saavnTracks.length === 0 && ytTracks.length === 0) {
+        return NextResponse.json(
+          { error: "Both music providers failed to return results" },
+          { status: 502 }
+        );
+      }
+
+      const tracks = interleaveTracks(saavnTracks, ytTracks);
+      return NextResponse.json({ query, source, tracks });
+    }
+
+    return NextResponse.json(
+      { error: "Invalid source; expected saavn, youtube, or all" },
+      { status: 400 }
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Search failed";
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
+}

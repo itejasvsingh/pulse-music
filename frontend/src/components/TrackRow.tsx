@@ -1,0 +1,163 @@
+"use client";
+
+import {
+  ArrowDownToLine,
+  CheckCircle2,
+  Heart,
+  ListPlus,
+  Loader2,
+  Music2,
+  Trash2,
+} from "lucide-react";
+import { formatDuration } from "@/lib/format";
+import type { Track } from "@/lib/types";
+
+interface TrackRowProps {
+  track: Track;
+  isActive: boolean;
+  isPlaying: boolean;
+  isLiked: boolean;
+  isDownloaded: boolean;
+  downloadProgress?: number; // 0..100 when downloading
+  onPlay: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
+  onDownload: (track: Track) => void;
+  onAddToPlaylist: (track: Track) => void;
+  onRemove?: (track: Track) => void;
+}
+
+export function TrackRow({
+  track,
+  isActive,
+  isPlaying,
+  isLiked,
+  isDownloaded,
+  downloadProgress,
+  onPlay,
+  onToggleLike,
+  onDownload,
+  onAddToPlaylist,
+  onRemove,
+}: TrackRowProps) {
+  const isDownloading =
+    typeof downloadProgress === "number" && downloadProgress < 100;
+
+  return (
+    <div
+      className={`group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
+        isActive
+          ? "bg-zinc-100 ring-1 ring-zinc-200"
+          : "hover:bg-zinc-50 active:bg-zinc-100"
+      }`}
+    >
+      {/* Tap artwork + info to play */}
+      <button
+        type="button"
+        onClick={() => onPlay(track)}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 border border-zinc-200/70">
+          {track.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={track.image}
+              alt={track.title}
+              className="h-full w-full object-cover"
+              loading="lazy"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-zinc-400">
+              <Music2 className="h-5 w-5" />
+            </div>
+          )}
+          {isActive && isPlaying && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+              <div className="flex items-end gap-0.5 h-3.5">
+                <span className="w-0.5 bg-white animate-pulse h-3" />
+                <span className="w-0.5 bg-white animate-pulse h-2" />
+                <span className="w-0.5 bg-white animate-pulse h-3.5" />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <p
+              className={`truncate text-sm font-medium ${
+                isActive ? "text-zinc-950" : "text-zinc-900"
+              }`}
+            >
+              {track.title}
+            </p>
+            <span
+              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                track.source === "saavn"
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                  : "bg-rose-50 text-rose-700 border border-rose-200/80"
+              }`}
+            >
+              {track.source === "saavn" ? "Saavn" : "YT"}
+            </span>
+          </div>
+          <p className="truncate text-xs text-zinc-500">
+            {track.artist}
+            {track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}
+          </p>
+        </div>
+      </button>
+
+      {/* Action buttons */}
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => onToggleLike(track)}
+          aria-label={isLiked ? "Unlike track" : "Like track"}
+          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-200/60 active:scale-95"
+        >
+          <Heart
+            className={`h-4 w-4 ${
+              isLiked ? "fill-rose-500 text-rose-500" : "text-zinc-400"
+            }`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onAddToPlaylist(track)}
+          aria-label="Add to playlist"
+          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+        >
+          <ListPlus className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onDownload(track)}
+          disabled={isDownloading || isDownloaded}
+          aria-label={isDownloaded ? "Saved offline" : "Download offline"}
+          className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-zinc-200/60 active:scale-95 disabled:opacity-90"
+        >
+          {isDownloading ? (
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
+          ) : isDownloaded ? (
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          ) : (
+            <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700" />
+          )}
+        </button>
+
+        {onRemove && (
+          <button
+            type="button"
+            onClick={() => onRemove(track)}
+            aria-label="Remove"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
