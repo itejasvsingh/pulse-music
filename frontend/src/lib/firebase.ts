@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   type Auth,
@@ -89,6 +90,38 @@ export async function signOutUser(): Promise<void> {
   const fb = ensureFirebase();
   if (!fb) return;
   await signOut(fb.auth);
+}
+
+export async function resetPasswordEmail(email: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  await sendPasswordResetEmail(fb.auth, email);
+}
+
+export function friendlyAuthError(err: unknown): string {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code: unknown }).code)
+      : "";
+  switch (code) {
+    case "auth/wrong-password":
+    case "auth/invalid-credential":
+      return "Incorrect email or password.";
+    case "auth/user-not-found":
+      return "No account found with that email.";
+    case "auth/weak-password":
+      return "Password is too weak (use at least 6 characters).";
+    case "auth/email-already-in-use":
+      return "An account with this email already exists.";
+    case "auth/invalid-email":
+      return "Please enter a valid email address.";
+    case "auth/too-many-requests":
+      return "Too many attempts — please wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "Network error — check your internet connection.";
+    default:
+      return err instanceof Error ? err.message : "Authentication failed.";
+  }
 }
 
 export interface CloudLikedTrack extends Track {
@@ -439,6 +472,133 @@ export async function upsertCloudDownloadManifest(
     ...trackFields(track),
     downloadedAt: Date.now(),
   });
+}
+
+export async function getCloudLibrarySnapshot(uid: string): Promise<{
+  likes: CloudLikedTrack[];
+  playlists: Array<CloudPlaylist & { tracks: CloudPlaylistTrack[] }>;
+  downloadsManifest: CloudDownloadManifest[];
+}> {
+  const fb = ensureFirebase();
+  if (!fb) return { likes: [], playlists: [], downloadsManifest: [] };
+  const [likesSnap, playlistsSnap, downloadsSnap] = await Promise.all([
+    getDocs(collection(fb.firestore, "users", uid, "likes")),
+    getDocs(collection(fb.firestore, "users", uid, "playlists")),
+    getDocs(collection(fb.firestore, "users", uid, "downloads")),
+  ]);
+
+  const likes = likesSnap.docs.map((d) => ({
+    ...(d.data() as CloudLikedTrack),
+    id: d.id,
+  }));
+  const downloadsManifest = downloadsSnap.docs.map((d) => ({
+    ...(d.data() as CloudDownloadManifest),
+    id: d.id,
+  }));
+
+  const playlists = await Promise.all(
+    playlistsSnap.docs.map(async (plDoc) => {
+      const plData = plDoc.data() as { name: string; createdAt: number };
+      const tracksSnap = await getDocs(
+        collection(fb.firestore, "users", uid, "playlists", plDoc.id, "tracks")
+      );
+      const tracks = tracksSnap.docs.map((td) => ({
+        ...(td.data() as CloudLikedTrack),
+        id: td.id,
+        playlistId: plDoc.id,
+      }));
+      return {
+        id: plDoc.id,
+        name: plData.name,
+        createdAt: plData.createdAt,
+        tracks,
+      };
+    })
+  );
+
+  return { likes, playlists, downloadsManifest };
+}
+
+export async function importCloudLibrary(
+  uid: string,
+  payload: {
+    likes: Track[];
+    playlists: Array<{ id?: string; name: string; createdAt?: number; tracks: Track[] }>;
+    downloadsManifest: Track[];
+  }
+): Promise<{ importedLikes: number; importedPlaylists: number }> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  const { firestore } = fb;
+
+  const [likesSnap, playlistsSnap, downloadsSnap] = await Promise.all([
+    getDocs(collection(firestore, "users", uid, "likes")),
+    getDocs(collection(firestore, "users", uid, "playlists")),
+    getDocs(collection(firestore, "users", uid, "downloads")),
+  ]);
+
+  const existingLikes = new Set(likesSnap.docs.map((d) => d.id));
+  const existingPlaylists = new Set(playlistsSnap.docs.map((d) => d.id));
+  const existingDownloads = new Set(downloadsSnap.docs.map((d) => d.id));
+
+  type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: BatchOp[] = [];
+  let importedLikes = 0;
+  let importedPlaylists = 0;
+
+  for (const like of payload.likes) {
+    if (existingLikes.has(like.id)) continue;
+    importedLikes += 1;
+    const ref = doc(firestore, "users", uid, "likes", like.id);
+    ops.push((b) =>
+      b.set(ref, { ...trackFields(like), addedAt: Date.now() })
+    );
+  }
+
+  for (const pl of payload.playlists) {
+    const plId =
+      pl.id && typeof pl.id === "string"
+        ? pl.id
+        : typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    if (!existingPlaylists.has(plId)) {
+      importedPlaylists += 1;
+      const plRef = doc(firestore, "users", uid, "playlists", plId);
+      ops.push((b) =>
+        b.set(plRef, {
+          name: pl.name.slice(0, 200),
+          createdAt: pl.createdAt || Date.now(),
+        })
+      );
+    }
+
+    for (const t of pl.tracks) {
+      const tRef = doc(firestore, "users", uid, "playlists", plId, "tracks", t.id);
+      ops.push((b) =>
+        b.set(tRef, { ...trackFields(t), addedAt: Date.now() }, { merge: true })
+      );
+    }
+  }
+
+  for (const dl of payload.downloadsManifest) {
+    if (existingDownloads.has(dl.id)) continue;
+    const dRef = doc(firestore, "users", uid, "downloads", dl.id);
+    ops.push((b) =>
+      b.set(dRef, { ...trackFields(dl), downloadedAt: Date.now() })
+    );
+  }
+
+  for (let i = 0; i < ops.length; i += 450) {
+    const batch = writeBatch(firestore);
+    for (const apply of ops.slice(i, i + 450)) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+
+  return { importedLikes, importedPlaylists };
 }
 
 export async function deleteCloudDownloadManifest(

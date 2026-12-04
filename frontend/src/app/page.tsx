@@ -35,6 +35,8 @@ import {
   createCloudPlaylist,
   deleteCloudDownloadManifest,
   deleteCloudPlaylist,
+  getCloudLibrarySnapshot,
+  importCloudLibrary,
   mergeLocalLibraryToFirestore,
   removeCloudPlaylistTrack,
   subscribeAuth,
@@ -1098,6 +1100,171 @@ export default function PulseApp() {
     [selectedPlaylistId, showToast, user]
   );
 
+  const handleExportLibrary = useCallback(async () => {
+    let likes: Track[] = [];
+    let exportPlaylists: Array<{
+      id: string;
+      name: string;
+      createdAt: number;
+      tracks: Track[];
+    }> = [];
+    let downloadsManifest: Track[] = [];
+
+    if (user) {
+      const snap = await getCloudLibrarySnapshot(user.uid);
+      likes = snap.likes;
+      exportPlaylists = snap.playlists;
+      downloadsManifest = snap.downloadsManifest;
+    } else {
+      const [localLikes, localPls, localPlTracks, localDls] = await Promise.all([
+        db.likedTracks.toArray(),
+        db.playlists.toArray(),
+        db.playlistTracks.toArray(),
+        db.offlineDownloads.toArray(),
+      ]);
+      likes = localLikes.map(toTrack);
+      exportPlaylists = localPls.map((pl) => ({
+        id: String(pl.id ?? ""),
+        name: pl.name,
+        createdAt: pl.createdAt,
+        tracks: localPlTracks
+          .filter((t) => t.playlistId === pl.id)
+          .map(toTrack),
+      }));
+      downloadsManifest = localDls.map(toTrack);
+    }
+
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      likes,
+      playlists: exportPlaylists,
+      downloadsManifest,
+      settings: { saavnQuality },
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "pulse-library.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [saavnQuality, user]);
+
+  const handleImportLibrary = useCallback(
+    async (file: File): Promise<string> => {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error("Invalid JSON file");
+      }
+      if (typeof parsed !== "object" || parsed === null) {
+        throw new Error("Invalid library backup format");
+      }
+      const obj = parsed as {
+        likes?: unknown;
+        playlists?: unknown;
+        downloadsManifest?: unknown;
+        settings?: { saavnQuality?: unknown };
+      };
+      const isValidTrack = (t: unknown): t is Track =>
+        typeof t === "object" &&
+        t !== null &&
+        typeof (t as Track).id === "string" &&
+        ((t as Track).source === "saavn" || (t as Track).source === "youtube") &&
+        typeof (t as Track).title === "string";
+
+      const likes = Array.isArray(obj.likes)
+        ? obj.likes.filter(isValidTrack)
+        : [];
+      const downloadsManifest = Array.isArray(obj.downloadsManifest)
+        ? obj.downloadsManifest.filter(isValidTrack)
+        : [];
+      const rawPlaylists = Array.isArray(obj.playlists) ? obj.playlists : [];
+      const validPlaylists = rawPlaylists
+        .filter(
+          (p): p is { id?: string; name: string; createdAt?: number; tracks: Track[] } =>
+            typeof p === "object" &&
+            p !== null &&
+            typeof (p as { name?: unknown }).name === "string"
+        )
+        .map((p) => ({
+          id: typeof p.id === "string" ? p.id : undefined,
+          name: p.name,
+          createdAt: typeof p.createdAt === "number" ? p.createdAt : Date.now(),
+          tracks: Array.isArray(p.tracks) ? p.tracks.filter(isValidTrack) : [],
+        }));
+
+      if (
+        obj.settings?.saavnQuality === "160kbps" ||
+        obj.settings?.saavnQuality === "320kbps"
+      ) {
+        setSaavnQuality(obj.settings.saavnQuality);
+      }
+
+      if (user) {
+        const { importedLikes, importedPlaylists } = await importCloudLibrary(
+          user.uid,
+          { likes, playlists: validPlaylists, downloadsManifest }
+        );
+        return `Imported ${importedLikes} likes and ${importedPlaylists} playlists`;
+      }
+
+      let importedLikes = 0;
+      let importedPlaylists = 0;
+
+      for (const like of likes) {
+        const exists = await db.likedTracks.get(like.id);
+        if (!exists) {
+          importedLikes += 1;
+          await db.likedTracks.put({ ...like, addedAt: Date.now() });
+        }
+      }
+
+      const existingPls = await db.playlists.toArray();
+      const existingNames = new Set(existingPls.map((p) => p.name));
+      for (const pl of validPlaylists) {
+        let plId: number;
+        const found = existingPls.find((p) => p.name === pl.name);
+        if (found?.id != null) {
+          plId = found.id;
+        } else {
+          importedPlaylists += 1;
+          plId = Number(
+            await db.playlists.add({
+              name: pl.name,
+              createdAt: pl.createdAt || Date.now(),
+            })
+          );
+          existingNames.add(pl.name);
+        }
+        for (const t of pl.tracks) {
+          const exists = await db.playlistTracks
+            .where("[playlistId+id]")
+            .equals([plId, t.id])
+            .first();
+          if (!exists) {
+            await db.playlistTracks.add({
+              playlistId: plId,
+              ...t,
+              addedAt: Date.now(),
+            });
+          }
+        }
+      }
+
+      return `Imported ${importedLikes} likes and ${importedPlaylists} playlists`;
+    },
+    [user]
+  );
+
   const selectedPlaylist = useMemo(
     () => activePlaylists.find((p) => p.id === selectedPlaylistId) ?? null,
     [activePlaylists, selectedPlaylistId]
@@ -1893,6 +2060,8 @@ export default function PulseApp() {
         user={user}
         saavnQuality={saavnQuality}
         onChangeSaavnQuality={setSaavnQuality}
+        onExportLibrary={handleExportLibrary}
+        onImportLibrary={handleImportLibrary}
         onClose={() => setAccountOpen(false)}
       />
 

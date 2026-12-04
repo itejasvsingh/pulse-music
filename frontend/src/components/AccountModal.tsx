@@ -1,15 +1,24 @@
 "use client";
 
 import type { User } from "firebase/auth";
-import { Cloud, CloudOff, Loader2, LogOut, X } from "lucide-react";
-import { useEffect, useState } from "react";
 import {
+  Cloud,
+  CloudOff,
+  Download,
+  Loader2,
+  LogOut,
+  Upload,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  friendlyAuthError,
   isFirebaseConfigured,
+  resetPasswordEmail,
   signInEmail,
   signOutUser,
   signUpEmail,
 } from "@/lib/firebase";
-
 import type { SaavnQuality } from "@/lib/types";
 
 interface AccountModalProps {
@@ -17,6 +26,8 @@ interface AccountModalProps {
   user: User | null;
   saavnQuality: SaavnQuality;
   onChangeSaavnQuality: (q: SaavnQuality) => void;
+  onExportLibrary: () => Promise<void>;
+  onImportLibrary: (file: File) => Promise<string>;
   onClose: () => void;
 }
 
@@ -25,6 +36,8 @@ export function AccountModal({
   user,
   saavnQuality,
   onChangeSaavnQuality,
+  onExportLibrary,
+  onImportLibrary,
   onClose,
 }: AccountModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -32,6 +45,8 @@ export function AccountModal({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -49,6 +64,7 @@ export function AccountModal({
     if (!email.trim() || password.length < 6 || busy) return;
     setBusy(true);
     setError(null);
+    setInfo(null);
     try {
       if (mode === "signin") {
         await signInEmail(email.trim(), password);
@@ -58,7 +74,26 @@ export function AccountModal({
       setPassword("");
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed");
+      setError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError("Enter your email address above first.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await resetPasswordEmail(trimmed);
+      setInfo(`Password reset email sent to ${trimmed}. Check your inbox.`);
+    } catch (err) {
+      setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -144,6 +179,7 @@ export function AccountModal({
                 onClick={() => {
                   setMode("signin");
                   setError(null);
+                  setInfo(null);
                 }}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
                   mode === "signin"
@@ -158,6 +194,7 @@ export function AccountModal({
                 onClick={() => {
                   setMode("signup");
                   setError(null);
+                  setInfo(null);
                 }}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
                   mode === "signup"
@@ -192,9 +229,28 @@ export function AccountModal({
               className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:bg-white"
             />
 
+            {mode === "signin" && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleForgotPassword}
+                  className="text-xs font-medium text-zinc-500 hover:text-zinc-900"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
+
             {error && (
               <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 {error}
+              </p>
+            )}
+
+            {info && (
+              <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                {info}
               </p>
             )}
 
@@ -209,6 +265,7 @@ export function AccountModal({
           </form>
         )}
 
+        {/* Audio Quality */}
         <div className="mt-4 pt-4 border-t border-zinc-100 flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-zinc-800">
@@ -233,6 +290,64 @@ export function AccountModal({
                 {q === "160kbps" ? "160k" : "320k"}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Export / Import Library */}
+        <div className="mt-4 pt-4 border-t border-zinc-100 space-y-2">
+          <p className="text-xs font-semibold text-zinc-800">Library Backup</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await onExportLibrary();
+                  setInfo("Exported pulse-library.json");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Export failed");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export JSON
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import JSON
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                setBusy(true);
+                setError(null);
+                setInfo(null);
+                try {
+                  const summary = await onImportLibrary(file);
+                  setInfo(summary);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Import failed");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
           </div>
         </div>
       </div>
