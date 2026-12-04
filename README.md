@@ -28,7 +28,12 @@ npm run dev
    - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
    - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
    - `NEXT_PUBLIC_FIREBASE_APP_ID`
-   - `YTDLP_BACKEND_URL` (optional, for YouTube audio extraction)
+   - `YTDLP_BACKEND_URL` (optional, URL of the FastAPI `yt-dlp` backend)
+   - `PULSE_API_SECRET` (required if `YTDLP_BACKEND_URL` is set; must match backend `PULSE_API_SECRET`)
+
+## Optional YouTube Backend Hosting
+
+See [`backend/README.md`](backend/README.md) and [`backend/Dockerfile`](backend/Dockerfile) to self-host or deploy the FastAPI `yt-dlp` audio proxy (Render, Railway, Fly.io, or a VPS with a daily restart cron to auto-update `yt-dlp`).
 
 ## Deploy to Vercel
 

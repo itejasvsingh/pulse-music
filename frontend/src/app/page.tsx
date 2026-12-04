@@ -70,6 +70,7 @@ export default function PulseApp() {
   // Discover state
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<SearchSource>("saavn");
+  const [youtubeEnabled, setYoutubeEnabled] = useState(false);
   const [ytFilter, setYtFilter] = useState<YtFilter>("music_songs");
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
@@ -205,6 +206,19 @@ export default function PulseApp() {
     const timer = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Check whether YouTube backend (YTDLP_BACKEND_URL) is configured
+  useEffect(() => {
+    fetch("/api/music/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { youtubeEnabled?: boolean } | null) => {
+        if (data && typeof data.youtubeEnabled === "boolean") {
+          setYoutubeEnabled(data.youtubeEnabled);
+          if (!data.youtubeEnabled) setSource("saavn");
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -1230,68 +1244,70 @@ export default function PulseApp() {
               )}
             </form>
 
-            {/* Segmented Source Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex rounded-xl bg-zinc-100 p-1">
-                {(
-                  [
-                    { id: "saavn", label: "Saavn" },
-                    { id: "youtube", label: "YouTube" },
-                    { id: "all", label: "All" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setSource(opt.id);
-                      if (query.trim()) runSearch(query, opt.id, ytFilter);
-                    }}
-                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                      source === opt.id
-                        ? "bg-white text-zinc-900 shadow-xs"
-                        : "text-zinc-500 hover:text-zinc-800"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {source !== "saavn" && (
+            {/* Segmented Source Toggle (only shown when YouTube backend is configured) */}
+            {youtubeEnabled && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex rounded-xl bg-zinc-100 p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setYtFilter("music_songs");
-                      if (query.trim())
-                        runSearch(query, source, "music_songs");
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                      ytFilter === "music_songs"
-                        ? "bg-white text-zinc-900 shadow-xs"
-                        : "text-zinc-500"
-                    }`}
-                  >
-                    Songs
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setYtFilter("videos");
-                      if (query.trim()) runSearch(query, source, "videos");
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                      ytFilter === "videos"
-                        ? "bg-white text-zinc-900 shadow-xs"
-                        : "text-zinc-500"
-                    }`}
-                  >
-                    Remixes / Videos
-                  </button>
+                  {(
+                    [
+                      { id: "saavn", label: "Saavn" },
+                      { id: "youtube", label: "YouTube" },
+                      { id: "all", label: "All" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setSource(opt.id);
+                        if (query.trim()) runSearch(query, opt.id, ytFilter);
+                      }}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                        source === opt.id
+                          ? "bg-white text-zinc-900 shadow-xs"
+                          : "text-zinc-500 hover:text-zinc-800"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-            </div>
+
+                {source !== "saavn" && (
+                  <div className="inline-flex rounded-xl bg-zinc-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setYtFilter("music_songs");
+                        if (query.trim())
+                          runSearch(query, source, "music_songs");
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                        ytFilter === "music_songs"
+                          ? "bg-white text-zinc-900 shadow-xs"
+                          : "text-zinc-500"
+                      }`}
+                    >
+                      Songs
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setYtFilter("videos");
+                        if (query.trim()) runSearch(query, source, "videos");
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                        ytFilter === "videos"
+                          ? "bg-white text-zinc-900 shadow-xs"
+                          : "text-zinc-500"
+                      }`}
+                    >
+                      Remixes / Videos
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Search States */}
             {searching && (

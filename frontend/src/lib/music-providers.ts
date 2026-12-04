@@ -306,16 +306,21 @@ export async function searchYouTube(
 ): Promise<Track[]> {
   const { url: backendUrl, headers } = getBackendConfig();
   const mode = filter === "videos" ? "video" : "music";
-  const res = await fetch(
-    `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
-    {
-      headers,
-      signal: AbortSignal.timeout(10000),
-      cache: "no-store",
-    }
-  );
+  let res: Response;
+  try {
+    res = await fetch(
+      `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
+      {
+        headers,
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store",
+      }
+    );
+  } catch {
+    throw new Error("YouTube backend unreachable");
+  }
   if (!res.ok) {
-    throw new Error(`YouTube search failed (${res.status})`);
+    throw new Error("YouTube backend unreachable");
   }
   const json = await res.json();
   const results = (json?.results ?? []) as Array<{
@@ -347,16 +352,21 @@ export async function getYouTubeStream(videoId: string): Promise<string> {
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
   const { url: backendUrl, headers } = getBackendConfig();
-  const res = await fetch(
-    `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
-    {
-      headers,
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    }
-  );
+  let res: Response;
+  try {
+    res = await fetch(
+      `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
+      {
+        headers,
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+  } catch {
+    throw new Error("YouTube backend unreachable");
+  }
   if (!res.ok) {
-    throw new Error(`YouTube radio lookup failed (${res.status})`);
+    throw new Error("YouTube backend unreachable");
   }
   const json = await res.json();
   const tracks = (json?.tracks ?? []) as Array<{

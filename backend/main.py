@@ -43,11 +43,13 @@ class TTLCache:
 
 
 stream_cache = TTLCache(ttl_seconds=1800)
-PULSE_API_SECRET = os.getenv("PULSE_API_SECRET", "")
+PULSE_API_SECRET = os.getenv("PULSE_API_SECRET", "").strip()
+if not PULSE_API_SECRET:
+    raise RuntimeError("PULSE_API_SECRET environment variable must be set")
 
 
 def verify_secret(x_pulse_secret: Optional[str] = Header(default=None)) -> None:
-    if PULSE_API_SECRET and x_pulse_secret != PULSE_API_SECRET:
+    if x_pulse_secret != PULSE_API_SECRET:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -203,7 +205,10 @@ def _get_radio_sync(video_id: str) -> List[Dict[str, Any]]:
 
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
+    }
 
 
 @app.get("/api/search", dependencies=[Depends(verify_secret)])
@@ -257,7 +262,13 @@ async def proxy_audio_stream(video_id: str, request: Request):
 
     client = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
     req = client.build_request("GET", info["url"], headers=headers)
-    upstream = await client.send(req, stream=True)
+    try:
+        upstream = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(
+            status_code=502, detail=f"Upstream audio fetch failed: {exc}"
+        ) from exc
 
     resp_headers: Dict[str, str] = {
         "Accept-Ranges": upstream.headers.get("accept-ranges", "bytes"),
