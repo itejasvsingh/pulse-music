@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  ArrowUpLeft,
   ChevronRight,
   Compass,
   Download,
@@ -45,6 +46,8 @@ export default function PulseApp() {
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
 
   // Playlists tab state
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(
@@ -127,6 +130,7 @@ export default function PulseApp() {
     async (q: string, src: SearchSource, ytF: YtFilter) => {
       const trimmed = q.trim();
       if (!trimmed) return;
+      setShowSuggestions(false);
       setSearching(true);
       setSearchError(null);
       try {
@@ -148,6 +152,34 @@ export default function PulseApp() {
     },
     []
   );
+
+  // Live debounced autocomplete suggestions
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/music/suggest?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { suggestions?: string[] };
+        setSuggestions(data.suggestions ?? []);
+      } catch {
+        // Ignore aborted or offline suggestion requests
+      }
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
 
   const SILENT_WAV =
     "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -574,13 +606,20 @@ export default function PulseApp() {
                 e.preventDefault();
                 runSearch(query, source, ytFilter);
               }}
-              className="relative"
+              className="relative z-20"
             >
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => {
+                  setTimeout(() => setShowSuggestions(false), 150);
+                }}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setShowSuggestions(true);
+                }}
                 placeholder="Search songs, artists, remixes..."
                 className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 py-3 pl-10 pr-10 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition focus:border-zinc-400 focus:bg-white"
               />
@@ -589,6 +628,8 @@ export default function PulseApp() {
                   type="button"
                   onClick={() => {
                     setQuery("");
+                    setSuggestions([]);
+                    setShowSuggestions(false);
                     setSearchResults([]);
                     setSearchError(null);
                   }}
@@ -597,6 +638,32 @@ export default function PulseApp() {
                 >
                   <X className="h-4 w-4" />
                 </button>
+              )}
+
+              {showSuggestions &&
+                query.trim().length >= 2 &&
+                suggestions.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
+                  {suggestions.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        setQuery(item);
+                        setShowSuggestions(false);
+                        runSearch(item, source, ytFilter);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm text-zinc-800 transition hover:bg-zinc-50 active:bg-zinc-100"
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <span className="truncate">{item}</span>
+                      </span>
+                      <ArrowUpLeft className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                    </button>
+                  ))}
+                </div>
               )}
             </form>
 
