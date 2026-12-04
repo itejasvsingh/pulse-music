@@ -1,5 +1,46 @@
 import { db } from "./db";
-import type { SaavnQuality, Track } from "./types";
+import type { DeezerTrack, SaavnQuality, Track } from "./types";
+
+const inflightDeezerResolve = new Map<string, Promise<Track | null>>();
+
+export async function resolveDeezerTrack(
+  dt: DeezerTrack
+): Promise<Track | null> {
+  const cached = await db.deezerResolved.get(dt.deezerId);
+  if (cached?.track) return cached.track;
+
+  const existing = inflightDeezerResolve.get(dt.deezerId);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const res = await fetch("/api/home/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dt),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      track: Track | null;
+      unavailable?: boolean;
+    };
+    if (data.track) {
+      await db.deezerResolved.put({
+        deezerId: dt.deezerId,
+        track: data.track,
+        resolvedAt: Date.now(),
+      });
+      return data.track;
+    }
+    return null;
+  })();
+
+  inflightDeezerResolve.set(dt.deezerId, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightDeezerResolve.delete(dt.deezerId);
+  }
+}
 
 export interface ResolvedAudio {
   url: string;

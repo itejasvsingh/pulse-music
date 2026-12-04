@@ -62,6 +62,18 @@ export interface SyncMetaRecord {
   updatedAt: number;
 }
 
+export interface DeezerResolvedRecord {
+  deezerId: string;
+  track: Track;
+  resolvedAt: number;
+}
+
+export interface HomeCacheRecord {
+  key: string; // "home"
+  data: unknown;
+  updatedAt: number;
+}
+
 class PulseDatabase extends Dexie {
   likedTracks!: Table<LikedTrackRecord, string>;
   playlists!: Table<PlaylistRecord, number>;
@@ -69,6 +81,8 @@ class PulseDatabase extends Dexie {
   offlineDownloads!: Table<OfflineDownloadRecord, string>;
   playbackSession!: Table<PlaybackSessionRecord, string>;
   syncMeta!: Table<SyncMetaRecord, string>;
+  deezerResolved!: Table<DeezerResolvedRecord, string>;
+  homeCache!: Table<HomeCacheRecord, string>;
 
   constructor() {
     super("pulse_music_db");
@@ -92,6 +106,16 @@ class PulseDatabase extends Dexie {
       offlineDownloads: "id, source, downloadedAt",
       playbackSession: "key, updatedAt",
       syncMeta: "key, updatedAt",
+    });
+    this.version(4).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
+      deezerResolved: "deezerId, resolvedAt",
+      homeCache: "key, updatedAt",
     });
   }
 }

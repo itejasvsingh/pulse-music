@@ -15,3 +15,32 @@ export interface Track {
 }
 
 export type RepeatMode = "off" | "all" | "one";
+
+export interface DeezerTrack {
+  deezerId: string;
+  title: string;
+  artist: string;
+  artistId: string;
+  album: string;
+  image: string;
+  duration: number;
+}
+
+export interface DeezerArtist {
+  id: string;
+  name: string;
+  image: string;
+}
+
+export interface DeezerGenre {
+  id: string;
+  name: string;
+  image: string;
+}
+
+export interface DeezerAlbum {
+  id: string;
+  title: string;
+  image: string;
+  releaseDate?: string;
+}

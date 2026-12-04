@@ -170,7 +170,7 @@ function getBackendConfig(): { url: string; headers: HeadersInit } {
   return { url, headers };
 }
 
-function normalizeText(str: string): string {
+export function normalizeTrackText(str: string): string {
   return str
     .toLowerCase()
     .replace(/\([^)]*(official|video|audio|lyric|lyrics|hd|4k|visualizer|remastered)[^)]*\)/gi, "")
@@ -181,49 +181,91 @@ function normalizeText(str: string): string {
     .trim();
 }
 
-export async function findStrictSaavnMatch(
+export function isStrictTrackMatch(
+  candidate: Pick<Track, "title" | "artist" | "duration">,
+  targetTitle: string,
+  targetArtist: string,
+  targetDurationSeconds: number
+): boolean {
+  const normTitle = normalizeTrackText(targetTitle);
+  const normArtist = normalizeTrackText(targetArtist);
+  if (!normTitle) return false;
+
+  const cTitle = normalizeTrackText(candidate.title);
+  const cArtist = normalizeTrackText(candidate.artist);
+
+  const titleMatch =
+    cTitle === normTitle ||
+    cTitle.includes(normTitle) ||
+    normTitle.includes(cTitle);
+  if (!titleMatch) return false;
+
+  if (normArtist && normArtist !== "youtube" && normArtist !== "unknown") {
+    const artistTokens = normArtist.split(" ").filter((w) => w.length > 1);
+    const artistMatch =
+      cArtist.includes(normArtist) ||
+      normArtist.includes(cArtist) ||
+      artistTokens.some((tok) => cArtist.includes(tok));
+    if (!artistMatch) return false;
+  }
+
+  if (targetDurationSeconds > 0 && candidate.duration > 0) {
+    if (Math.abs(candidate.duration - targetDurationSeconds) > 5) return false;
+  }
+
+  return true;
+}
+
+export async function findStrictSaavnTrack(
   title: string,
   artist: string,
-  durationSeconds: number,
-  quality: "160kbps" | "320kbps" = "160kbps"
-): Promise<string | null> {
-  const normTitle = normalizeText(title);
-  const normArtist = normalizeText(artist);
+  durationSeconds: number
+): Promise<Track | null> {
+  const normTitle = normalizeTrackText(title);
+  const normArtist = normalizeTrackText(artist);
   if (!normTitle) return null;
 
   const query = [normTitle, normArtist].filter(Boolean).join(" ").trim();
   const candidates = await searchSaavn(query, 6);
 
   for (const c of candidates) {
-    const cTitle = normalizeText(c.title);
-    const cArtist = normalizeText(c.artist);
-
-    const titleMatch =
-      cTitle === normTitle ||
-      cTitle.includes(normTitle) ||
-      normTitle.includes(cTitle);
-    if (!titleMatch) continue;
-
-    if (normArtist && normArtist !== "youtube" && normArtist !== "unknown") {
-      const artistTokens = normArtist.split(" ").filter((w) => w.length > 1);
-      const artistMatch =
-        cArtist.includes(normArtist) ||
-        normArtist.includes(cArtist) ||
-        artistTokens.some((tok) => cArtist.includes(tok));
-      if (!artistMatch) continue;
-    }
-
-    if (durationSeconds > 0 && c.duration > 0) {
-      if (Math.abs(c.duration - durationSeconds) > 5) continue;
-    }
-
-    const url =
-      quality === "320kbps"
-        ? c.streamUrl320 || c.streamUrl
-        : c.streamUrl160 || c.streamUrl;
-    if (url) return url;
+    if (!isStrictTrackMatch(c, title, artist, durationSeconds)) continue;
+    if (c.streamUrl160 || c.streamUrl) return c;
   }
+  return null;
+}
 
+export async function findStrictSaavnMatch(
+  title: string,
+  artist: string,
+  durationSeconds: number,
+  quality: "160kbps" | "320kbps" = "160kbps"
+): Promise<string | null> {
+  const c = await findStrictSaavnTrack(title, artist, durationSeconds);
+  if (!c) return null;
+  return (
+    (quality === "320kbps"
+      ? c.streamUrl320 || c.streamUrl
+      : c.streamUrl160 || c.streamUrl) || null
+  );
+}
+
+export async function findStrictYouTubeTrack(
+  title: string,
+  artist: string,
+  durationSeconds: number
+): Promise<Track | null> {
+  const normTitle = normalizeTrackText(title);
+  const normArtist = normalizeTrackText(artist);
+  if (!normTitle) return null;
+
+  const query = [normArtist, normTitle].filter(Boolean).join(" ").trim();
+  const candidates = await searchYouTube(query, "music_songs");
+  for (const c of candidates) {
+    if (isStrictTrackMatch(c, title, artist, durationSeconds)) {
+      return c;
+    }
+  }
   return null;
 }
 

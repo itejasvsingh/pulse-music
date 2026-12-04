@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
+import { ArtistView } from "@/components/ArtistView";
+import { HomeFeed } from "@/components/HomeFeed";
 import { NowPlayingSheet } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
@@ -55,16 +57,15 @@ import { formatBytes } from "@/lib/format";
 import {
   downloadTrackForOffline,
   prefetchStreamUrl,
+  resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
-import type { RepeatMode, SaavnQuality, Track } from "@/lib/types";
+import type { DeezerTrack, RepeatMode, SaavnQuality, Track } from "@/lib/types";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 type TabId = "discover" | "downloads" | "likes" | "playlists";
 type SearchSource = "saavn" | "youtube" | "all";
 type YtFilter = "music_songs" | "videos";
-
-const QUICK_SEARCHES = ["Kesariya", "Arijit Singh", "Lofi Chill", "Daft Punk"];
 
 export default function PulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("discover");
@@ -79,6 +80,16 @@ export default function PulseApp() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+
+  // Home / Deezer state
+  const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
+  const [unavailableDeezerIds, setUnavailableDeezerIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [resolvingDeezerId, setResolvingDeezerId] = useState<string | null>(
+    null
+  );
+  const deezerMetaByIdRef = useRef<Map<string, DeezerTrack>>(new Map());
 
   // Playlists tab state
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<
@@ -350,7 +361,7 @@ export default function PulseApp() {
   // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
     async (list: Track[], index: number) => {
-      const track = list[index];
+      let track = list[index];
       const audio = audioRef.current;
       if (!track || !audio) return;
 
@@ -369,6 +380,30 @@ export default function PulseApp() {
 
       try {
         setYtEmbedTrack(null);
+
+        // Lazy-resolve Deezer metadata tracks on demand
+        if (track.id.startsWith("dz:")) {
+          const dt = deezerMetaByIdRef.current.get(track.id);
+          if (!dt) throw new Error("Track not available");
+          setResolvingDeezerId(dt.deezerId);
+          const resolvedTrack = await resolveDeezerTrack(dt);
+          if (reqId === playReqSeqRef.current) {
+            setResolvingDeezerId(null);
+          }
+          if (!resolvedTrack) {
+            setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
+            throw new Error(`"${dt.title}" is not available`);
+          }
+          track = resolvedTrack;
+          setQueue((prev) => {
+            const next = [...prev];
+            if (next[index]?.id === `dz:${dt.deezerId}`) {
+              next[index] = resolvedTrack;
+            }
+            return next;
+          });
+        }
+
         const resolved = await resolvePlayableAudio(track, saavnQuality);
         if (reqId !== playReqSeqRef.current) {
           resolved.cleanup();
@@ -384,7 +419,8 @@ export default function PulseApp() {
         }
       } catch (err) {
         if (reqId !== playReqSeqRef.current) return;
-        if (track.source === "youtube") {
+        setResolvingDeezerId(null);
+        if (track.source === "youtube" && !track.id.startsWith("dz:")) {
           audio.pause();
           setYtEmbedTrack(track);
           setIsPlaying(true);
@@ -401,6 +437,51 @@ export default function PulseApp() {
       }
     },
     [saavnQuality, showToast]
+  );
+
+  const deezerToPlaceholder = useCallback((dt: DeezerTrack): Track => {
+    const key = `dz:${dt.deezerId}`;
+    deezerMetaByIdRef.current.set(key, dt);
+    return {
+      id: key,
+      source: "saavn", // placeholder until resolved
+      title: dt.title,
+      artist: dt.artist,
+      album: dt.album,
+      image: dt.image,
+      duration: dt.duration,
+    };
+  }, []);
+
+  const handlePlayDeezerTrack = useCallback(
+    async (dt: DeezerTrack, list: DeezerTrack[], index: number) => {
+      playTapTimeRef.current = performance.now();
+      unlockAudio();
+      const mapped = list.map(deezerToPlaceholder);
+      setQueue(mapped);
+      setQueueIndex(index);
+      setIsLoadingTrack(true);
+      await loadAndPlayIndex(mapped, index);
+    },
+    [deezerToPlaceholder, loadAndPlayIndex, unlockAudio]
+  );
+
+  const handlePlayAllDeezer = useCallback(
+    async (list: DeezerTrack[], doShuffle: boolean) => {
+      if (list.length === 0) return;
+      playTapTimeRef.current = performance.now();
+      unlockAudio();
+      let ordered = list.map(deezerToPlaceholder);
+      if (doShuffle) {
+        ordered = [...ordered].sort(() => Math.random() - 0.5);
+      }
+      setShuffle(doShuffle);
+      setQueue(ordered);
+      setQueueIndex(0);
+      setIsLoadingTrack(true);
+      await loadAndPlayIndex(ordered, 0);
+    },
+    [deezerToPlaceholder, loadAndPlayIndex, unlockAudio]
   );
 
   // Play single track (optimistic mini-player + background radio fetch)
@@ -670,7 +751,7 @@ export default function PulseApp() {
     };
   }, [handleNext, showToast]);
 
-  // Preload the next track in the queue (blob URL if downloaded, or stream URL + hidden audio)
+  // Preload the next 2 tracks in the queue (resolving Deezer tracks + warming preloadAudioRef)
   useEffect(() => {
     if (preloadCleanupRef.current) {
       preloadCleanupRef.current();
@@ -679,21 +760,65 @@ export default function PulseApp() {
     const nextIdx = queueIndex + 1;
     const nextTrack =
       nextIdx >= 0 && nextIdx < queue.length ? queue[nextIdx] : null;
+    const secondTrack =
+      nextIdx + 1 >= 0 && nextIdx + 1 < queue.length ? queue[nextIdx + 1] : null;
     const preloader = preloadAudioRef.current;
     if (!nextTrack || !preloader) return;
 
     let cancelled = false;
-    resolvePlayableAudio(nextTrack, saavnQuality)
-      .then((resolved) => {
-        if (cancelled) {
-          resolved.cleanup();
+
+    const prepare = async () => {
+      let target = nextTrack;
+      if (target.id.startsWith("dz:")) {
+        const dt = deezerMetaByIdRef.current.get(target.id);
+        if (!dt) return;
+        const resolvedTrack = await resolveDeezerTrack(dt);
+        if (cancelled) return;
+        if (!resolvedTrack) {
+          setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
           return;
         }
-        preloadCleanupRef.current = resolved.cleanup;
-        preloader.src = resolved.url;
-        preloader.load();
-      })
-      .catch(() => {});
+        target = resolvedTrack;
+        setQueue((prev) => {
+          const copy = [...prev];
+          if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
+            copy[nextIdx] = resolvedTrack;
+          }
+          return copy;
+        });
+      }
+
+      const resolved = await resolvePlayableAudio(target, saavnQuality);
+      if (cancelled) {
+        resolved.cleanup();
+        return;
+      }
+      preloadCleanupRef.current = resolved.cleanup;
+      preloader.src = resolved.url;
+      preloader.load();
+
+      // Also resolve the 2nd ahead Deezer track silently
+      if (secondTrack && secondTrack.id.startsWith("dz:")) {
+        const dt2 = deezerMetaByIdRef.current.get(secondTrack.id);
+        if (dt2) {
+          resolveDeezerTrack(dt2)
+            .then((r2) => {
+              if (!cancelled && r2) {
+                setQueue((prev) => {
+                  const copy = [...prev];
+                  if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
+                    copy[nextIdx + 1] = r2;
+                  }
+                  return copy;
+                });
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    };
+
+    prepare().catch(() => {});
 
     return () => {
       cancelled = true;
@@ -1490,35 +1615,32 @@ export default function PulseApp() {
             )}
 
             {!searching && !searchError && searchResults.length === 0 && (
-              <div className="py-12 text-center space-y-4">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-400">
-                  <Music2 className="h-7 w-7" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-zinc-900">
-                    Ad-free music, anywhere
-                  </h2>
-                  <p className="mt-1 text-xs text-zinc-500 max-w-xs mx-auto">
-                    Search JioSaavn for fast 320kbps tracks or YouTube for
-                    remixes and lo-fi sets. Save any track for Airplane Mode.
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {QUICK_SEARCHES.map((term) => (
-                    <button
-                      key={term}
-                      type="button"
-                      onClick={() => {
-                        setQuery(term);
-                        runSearch(term, source, ytFilter);
-                      }}
-                      className="rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 active:scale-95"
-                    >
-                      {term}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              selectedArtistId ? (
+                <ArtistView
+                  key={selectedArtistId}
+                  artistId={selectedArtistId}
+                  unavailableIds={unavailableDeezerIds}
+                  resolvingId={resolvingDeezerId}
+                  onBack={() => setSelectedArtistId(null)}
+                  onSelectArtist={(id) => setSelectedArtistId(id)}
+                  onPlayTrack={handlePlayDeezerTrack}
+                  onPrefetchTrack={(dt) => {
+                    resolveDeezerTrack(dt).catch(() => {});
+                  }}
+                  onPlayAll={handlePlayAllDeezer}
+                />
+              ) : (
+                <HomeFeed
+                  unavailableIds={unavailableDeezerIds}
+                  resolvingId={resolvingDeezerId}
+                  onSelectArtist={(id) => setSelectedArtistId(id)}
+                  onPlayTrack={handlePlayDeezerTrack}
+                  onPrefetchTrack={(dt) => {
+                    resolveDeezerTrack(dt).catch(() => {});
+                  }}
+                  onPlayAll={handlePlayAllDeezer}
+                />
+              )
             )}
 
             {!searching && searchResults.length > 0 && (
