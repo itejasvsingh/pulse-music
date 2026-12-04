@@ -1,7 +1,8 @@
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 DB_PATH = Path(__file__).resolve().parent / "pulse_library.db"
 
@@ -17,8 +18,21 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def db_session() -> Iterator[sqlite3.Connection]:
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
-    with get_connection() as conn:
+    with db_session() as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS liked_tracks (
@@ -63,7 +77,7 @@ def init_db() -> None:
 # --- Likes CRUD ---
 
 def get_likes() -> List[Dict[str, Any]]:
-    with get_connection() as conn:
+    with db_session() as conn:
         rows = conn.execute(
             "SELECT video_id, title, artist, thumbnail, duration, media_type, added_at "
             "FROM liked_tracks ORDER BY added_at DESC"
@@ -73,7 +87,7 @@ def get_likes() -> List[Dict[str, Any]]:
 
 def add_like(track: Dict[str, Any]) -> Dict[str, Any]:
     added_at = _utc_now_iso()
-    with get_connection() as conn:
+    with db_session() as conn:
         conn.execute(
             """
             INSERT INTO liked_tracks (video_id, title, artist, thumbnail, duration, media_type, added_at)
@@ -105,7 +119,7 @@ def add_like(track: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def remove_like(video_id: str) -> bool:
-    with get_connection() as conn:
+    with db_session() as conn:
         cur = conn.execute("DELETE FROM liked_tracks WHERE video_id = ?", (video_id,))
         conn.commit()
         return cur.rowcount > 0
@@ -114,7 +128,7 @@ def remove_like(video_id: str) -> bool:
 # --- Playlists CRUD ---
 
 def get_playlists() -> List[Dict[str, Any]]:
-    with get_connection() as conn:
+    with db_session() as conn:
         rows = conn.execute(
             """
             SELECT p.id, p.name, p.created_at, COUNT(pt.video_id) AS track_count
@@ -129,7 +143,7 @@ def get_playlists() -> List[Dict[str, Any]]:
 
 def create_playlist(name: str) -> Dict[str, Any]:
     created_at = _utc_now_iso()
-    with get_connection() as conn:
+    with db_session() as conn:
         cur = conn.execute(
             "INSERT INTO playlists (name, created_at) VALUES (?, ?)",
             (name.strip(), created_at),
@@ -145,14 +159,14 @@ def create_playlist(name: str) -> Dict[str, Any]:
 
 
 def delete_playlist(playlist_id: int) -> bool:
-    with get_connection() as conn:
+    with db_session() as conn:
         cur = conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
         conn.commit()
         return cur.rowcount > 0
 
 
 def get_playlist_with_tracks(playlist_id: int) -> Optional[Dict[str, Any]]:
-    with get_connection() as conn:
+    with db_session() as conn:
         playlist_row = conn.execute(
             "SELECT id, name, created_at FROM playlists WHERE id = ?",
             (playlist_id,),
@@ -176,7 +190,7 @@ def get_playlist_with_tracks(playlist_id: int) -> Optional[Dict[str, Any]]:
 
 def add_track_to_playlist(playlist_id: int, track: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     added_at = _utc_now_iso()
-    with get_connection() as conn:
+    with db_session() as conn:
         exists = conn.execute("SELECT 1 FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
         if exists is None:
             return None
@@ -215,7 +229,7 @@ def add_track_to_playlist(playlist_id: int, track: Dict[str, Any]) -> Optional[D
 
 
 def remove_track_from_playlist(playlist_id: int, video_id: str) -> bool:
-    with get_connection() as conn:
+    with db_session() as conn:
         cur = conn.execute(
             "DELETE FROM playlist_tracks WHERE playlist_id = ? AND video_id = ?",
             (playlist_id, video_id),

@@ -71,13 +71,19 @@ export async function downloadTrackForOffline(
     const err = await streamRes.json().catch(() => ({}));
     throw new Error(err?.error || "Failed to get download stream");
   }
-  const { url: remoteUrl } = (await streamRes.json()) as { url: string };
+  const { url: remoteUrl, source: resolvedSource } =
+    (await streamRes.json()) as { url: string; source?: string };
   if (!remoteUrl) throw new Error("Empty stream URL");
 
   const audioRes = await fetch(
     `/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`
   );
   if (!audioRes.ok) {
+    if (track.source === "youtube" && resolvedSource !== "saavn-fallback") {
+      throw new Error(
+        "YouTube offline download blocked (IP-bound stream) — try Saavn"
+      );
+    }
     throw new Error(`Audio download failed (${audioRes.status})`);
   }
 

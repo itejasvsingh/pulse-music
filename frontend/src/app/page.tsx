@@ -66,6 +66,10 @@ export default function PulseApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const playReqSeqRef = useRef<number>(0);
+  const searchSeqRef = useRef<number>(0);
+  const searchControllerRef = useRef<AbortController | null>(null);
+  const currentTrackRef = useRef<Track | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -116,6 +120,10 @@ export default function PulseApp() {
   const currentTrack =
     queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
 
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
@@ -126,29 +134,40 @@ export default function PulseApp() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Search handler
+  // Search handler with AbortController + sequence guard
   const runSearch = useCallback(
     async (q: string, src: SearchSource, ytF: YtFilter) => {
       const trimmed = q.trim();
       if (!trimmed) return;
+      searchControllerRef.current?.abort();
+      const controller = new AbortController();
+      searchControllerRef.current = controller;
+      const seq = ++searchSeqRef.current;
+
       setShowSuggestions(false);
       setSearching(true);
       setSearchError(null);
       try {
         const res = await fetch(
-          `/api/music/search?q=${encodeURIComponent(trimmed)}&source=${src}&ytFilter=${ytF}`
+          `/api/music/search?q=${encodeURIComponent(trimmed)}&source=${src}&ytFilter=${ytF}`,
+          { signal: controller.signal }
         );
         const data = await res.json();
+        if (seq !== searchSeqRef.current) return;
         if (!res.ok) {
           throw new Error(data?.error || "Search failed");
         }
         setSearchResults(data.tracks ?? []);
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (seq !== searchSeqRef.current) return;
         setSearchError(
           err instanceof Error ? err.message : "Could not search tracks"
         );
       } finally {
-        setSearching(false);
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
       }
     },
     []
@@ -194,13 +213,14 @@ export default function PulseApp() {
     }
   }, []);
 
-  // Core audio loader
+  // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
     async (list: Track[], index: number) => {
       const track = list[index];
       const audio = audioRef.current;
       if (!track || !audio) return;
 
+      const reqId = ++playReqSeqRef.current;
       setIsLoadingTrack(true);
       setCurrentTime(0);
       setDuration(track.duration || 0);
@@ -213,13 +233,20 @@ export default function PulseApp() {
       try {
         setYtEmbedTrack(null);
         const resolved = await resolvePlayableAudio(track);
+        if (reqId !== playReqSeqRef.current) {
+          resolved.cleanup();
+          return;
+        }
         cleanupRef.current = resolved.cleanup;
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.load();
         await audio.play();
-        setIsPlaying(true);
+        if (reqId === playReqSeqRef.current) {
+          setIsPlaying(true);
+        }
       } catch (err) {
+        if (reqId !== playReqSeqRef.current) return;
         if (track.source === "youtube") {
           audio.pause();
           setYtEmbedTrack(track);
@@ -231,7 +258,9 @@ export default function PulseApp() {
           showToast(msg);
         }
       } finally {
-        setIsLoadingTrack(false);
+        if (reqId === playReqSeqRef.current) {
+          setIsLoadingTrack(false);
+        }
       }
     },
     [showToast]
@@ -428,12 +457,25 @@ export default function PulseApp() {
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onEnded = () => handleNext();
+    const onError = () => {
+      const active = currentTrackRef.current;
+      if (!active) return;
+      if (active.source === "youtube") {
+        audio.pause();
+        setYtEmbedTrack(active);
+        setIsPlaying(true);
+      } else {
+        setIsPlaying(false);
+        showToast("Audio stream failed to load");
+      }
+    };
 
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
 
     return () => {
       audio.removeEventListener("timeupdate", onTimeUpdate);
@@ -441,8 +483,9 @@ export default function PulseApp() {
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
     };
-  }, [handleNext]);
+  }, [handleNext, showToast]);
 
   // Cleanup object URLs on unmount
   useEffect(() => {
@@ -580,19 +623,21 @@ export default function PulseApp() {
         .where("[playlistId+id]")
         .equals([playlistId, track.id])
         .first();
-      if (!existing) {
-        await db.playlistTracks.add({
-          playlistId,
-          id: track.id,
-          source: track.source,
-          title: track.title,
-          artist: track.artist,
-          album: track.album,
-          image: track.image,
-          duration: track.duration,
-          addedAt: Date.now(),
-        });
+      if (existing) {
+        showToast("Already in playlist");
+        return;
       }
+      await db.playlistTracks.add({
+        playlistId,
+        id: track.id,
+        source: track.source,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        image: track.image,
+        duration: track.duration,
+        addedAt: Date.now(),
+      });
       showToast("Added to playlist");
     },
     [showToast]

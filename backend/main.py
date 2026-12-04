@@ -50,8 +50,12 @@ class TTLCache:
             return value
 
     def set(self, key: Tuple[str, str], value: Dict[str, Any]) -> None:
-        expires_at = time.monotonic() + self._ttl
+        now = time.monotonic()
+        expires_at = now + self._ttl
         with self._lock:
+            expired_keys = [k for k, (exp, _) in self._store.items() if now >= exp]
+            for k in expired_keys:
+                del self._store[k]
             self._store[key] = (expires_at, value)
 
 

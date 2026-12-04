@@ -1,10 +1,23 @@
-const CACHE_NAME = "pulse-shell-v1";
+const CACHE_NAME = "pulse-shell-v2";
+const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png",
 ];
+
+async function pruneCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  const runtimeKeys = keys.filter(
+    (req) => !APP_SHELL.includes(new URL(req.url).pathname)
+  );
+  if (runtimeKeys.length > maxEntries) {
+    const toDelete = runtimeKeys.slice(0, runtimeKeys.length - maxEntries);
+    await Promise.all(toDelete.map((req) => cache.delete(req)));
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -50,14 +63,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static Next.js assets & public files: stale-while-revalidate
+  // Static Next.js assets & public files: stale-while-revalidate with pruning
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(CACHE_NAME).then(async (cache) => {
+              await cache.put(request, copy);
+              await pruneCache(CACHE_NAME, MAX_RUNTIME_ENTRIES);
+            });
           }
           return response;
         })
