@@ -40,7 +40,7 @@ export async function resolvePlayableAudio(
   }
 
   const res = await fetch(
-    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}`
+    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -65,7 +65,7 @@ export async function downloadTrackForOffline(
   onProgress?.(5);
 
   const streamRes = await fetch(
-    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}`
+    `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`
   );
   if (!streamRes.ok) {
     const err = await streamRes.json().catch(() => ({}));

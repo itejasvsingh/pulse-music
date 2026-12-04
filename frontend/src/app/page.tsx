@@ -64,6 +64,7 @@ export default function PulseApp() {
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
@@ -219,12 +220,12 @@ export default function PulseApp() {
         await audio.play();
         setIsPlaying(true);
       } catch (err) {
-        setIsPlaying(false);
         if (track.source === "youtube") {
           audio.pause();
           setYtEmbedTrack(track);
-          showToast("Playing via YouTube embed fallback");
+          setIsPlaying(true);
         } else {
+          setIsPlaying(false);
           const msg =
             err instanceof Error ? err.message : "Unable to play this track";
           showToast(msg);
@@ -282,7 +283,26 @@ export default function PulseApp() {
     [loadAndPlayIndex, unlockAudio]
   );
 
+  const sendYtCommand = useCallback((func: string, args: unknown[] = []) => {
+    const win = ytIframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      JSON.stringify({ event: "command", func, args }),
+      "*"
+    );
+  }, []);
+
   const handleTogglePlay = useCallback(async () => {
+    if (ytEmbedTrack) {
+      if (isPlaying) {
+        sendYtCommand("pauseVideo");
+        setIsPlaying(false);
+      } else {
+        sendYtCommand("playVideo");
+        setIsPlaying(true);
+      }
+      return;
+    }
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
     if (audio.paused) {
@@ -296,7 +316,7 @@ export default function PulseApp() {
       audio.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack]);
+  }, [currentTrack, isPlaying, sendYtCommand, ytEmbedTrack]);
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
@@ -343,12 +363,56 @@ export default function PulseApp() {
     loadAndPlayIndex(queue, prevIndex);
   }, [queue, queueIndex, loadAndPlayIndex]);
 
-  const handleSeek = useCallback((time: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = time;
-    setCurrentTime(time);
-  }, []);
+  const handleSeek = useCallback(
+    (time: number) => {
+      if (ytEmbedTrack) {
+        sendYtCommand("seekTo", [time, true]);
+        setCurrentTime(time);
+        return;
+      }
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = time;
+      setCurrentTime(time);
+    },
+    [sendYtCommand, ytEmbedTrack]
+  );
+
+  // Sync hidden YouTube IFrame player state & progress into Mini-Player
+  useEffect(() => {
+    if (!ytEmbedTrack) return;
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const msg = JSON.parse(event.data) as {
+          event?: string;
+          info?: {
+            currentTime?: number;
+            duration?: number;
+            playerState?: number;
+          };
+        };
+        if (msg.event === "infoDelivery" && msg.info) {
+          if (typeof msg.info.currentTime === "number") {
+            setCurrentTime(msg.info.currentTime);
+          }
+          if (
+            typeof msg.info.duration === "number" &&
+            msg.info.duration > 0
+          ) {
+            setDuration(msg.info.duration);
+          }
+          if (msg.info.playerState === 1) setIsPlaying(true);
+          if (msg.info.playerState === 2) setIsPlaying(false);
+          if (msg.info.playerState === 0) handleNext();
+        }
+      } catch {
+        // Ignore non-JSON postMessage events
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [ytEmbedTrack, handleNext]);
 
   // Audio element event listeners
   useEffect(() => {
@@ -1233,47 +1297,23 @@ export default function PulseApp() {
         onCreatePlaylist={handleCreatePlaylist}
       />
 
-      {/* YouTube Embed Fallback Modal when direct .m4a stream is blocked */}
+      {/* Hidden in-app YouTube audio fallback player (controlled by Mini-Player) */}
       {ytEmbedTrack && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setYtEmbedTrack(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white p-4 shadow-2xl border border-zinc-200 pb-[calc(1rem+env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-zinc-900">
-                  {ytEmbedTrack.title}
-                </p>
-                <p className="truncate text-xs text-zinc-500">
-                  {ytEmbedTrack.artist} · YouTube Player
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setYtEmbedTrack(null)}
-                aria-label="Close YouTube player"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-hidden rounded-2xl bg-black aspect-video">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-                  ytEmbedTrack.id
-                )}?autoplay=1&playsinline=1&rel=0`}
-                title={ytEmbedTrack.title}
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowFullScreen
-                className="h-full w-full border-0"
-              />
-            </div>
-          </div>
-        </div>
+        <iframe
+          ref={ytIframeRef}
+          src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+            ytEmbedTrack.id
+          )}?enablejsapi=1&autoplay=1&playsinline=1&rel=0`}
+          title={ytEmbedTrack.title}
+          allow="autoplay; encrypted-media"
+          onLoad={() => {
+            ytIframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ event: "listening" }),
+              "*"
+            );
+          }}
+          className="pointer-events-none fixed -left-[9999px] h-1 w-1 opacity-0"
+        />
       )}
     </div>
   );
