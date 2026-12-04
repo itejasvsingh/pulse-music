@@ -408,7 +408,11 @@ export async function getYouTubeStream(videoId: string): Promise<string> {
 }
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
-  const { url: backendUrl, headers } = getBackendConfig();
+  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
+  if (!backendUrl) {
+    return [];
+  }
+  const { headers } = getBackendConfig();
   let res: Response;
   try {
     res = await fetch(

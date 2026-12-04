@@ -196,7 +196,13 @@ export async function downloadTrackForOffline(
     );
     if (!streamRes.ok) {
       const err = await streamRes.json().catch(() => ({}));
-      throw new Error(err?.error || "Failed to get download stream");
+      const rawMsg = String(err?.error || "");
+      if (rawMsg.includes("YTDLP_BACKEND_URL")) {
+        throw new Error(
+          "YouTube offline downloads require the yt-dlp backend (try Saavn)"
+        );
+      }
+      throw new Error(rawMsg || "Failed to get download stream");
     }
     const streamJson = (await streamRes.json()) as {
       url: string;
