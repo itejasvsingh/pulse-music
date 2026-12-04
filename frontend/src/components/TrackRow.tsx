@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
   CheckCircle2,
   Heart,
   ListEnd,
@@ -33,6 +35,8 @@ interface TrackRowProps {
   onDownload: (track: Track) => void;
   onCancelDownload?: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onRemove?: (track: Track) => void;
 }
 
@@ -52,6 +56,8 @@ export function TrackRow({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
+  onMoveUp,
+  onMoveDown,
   onRemove,
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -236,6 +242,28 @@ export function TrackRow({
               </>
             )}
           </div>
+        )}
+
+        {onMoveUp && (
+          <button
+            type="button"
+            onClick={onMoveUp}
+            aria-label="Move track up"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onMoveDown && (
+          <button
+            type="button"
+            onClick={onMoveDown}
+            aria-label="Move track down"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
         )}
 
         {onRemove && (

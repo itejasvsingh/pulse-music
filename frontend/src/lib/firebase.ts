@@ -21,6 +21,7 @@ import {
   persistentMultipleTabManager,
   query,
   setDoc,
+  updateDoc,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
@@ -137,6 +138,7 @@ export interface CloudPlaylist {
 export interface CloudPlaylistTrack extends Track {
   playlistId: string;
   addedAt: number;
+  order?: number;
 }
 
 export interface CloudDownloadManifest extends Track {
@@ -348,10 +350,19 @@ export function subscribeCloudPlaylistTracks(
     orderBy("addedAt", "desc")
   );
   return onSnapshot(q, (snap) => {
-    const list: CloudPlaylistTrack[] = snap.docs.map((d) => {
-      const data = d.data() as CloudLikedTrack;
-      return { ...data, id: d.id, playlistId };
-    });
+    const list: CloudPlaylistTrack[] = snap.docs
+      .map((d) => {
+        const data = d.data() as CloudLikedTrack & { order?: number };
+        return { ...data, id: d.id, playlistId };
+      })
+      .sort((a, b) => {
+        if (typeof a.order === "number" && typeof b.order === "number") {
+          return a.order - b.order;
+        }
+        if (typeof a.order === "number") return -1;
+        if (typeof b.order === "number") return 1;
+        return (b.addedAt || 0) - (a.addedAt || 0);
+      });
     cb(list);
   });
 }
@@ -448,6 +459,43 @@ export async function addCloudPlaylistTrack(
   // Atomic setDoc (works offline; track.id is doc id so duplicates are impossible)
   await setDoc(ref, { ...trackFields(track), addedAt: Date.now() });
   return true;
+}
+
+export async function renameCloudPlaylist(
+  uid: string,
+  playlistId: string,
+  newName: string
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  await updateDoc(doc(fb.firestore, "users", uid, "playlists", playlistId), {
+    name: newName.trim().slice(0, 200),
+  });
+}
+
+export async function reorderCloudPlaylistTracks(
+  uid: string,
+  playlistId: string,
+  orderedTrackIds: string[]
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  for (let i = 0; i < orderedTrackIds.length; i += 450) {
+    const batch = writeBatch(fb.firestore);
+    orderedTrackIds.slice(i, i + 450).forEach((trackId, offset) => {
+      const ref = doc(
+        fb.firestore,
+        "users",
+        uid,
+        "playlists",
+        playlistId,
+        "tracks",
+        trackId
+      );
+      batch.update(ref, { order: i + offset });
+    });
+    await batch.commit();
+  }
 }
 
 export async function removeCloudPlaylistTrack(

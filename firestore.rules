@@ -39,6 +39,7 @@ service cloud.firestore {
     //   - image: string (required, 0..2048 chars) - Artwork URL or path
     //   - duration: number (required, >= 0) - Duration in seconds
     //   - addedAt: number (required, > 0) - Epoch timestamp in ms
+    //   - order: number (optional) - Track position within playlist
     //
     // Collection: users/{uid}/downloads
     // Document ID: {trackId}
@@ -107,7 +108,7 @@ service cloud.firestore {
         data.duration >= 0;
     }
 
-    // Validate users/{uid}/likes/{trackId} and users/{uid}/playlists/{playlistId}/tracks/{trackId}
+    // Validate users/{uid}/likes/{trackId}
     function isValidAddedTrack(data) {
       let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedAt'];
       return hasRequiredFields(allowedFields) &&
@@ -115,6 +116,18 @@ service cloud.firestore {
         isValidTrackCore(data) &&
         data.addedAt is number &&
         data.addedAt > 0;
+    }
+
+    // Validate users/{uid}/playlists/{playlistId}/tracks/{trackId}
+    function isValidPlaylistTrack(data) {
+      let requiredFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedAt'];
+      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedAt', 'order'];
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidTrackCore(data) &&
+        data.addedAt is number &&
+        data.addedAt > 0 &&
+        (!('order' in data) || data.order is number);
     }
 
     // Validate users/{uid}/playlists/{playlistId}
@@ -162,8 +175,8 @@ service cloud.firestore {
         // Tracks inside a playlist
         match /tracks/{trackId} {
           allow read: if isOwner(uid);
-          allow create: if isOwner(uid) && isValidAddedTrack(request.resource.data);
-          allow update: if isOwner(uid) && isValidAddedTrack(request.resource.data);
+          allow create: if isOwner(uid) && isValidPlaylistTrack(request.resource.data);
+          allow update: if isOwner(uid) && isValidPlaylistTrack(request.resource.data);
           allow delete: if isOwner(uid);
         }
       }

@@ -29,6 +29,7 @@ export interface PlaylistTrackRecord {
   image: string;
   duration: number;
   addedAt: number;
+  order?: number;
 }
 
 export interface OfflineDownloadRecord {

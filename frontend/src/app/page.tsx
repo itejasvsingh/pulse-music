@@ -4,6 +4,7 @@ import type { User } from "firebase/auth";
 import {
   ArrowLeft,
   ArrowUpLeft,
+  Check,
   ChevronRight,
   Cloud,
   CloudDownload,
@@ -15,6 +16,7 @@ import {
   Loader2,
   Music2,
   Pause,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -41,6 +43,8 @@ import {
   importCloudLibrary,
   mergeLocalLibraryToFirestore,
   removeCloudPlaylistTrack,
+  renameCloudPlaylist,
+  reorderCloudPlaylistTracks,
   subscribeAuth,
   subscribeCloudDownloadsManifest,
   subscribeCloudLikes,
@@ -96,6 +100,9 @@ export default function PulseApp() {
     string | number | null
   >(null);
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  const [editingPlaylistName, setEditingPlaylistName] = useState<string | null>(
+    null
+  );
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
 
   // Firebase Auth & Cloud state
@@ -1447,8 +1454,69 @@ export default function PulseApp() {
     if (user) return cloudPlaylistTracks;
     return allPlaylistTracks
       .filter((t) => t.playlistId === selectedPlaylistId)
+      .sort((a, b) => {
+        if (typeof a.order === "number" && typeof b.order === "number") {
+          return a.order - b.order;
+        }
+        if (typeof a.order === "number") return -1;
+        if (typeof b.order === "number") return 1;
+        return (b.addedAt || 0) - (a.addedAt || 0);
+      })
       .map(toTrack);
   }, [allPlaylistTracks, cloudPlaylistTracks, selectedPlaylistId, user]);
+
+  const handleRenamePlaylist = useCallback(
+    async (newName: string) => {
+      const trimmed = newName.trim();
+      if (!trimmed || !selectedPlaylistId) {
+        setEditingPlaylistName(null);
+        return;
+      }
+      if (user && typeof selectedPlaylistId === "string") {
+        await renameCloudPlaylist(user.uid, selectedPlaylistId, trimmed);
+      } else if (typeof selectedPlaylistId === "number") {
+        await db.playlists.update(selectedPlaylistId, { name: trimmed });
+      }
+      setEditingPlaylistName(null);
+      showToast("Playlist renamed");
+    },
+    [selectedPlaylistId, showToast, user]
+  );
+
+  const handleMovePlaylistTrack = useCallback(
+    async (idx: number, delta: -1 | 1) => {
+      const targetIdx = idx + delta;
+      if (
+        !selectedPlaylistId ||
+        targetIdx < 0 ||
+        targetIdx >= selectedPlaylistTracks.length
+      ) {
+        return;
+      }
+      const reordered = [...selectedPlaylistTracks];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(targetIdx, 0, moved);
+
+      if (user && typeof selectedPlaylistId === "string") {
+        await reorderCloudPlaylistTracks(
+          user.uid,
+          selectedPlaylistId,
+          reordered.map((t) => t.id)
+        );
+      } else if (typeof selectedPlaylistId === "number") {
+        const numericId = selectedPlaylistId;
+        await db.transaction("rw", db.playlistTracks, async () => {
+          for (let i = 0; i < reordered.length; i++) {
+            await db.playlistTracks
+              .where("[playlistId+id]")
+              .equals([numericId, reordered[i].id])
+              .modify({ order: i });
+          }
+        });
+      }
+    },
+    [selectedPlaylistId, selectedPlaylistTracks, user]
+  );
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
@@ -1940,9 +2008,49 @@ export default function PulseApp() {
                 </div>
 
                 <div>
-                  <h2 className="text-lg font-bold text-zinc-900">
-                    {selectedPlaylist.name}
-                  </h2>
+                  {editingPlaylistName !== null ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleRenamePlaylist(editingPlaylistName);
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingPlaylistName}
+                        onChange={(e) => setEditingPlaylistName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setEditingPlaylistName(null);
+                        }}
+                        className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100 outline-none"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Save playlist name"
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                      >
+                        <Check className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+                        {selectedPlaylist.name}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPlaylistName(selectedPlaylist.name)
+                        }
+                        aria-label="Rename playlist"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <p className="text-xs text-zinc-500">
                     {selectedPlaylistTracks.length}{" "}
                     {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
@@ -1974,6 +2082,16 @@ export default function PulseApp() {
                         onDownload={handleDownloadTrack}
                         onCancelDownload={handleCancelDownload}
                         onAddToPlaylist={setPickerTrack}
+                        onMoveUp={
+                          idx > 0
+                            ? () => handleMovePlaylistTrack(idx, -1)
+                            : undefined
+                        }
+                        onMoveDown={
+                          idx < selectedPlaylistTracks.length - 1
+                            ? () => handleMovePlaylistTrack(idx, 1)
+                            : undefined
+                        }
                         onRemove={async () => {
                           if (user && typeof selectedPlaylistId === "string") {
                             await removeCloudPlaylistTrack(
