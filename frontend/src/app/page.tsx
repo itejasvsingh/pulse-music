@@ -140,6 +140,8 @@ export default function PulseApp() {
   const preloadCleanupRef = useRef<(() => void) | null>(null);
   const playTapTimeRef = useRef<number | null>(null);
   const sessionRestoredRef = useRef<boolean>(false);
+  const userPausedRef = useRef<boolean>(false);
+  const wasInterruptedRef = useRef<boolean>(false);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const playReqSeqRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
@@ -433,6 +435,8 @@ export default function PulseApp() {
 
       try {
         setYtEmbedTrack(null);
+        userPausedRef.current = false;
+        wasInterruptedRef.current = false;
 
         // Lazy-resolve Deezer metadata tracks on demand
         if (track.id.startsWith("dz:")) {
@@ -639,6 +643,8 @@ export default function PulseApp() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
     if (audio.paused) {
+      userPausedRef.current = false;
+      wasInterruptedRef.current = false;
       try {
         await audio.play();
         setIsPlaying(true);
@@ -646,6 +652,8 @@ export default function PulseApp() {
         // Ignore autoplay restrictions
       }
     } else {
+      userPausedRef.current = true;
+      wasInterruptedRef.current = false;
       audio.pause();
       setIsPlaying(false);
     }
@@ -758,7 +766,10 @@ export default function PulseApp() {
         setDuration(audio.duration);
       }
     };
-    const onPlay = () => setIsPlaying(true);
+    const onPlay = () => {
+      wasInterruptedRef.current = false;
+      setIsPlaying(true);
+    };
     const onPlaying = () => {
       if (playTapTimeRef.current !== null) {
         const elapsed = performance.now() - playTapTimeRef.current;
@@ -771,8 +782,16 @@ export default function PulseApp() {
         playTapTimeRef.current = null;
       }
     };
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => handleNext();
+    const onPause = () => {
+      if (!userPausedRef.current && !audio.ended) {
+        wasInterruptedRef.current = true;
+      }
+      setIsPlaying(false);
+    };
+    const onEnded = () => {
+      wasInterruptedRef.current = false;
+      handleNext();
+    };
     const onError = () => {
       const active = currentTrackRef.current;
       if (!active) return;
@@ -954,26 +973,84 @@ export default function PulseApp() {
     };
   }, []);
 
+  // Resume after iOS audio interruption (phone call, Siri) only if playing before
+  useEffect(() => {
+    const tryResumeAfterInterruption = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") {
+        return;
+      }
+      const audio = audioRef.current;
+      if (
+        audio &&
+        wasInterruptedRef.current &&
+        !userPausedRef.current &&
+        audio.paused &&
+        audio.src
+      ) {
+        wasInterruptedRef.current = false;
+        audio.play().catch(() => {});
+      }
+    };
+
+    document.addEventListener("visibilitychange", tryResumeAfterInterruption);
+    window.addEventListener("focus", tryResumeAfterInterruption);
+    window.addEventListener("pageshow", tryResumeAfterInterruption);
+    return () => {
+      document.removeEventListener(
+        "visibilitychange",
+        tryResumeAfterInterruption
+      );
+      window.removeEventListener("focus", tryResumeAfterInterruption);
+      window.removeEventListener("pageshow", tryResumeAfterInterruption);
+    };
+  }, []);
+
   // iOS Lock Screen & AirPods MediaSession API
   useEffect(() => {
     if (!currentTrack || !("mediaSession" in navigator)) return;
+
+    const artwork: MediaImage[] = currentTrack.image
+      ? [
+          {
+            src: currentTrack.image,
+            sizes: currentTrack.source === "youtube" ? "480x360" : "500x500",
+            type: "image/jpeg",
+          },
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+        ]
+      : [
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+        ];
 
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
       artist: currentTrack.artist,
       album: currentTrack.album || "Pulse",
-      artwork: currentTrack.image
-        ? [{ src: currentTrack.image, sizes: "512x512", type: "image/jpeg" }]
-        : [{ src: "/icon-512.png", sizes: "512x512", type: "image/png" }],
+      artwork,
     });
 
     navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
 
     navigator.mediaSession.setActionHandler("play", () => {
-      audioRef.current?.play().catch(() => {});
+      userPausedRef.current = false;
+      wasInterruptedRef.current = false;
+      if (ytEmbedTrack) {
+        sendYtCommand("playVideo");
+        setIsPlaying(true);
+      } else {
+        audioRef.current?.play().catch(() => {});
+      }
     });
     navigator.mediaSession.setActionHandler("pause", () => {
-      audioRef.current?.pause();
+      userPausedRef.current = true;
+      wasInterruptedRef.current = false;
+      if (ytEmbedTrack) {
+        sendYtCommand("pauseVideo");
+        setIsPlaying(false);
+      } else {
+        audioRef.current?.pause();
+      }
     });
     navigator.mediaSession.setActionHandler("nexttrack", () => {
       handleNext();
@@ -986,7 +1063,15 @@ export default function PulseApp() {
         handleSeek(details.seekTime);
       }
     });
-  }, [currentTrack, isPlaying, handleNext, handlePrev, handleSeek]);
+  }, [
+    currentTrack,
+    isPlaying,
+    ytEmbedTrack,
+    sendYtCommand,
+    handleNext,
+    handlePrev,
+    handleSeek,
+  ]);
 
   useEffect(() => {
     if (

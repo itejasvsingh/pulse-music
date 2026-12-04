@@ -42,3 +42,11 @@ Push to `main` (linked to Vercel with Root Directory `frontend/`) or run:
 cd frontend
 npx vercel --prod
 ```
+
+## iPhone Manual Test Checklist
+
+- [ ] **Lock Screen Controls:** Start a track, lock your iPhone, and verify artwork, title, artist, Play/Pause, Next/Previous, and scrubbing on the Lock Screen.
+- [ ] **AirPods / Headphone Buttons:** Single-press Play/Pause, double-press Next Track, triple-press Previous Track.
+- [ ] **Audio Interruption (Call / Siri):** Play a track, trigger Siri or a phone call, then dismiss/hang up and verify playback resumes automatically only if it was playing before (and stays paused if you paused manually before the call).
+- [ ] **Airplane Mode Offline Playback:** Download a track in Downloads, enable Airplane Mode, force-quit and reopen the Home Screen PWA, and verify instant playback from IndexedDB with zero network requests.
+
