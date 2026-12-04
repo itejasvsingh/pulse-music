@@ -72,6 +72,7 @@ export default function PulseApp() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
 
   // Live IndexedDB queries
   const likedRecords = useLiveQuery(
@@ -177,6 +178,7 @@ export default function PulseApp() {
       }
 
       try {
+        setYtEmbedTrack(null);
         const resolved = await resolvePlayableAudio(track);
         cleanupRef.current = resolved.cleanup;
         setIsOfflinePlayback(resolved.isOffline);
@@ -186,13 +188,15 @@ export default function PulseApp() {
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
-        const msg =
-          err instanceof Error ? err.message : "Unable to play this track";
-        showToast(
-          track.source === "youtube" && msg.includes("failed")
-            ? "YouTube stream unavailable — try Saavn for instant playback"
-            : msg
-        );
+        if (track.source === "youtube") {
+          audio.pause();
+          setYtEmbedTrack(track);
+          showToast("Playing via YouTube embed fallback");
+        } else {
+          const msg =
+            err instanceof Error ? err.message : "Unable to play this track";
+          showToast(msg);
+        }
       } finally {
         setIsLoadingTrack(false);
       }
@@ -1161,6 +1165,49 @@ export default function PulseApp() {
         onSelectPlaylist={handleAddTrackToPlaylist}
         onCreatePlaylist={handleCreatePlaylist}
       />
+
+      {/* YouTube Embed Fallback Modal when direct .m4a stream is blocked */}
+      {ytEmbedTrack && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setYtEmbedTrack(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white p-4 shadow-2xl border border-zinc-200 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-zinc-900">
+                  {ytEmbedTrack.title}
+                </p>
+                <p className="truncate text-xs text-zinc-500">
+                  {ytEmbedTrack.artist} · YouTube Player
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setYtEmbedTrack(null)}
+                aria-label="Close YouTube player"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-2xl bg-black aspect-video">
+              <iframe
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                  ytEmbedTrack.id
+                )}?autoplay=1&playsinline=1&rel=0`}
+                title={ytEmbedTrack.title}
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+                className="h-full w-full border-0"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
