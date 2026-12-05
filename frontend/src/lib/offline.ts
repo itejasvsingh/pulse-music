@@ -264,27 +264,45 @@ export async function fetchYouTubeRenderStreamUrl(
   }
 }
 
-export function prefetchStreamUrl(
-  track: Track,
-  quality: SaavnQuality = "160kbps"
-): void {
-  if (track.source === "saavn" && (track.streamUrl160 || track.streamUrl)) {
-    return;
-  }
-  fetchStreamEntryCached(track, quality).catch(() => {});
-}
-
 /**
  * Offline-first audio resolver: checks IndexedDB before touching the network.
  */
-const streamCacheInflight = new Set<string>();
+
+function warnStorageError(action: string, error: unknown): void {
+  if (process.env.NODE_ENV === "development") {
+    console.warn(`[Pulse] ${action}`, error);
+  }
+}
+
+async function getOfflineDownload(trackId: string) {
+  try {
+    return await db.offlineDownloads.get(trackId);
+  } catch (error) {
+    warnStorageError(
+      "Could not read offline download; continuing with stream lookup",
+      error
+    );
+    return undefined;
+  }
+}
 
 export async function getCachedStreamBlob(trackId: string): Promise<Blob | null> {
-  const cachedStream = await db.streamCache.get(trackId).catch(() => undefined);
+  let cachedStream;
+  try {
+    cachedStream = await db.streamCache.get(trackId);
+  } catch (error) {
+    warnStorageError(
+      "Could not read stream cache; continuing with network playback",
+      error
+    );
+    return null;
+  }
   if (!cachedStream?.audioBlob) return null;
   void db.streamCache
     .update(trackId, { lastPlayedAt: Date.now() })
-    .catch(() => {});
+    .catch((error: unknown) => {
+      warnStorageError("Could not update stream cache usage", error);
+    });
   return cachedStream.audioBlob;
 }
 
@@ -294,62 +312,32 @@ export async function putCachedStreamBlob(
   mimeType?: string
 ): Promise<void> {
   if (!blob || blob.size < 1024) return;
-  const alreadyOffline = await db.offlineDownloads.get(trackId).catch(() => undefined);
+  const alreadyOffline = await getOfflineDownload(trackId);
   if (alreadyOffline?.audioBlob) return;
 
-  await db.streamCache.put({
-    trackId,
-    audioBlob: blob,
-    mimeType: mimeType || blob.type || "audio/mp4",
-    sizeBytes: blob.size,
-    lastPlayedAt: Date.now(),
-  });
-
-  const all = await db.streamCache.orderBy("lastPlayedAt").toArray();
-  const toDelete = selectStreamCacheEvictions(
-    all,
-    STREAM_CACHE_MAX_TRACKS,
-    STREAM_CACHE_MAX_BYTES
-  );
-  if (toDelete.length > 0) {
-    await db.streamCache.bulkDelete(toDelete);
-  }
-}
-
-async function cacheStreamInBackground(
-  trackId: string,
-  url: string,
-  fallbackUrl?: string
-): Promise<void> {
-  if (!url || streamCacheInflight.has(trackId)) return;
-  streamCacheInflight.add(trackId);
   try {
-    const existing = await db.streamCache.get(trackId);
-    if (existing) return;
+    await db.streamCache.put({
+      trackId,
+      audioBlob: blob,
+      mimeType: mimeType || blob.type || "audio/mp4",
+      sizeBytes: blob.size,
+      lastPlayedAt: Date.now(),
+    });
 
-    let res: Response | null = null;
-    try {
-      const direct = await fetch(url);
-      if (direct.ok) res = direct;
-    } catch {
-      // CORS/network error -> try relay fallback if provided
+    const all = await db.streamCache.orderBy("lastPlayedAt").toArray();
+    const toDelete = selectStreamCacheEvictions(
+      all,
+      STREAM_CACHE_MAX_TRACKS,
+      STREAM_CACHE_MAX_BYTES
+    );
+    if (toDelete.length > 0) {
+      await db.streamCache.bulkDelete(toDelete);
     }
-    if (!res && fallbackUrl && fallbackUrl !== url) {
-      const relayed = await fetch(fallbackUrl);
-      if (relayed.ok) res = relayed;
-    }
-    if (!res) return;
-
-    const ct = (res.headers.get("content-type") || "").toLowerCase();
-    if (ct.startsWith("text/html") || ct.startsWith("application/json")) return;
-
-    const blob = await res.blob();
-    if (blob.size <= 10_000) return;
-    await putCachedStreamBlob(trackId, blob, blob.type || "audio/mp4");
-  } catch {
-    // Best-effort rolling cache; never fail playback
-  } finally {
-    streamCacheInflight.delete(trackId);
+  } catch (error) {
+    warnStorageError(
+      "Could not write stream cache; playback remains unaffected",
+      error
+    );
   }
 }
 
@@ -357,7 +345,7 @@ export async function resolvePlayableAudio(
   track: Track,
   quality: SaavnQuality = "160kbps"
 ): Promise<ResolvedAudio> {
-  const offline = await db.offlineDownloads.get(track.id);
+  const offline = await getOfflineDownload(track.id);
   if (offline?.audioBlob) {
     const audioUrl = URL.createObjectURL(offline.audioBlob);
     const artworkUrl = offline.artworkBlob
@@ -389,12 +377,6 @@ export async function resolvePlayableAudio(
   }
 
   const entry = await fetchStreamEntryCached(track, quality);
-  if (track.source === "youtube" && entry.url) {
-    // Defer background caching so it never competes with initial <audio> buffering on mobile
-    setTimeout(() => {
-      void cacheStreamInBackground(track.id, entry.url, entry.fallbackUrl);
-    }, 5_000);
-  }
   return {
     url: entry.url,
     fallbackUrl: entry.fallbackUrl,
@@ -422,6 +404,30 @@ async function ensurePersistentStorage(): Promise<void> {
   }
 }
 
+function isQuotaExceededError(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const candidate = current as {
+      name?: unknown;
+      code?: unknown;
+      inner?: unknown;
+      cause?: unknown;
+    };
+    if (
+      candidate.name === "QuotaExceededError" ||
+      candidate.name === "QuotaExceeded" ||
+      candidate.code === 22 ||
+      candidate.code === 1014
+    ) {
+      return true;
+    }
+    current = candidate.inner ?? candidate.cause;
+  }
+  return false;
+}
+
 export async function downloadTrackForOffline(
   track: Track,
   onProgress?: (pct: number) => void,
@@ -432,7 +438,7 @@ export async function downloadTrackForOffline(
   await ensurePersistentStorage();
   onProgress?.(2);
 
-  const existingOffline = await db.offlineDownloads.get(track.id).catch(() => undefined);
+  const existingOffline = await getOfflineDownload(track.id);
   if (existingOffline?.audioBlob) {
     onProgress?.(100);
     return { usedSaavnFallback: false };
@@ -768,32 +774,42 @@ export async function downloadTrackForOffline(
 
   const sizeBytes = audioBlob.size + (artworkBlob?.size ?? 0);
   const downloadedAt = Date.now();
-  await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
-    await db.offlineDownloads.put({
-      id: track.id,
-      source: track.source,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      image: track.image,
-      duration: track.duration,
-      audioBlob,
-      artworkBlob,
-      sizeBytes,
-      downloadedAt,
+  try {
+    await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
+      await db.offlineDownloads.put({
+        id: track.id,
+        source: track.source,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        image: track.image,
+        duration: track.duration,
+        audioBlob,
+        artworkBlob,
+        sizeBytes,
+        downloadedAt,
+      });
+      await db.offlineMeta.put({
+        id: track.id,
+        source: track.source,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        image: track.image,
+        duration: track.duration,
+        sizeBytes,
+        downloadedAt,
+      });
     });
-    await db.offlineMeta.put({
-      id: track.id,
-      source: track.source,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      image: track.image,
-      duration: track.duration,
-      sizeBytes,
-      downloadedAt,
-    });
-  });
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      throw new Error(
+        "Device storage is full. Remove some offline downloads and try again.",
+        { cause: error }
+      );
+    }
+    throw error;
+  }
 
   onProgress?.(100);
   if (typeof navigator === "undefined" || navigator.onLine !== false) {

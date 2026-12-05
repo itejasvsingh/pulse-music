@@ -4,6 +4,15 @@ import {
   RELAY_CORS_HEADERS,
 } from "@/lib/relay-allowlist";
 
+function getAudioContentType(upstream: Response, target: URL): string {
+  const contentType = upstream.headers.get("content-type");
+  if (contentType?.split(";")[0].trim().toLowerCase().startsWith("audio/")) {
+    return contentType;
+  }
+  if (/\.mp3$/i.test(target.pathname)) return "audio/mpeg";
+  return "audio/mp4";
+}
+
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: RELAY_CORS_HEADERS });
 }
@@ -66,22 +75,16 @@ export async function GET(request: NextRequest) {
 
     const responseHeaders = new Headers(RELAY_CORS_HEADERS);
     const passthroughHeaders = [
-      "content-type",
       "content-length",
       "content-range",
-      "accept-ranges",
       "cache-control",
     ];
     for (const key of passthroughHeaders) {
       const value = upstream.headers.get(key);
       if (value) responseHeaders.set(key, value);
     }
-    if (!responseHeaders.has("accept-ranges")) {
-      responseHeaders.set("Accept-Ranges", "bytes");
-    }
-    if (!responseHeaders.has("content-type")) {
-      responseHeaders.set("Content-Type", "audio/mp4");
-    }
+    responseHeaders.set("Accept-Ranges", "bytes");
+    responseHeaders.set("Content-Type", getAudioContentType(upstream, parsed));
 
     return new NextResponse(upstream.body, {
       status: upstream.status,

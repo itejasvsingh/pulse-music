@@ -421,11 +421,12 @@ async function pollProgressUrl(
         setTimeout(r, Math.min(PROGRESS_POLL_INTERVAL_MS, remaining))
       );
     }
-    if (Date.now() >= deadline) break;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
 
     const res = await fetch(progressUrl, {
       method: "GET",
-      signal: AbortSignal.timeout(4_500),
+      signal: AbortSignal.timeout(Math.min(1_500, remaining)),
     });
     if (!res.ok) {
       throw new Error(`progress_url HTTP ${res.status}`);

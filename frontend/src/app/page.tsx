@@ -3,6 +3,7 @@
 import type { User } from "firebase/auth";
 import {
   Cloud,
+  Download,
   User as UserIcon,
   WifiOff,
   X,
@@ -67,12 +68,16 @@ import { isExactTrackMatch } from "@/lib/matcher";
 import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
-  prefetchStreamUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
 import { useLiveQuery } from "@/lib/useLiveQuery";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
 
 export default function PulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("discover");
@@ -135,9 +140,7 @@ export default function PulseApp() {
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
-  const preloadCleanupRef = useRef<(() => void) | null>(null);
   const playTapTimeRef = useRef<number | null>(null);
   const sessionRestoredRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
@@ -176,17 +179,19 @@ export default function PulseApp() {
     }
     try {
       if (localStorage.getItem("pulse_a2hs_dismissed") === "1") return false;
-      const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
       const isStandalone =
         window.matchMedia("(display-mode: standalone)").matches ||
         Boolean((navigator as { standalone?: boolean }).standalone);
-      return isIos && !isStandalone;
+      return isMobile && !isStandalone;
     } catch {
       return false;
     }
   });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(null);
   const [autoPlayRadio, setAutoPlayRadio] = useState<boolean>(() => {
@@ -204,7 +209,6 @@ export default function PulseApp() {
   } | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
   const ytRetryStageRef = useRef<Record<string, number>>({});
-  const prefetchedNextForRef = useRef<string>("");
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
   const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
@@ -356,6 +360,75 @@ export default function PulseApp() {
     setToast(msg);
   }, []);
 
+  const reportPlayRejection = useCallback(
+    (error: unknown, trackId?: string) => {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (process.env.NODE_ENV === "development") {
+        console.warn("[Pulse] Audio play() was rejected", { trackId, error });
+      }
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        showToast("Playback was blocked. Tap Play to try again.");
+      } else {
+        showToast("Playback could not start. Tap Play to retry.");
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setShowA2hsHint(false);
+      try {
+        localStorage.setItem("pulse_a2hs_dismissed", "1");
+      } catch {
+        // Installation should still complete if storage is unavailable.
+      }
+    };
+
+    window.addEventListener(
+      "beforeinstallprompt",
+      handleBeforeInstallPrompt as EventListener
+    );
+    window.addEventListener("appinstalled", handleAppInstalled);
+    return () => {
+      window.removeEventListener(
+        "beforeinstallprompt",
+        handleBeforeInstallPrompt as EventListener
+      );
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) {
+      const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      showToast(
+        isIos
+          ? "Tap Share, then Add to Home Screen"
+          : "Open your browser menu and choose Install app or Add to Home screen"
+      );
+      return;
+    }
+
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        showToast("Installing Pulse...");
+      }
+    } catch (error) {
+      console.warn("[Pulse] PWA install prompt failed", error);
+      showToast("Could not open the install prompt. Use your browser menu.");
+    } finally {
+      setInstallPrompt(null);
+    }
+  }, [installPrompt, showToast]);
+
   const {
     restoringDownloads,
     downloadProgress,
@@ -499,6 +572,10 @@ export default function PulseApp() {
       if (!track || !audio) return;
 
       const reqId = ++playReqSeqRef.current;
+      userPausedRef.current = true;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
       if (playTapTimeRef.current === null) {
         playTapTimeRef.current = performance.now();
       }
@@ -564,7 +641,6 @@ export default function PulseApp() {
         cleanupRef.current = resolved.cleanup;
         activeFallbackUrlRef.current = resolved.fallbackUrl ?? null;
         ytRetryStageRef.current[track.id] = 0;
-        prefetchedNextForRef.current = "";
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.playbackRate = playbackRateRef.current;
@@ -608,6 +684,14 @@ export default function PulseApp() {
         resumeCleanup?.();
         if (reqId !== playReqSeqRef.current) return;
         setResolvingDeezerId(null);
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setIsPlaying(false);
+          reportPlayRejection(err, track.id);
+          return;
+        }
         if (track.source === "youtube" && !track.id.startsWith("dz:")) {
           userPausedRef.current = true;
           wasInterruptedRef.current = false;
@@ -621,6 +705,13 @@ export default function PulseApp() {
           setIsPlaying(false);
           const msg =
             err instanceof Error ? err.message : "Unable to play this track";
+          if (process.env.NODE_ENV === "development") {
+            console.warn("[Pulse] Audio playback failed", {
+              trackId: track.id,
+              source: track.source,
+              error: err,
+            });
+          }
           showToast(msg);
         }
       } finally {
@@ -629,22 +720,8 @@ export default function PulseApp() {
         }
       }
     },
-    [findOfflineMatchForDeezer, saavnQuality, showToast]
+    [findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast]
   );
-
-  const deezerToPlaceholder = useCallback((dt: DeezerTrack): Track => {
-    const key = `dz:${dt.deezerId}`;
-    deezerMetaByIdRef.current.set(key, dt);
-    return {
-      id: key,
-      source: "saavn", // placeholder until resolved
-      title: dt.title,
-      artist: dt.artist,
-      album: dt.album,
-      image: dt.image,
-      duration: dt.duration,
-    };
-  }, []);
 
   const handlePlayDiscoverList = useCallback(
     (tracks: Track[], index: number, doShuffle = false) => {
@@ -803,8 +880,8 @@ export default function PulseApp() {
       try {
         await audio.play();
         setIsPlaying(true);
-      } catch {
-        // Ignore autoplay restrictions
+      } catch (error) {
+        reportPlayRejection(error, currentTrack.id);
       }
     } else {
       userPausedRef.current = true;
@@ -812,7 +889,16 @@ export default function PulseApp() {
       audio.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack, isPlaying, loadAndPlayIndex, queue, queueIndex, sendYtCommand, ytEmbedTrack]);
+  }, [
+    currentTrack,
+    isPlaying,
+    loadAndPlayIndex,
+    queue,
+    queueIndex,
+    sendYtCommand,
+    reportPlayRejection,
+    ytEmbedTrack,
+  ]);
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
@@ -820,7 +906,9 @@ export default function PulseApp() {
       const audio = audioRef.current;
       if (audio) {
         audio.currentTime = 0;
-        audio.play().catch(() => {});
+        audio.play().catch((error: unknown) => {
+          reportPlayRejection(error, currentTrackRef.current?.id);
+        });
       }
       return;
     }
@@ -844,7 +932,7 @@ export default function PulseApp() {
 
     setQueueIndex(nextIndex);
     loadAndPlayIndex(queue, nextIndex);
-  }, [queue, queueIndex, repeatMode, shuffle, loadAndPlayIndex]);
+  }, [queue, queueIndex, repeatMode, shuffle, loadAndPlayIndex, reportPlayRejection]);
 
   const handlePrev = useCallback(() => {
     const audio = audioRef.current;
@@ -923,42 +1011,6 @@ export default function PulseApp() {
     const onTimeUpdate = () => {
       const nowTime = audio.currentTime || 0;
       setCurrentTime(nowTime);
-
-      const active = currentTrackRef.current;
-      if (!active || shuffleRef.current || repeatModeRef.current === "one") {
-        return;
-      }
-      const totalDur =
-        Number.isFinite(audio.duration) && audio.duration > 0
-          ? audio.duration
-          : active.duration || 0;
-      const remaining = totalDur - nowTime;
-      if (
-        totalDur > 0 &&
-        remaining > 0 &&
-        remaining <= 45 &&
-        prefetchedNextForRef.current !== active.id
-      ) {
-        const curQueue = queueRef.current;
-        const curIdx = queueIndexRef.current;
-        const nextIdx =
-          curIdx + 1 < curQueue.length
-            ? curIdx + 1
-            : repeatModeRef.current === "all"
-            ? 0
-            : -1;
-        if (nextIdx >= 0) {
-          const nextTrack = curQueue[nextIdx];
-          if (
-            nextTrack &&
-            !nextTrack.id.startsWith("dz:") &&
-            !offlineIdSetRef.current.has(nextTrack.id)
-          ) {
-            prefetchedNextForRef.current = active.id;
-            prefetchStreamUrl(nextTrack, saavnQualityRef.current);
-          }
-        }
-      }
     };
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -1046,6 +1098,17 @@ export default function PulseApp() {
       if (!audio.currentSrc && !audio.getAttribute("src")) return;
       const active = currentTrackRef.current;
       if (!active) return;
+      if (process.env.NODE_ENV === "development") {
+        console.warn("[Pulse] Audio element error", {
+          trackId: active.id,
+          source: active.source,
+          mediaErrorCode: audio.error?.code,
+          mediaErrorMessage: audio.error?.message,
+          currentSrc: audio.currentSrc,
+          networkState: audio.networkState,
+          readyState: audio.readyState,
+        });
+      }
       const stopForYtEmbed = (trackToEmbed: Track) => {
         userPausedRef.current = true;
         wasInterruptedRef.current = false;
@@ -1066,7 +1129,9 @@ export default function PulseApp() {
           activeFallbackUrlRef.current = null;
           audio.src = relayUrl;
           audio.load();
-          void audio.play().catch(() => {});
+          void audio.play().catch((error: unknown) => {
+            reportPlayRejection(error, active.id);
+          });
           return;
         }
 
@@ -1078,7 +1143,8 @@ export default function PulseApp() {
               if (renderUrl && currentTrackRef.current?.id === active.id) {
                 audio.src = renderUrl;
                 audio.load();
-                void audio.play().catch(() => {
+                void audio.play().catch((error: unknown) => {
+                  reportPlayRejection(error, active.id);
                   showToast("Playing in YouTube player: works only while the screen is on.");
                   stopForYtEmbed(active);
                 });
@@ -1098,6 +1164,17 @@ export default function PulseApp() {
         showToast("Audio stream failed to load");
       }
     };
+    const onStalled = () => {
+      if (process.env.NODE_ENV === "development") {
+        console.warn("[Pulse] Audio stream stalled", {
+          trackId: currentTrackRef.current?.id,
+          source: currentTrackRef.current?.source,
+          currentSrc: audio.currentSrc,
+          networkState: audio.networkState,
+          readyState: audio.readyState,
+        });
+      }
+    };
 
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
@@ -1106,6 +1183,7 @@ export default function PulseApp() {
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("error", onError);
+    audio.addEventListener("stalled", onStalled);
 
     return () => {
       audio.removeEventListener("timeupdate", onTimeUpdate);
@@ -1115,110 +1193,9 @@ export default function PulseApp() {
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);
+      audio.removeEventListener("stalled", onStalled);
     };
-  }, [handleNext, loadAndPlayIndex, showToast]);
-
-  // Preload the next 2 tracks in the queue (resolving Deezer tracks + warming preloadAudioRef)
-  useEffect(() => {
-    if (preloadCleanupRef.current) {
-      preloadCleanupRef.current();
-      preloadCleanupRef.current = null;
-    }
-    const nextIdx = queueIndex + 1;
-    const nextTrack =
-      nextIdx >= 0 && nextIdx < queue.length ? queue[nextIdx] : null;
-    const secondTrack =
-      nextIdx + 1 >= 0 && nextIdx + 1 < queue.length ? queue[nextIdx + 1] : null;
-    const preloader = preloadAudioRef.current;
-    if (!nextTrack || !preloader) return;
-
-    let cancelled = false;
-
-    const prepare = async () => {
-      let target = nextTrack;
-      if (target.id.startsWith("dz:")) {
-        const dt = deezerMetaByIdRef.current.get(target.id);
-        if (!dt) return;
-        const offlineMatch = findOfflineMatchForDeezer(dt);
-        if (offlineMatch) {
-          target = offlineMatch;
-          setQueue((prev) => {
-            const copy = [...prev];
-            if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
-              copy[nextIdx] = offlineMatch;
-            }
-            return copy;
-          });
-        } else {
-          const resolvedTrack = await resolveDeezerTrack(dt);
-          if (cancelled) return;
-          if (!resolvedTrack) {
-            setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
-            return;
-          }
-          target = resolvedTrack;
-          setQueue((prev) => {
-            const copy = [...prev];
-            if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
-              copy[nextIdx] = resolvedTrack;
-            }
-            return copy;
-          });
-        }
-      }
-
-      // Avoid eager YouTube API prefetch on rapid skip; onTimeUpdate prefetches <= 45s before track end
-      if (target.source === "youtube" && !offlineIdSetRef.current.has(target.id)) {
-        return;
-      }
-
-      const resolved = await resolvePlayableAudio(target, saavnQuality);
-      if (cancelled) {
-        resolved.cleanup();
-        return;
-      }
-      preloadCleanupRef.current = resolved.cleanup;
-      preloader.src = resolved.url;
-      preloader.load();
-
-      // Also resolve the 2nd ahead Deezer track silently (preferring offline)
-      if (secondTrack && secondTrack.id.startsWith("dz:")) {
-        const dt2 = deezerMetaByIdRef.current.get(secondTrack.id);
-        if (dt2) {
-          const offlineMatch2 = findOfflineMatchForDeezer(dt2);
-          if (offlineMatch2) {
-            setQueue((prev) => {
-              const copy = [...prev];
-              if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
-                copy[nextIdx + 1] = offlineMatch2;
-              }
-              return copy;
-            });
-          } else {
-            resolveDeezerTrack(dt2)
-              .then((r2) => {
-                if (!cancelled && r2) {
-                  setQueue((prev) => {
-                    const copy = [...prev];
-                    if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
-                      copy[nextIdx + 1] = r2;
-                    }
-                    return copy;
-                  });
-                }
-              })
-              .catch(() => {});
-          }
-        }
-      }
-    };
-
-    prepare().catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [findOfflineMatchForDeezer, queue, queueIndex, saavnQuality]);
+  }, [handleNext, loadAndPlayIndex, reportPlayRejection, showToast]);
 
   // Restore last playback session paused on app open
   useEffect(() => {
@@ -1306,7 +1283,6 @@ export default function PulseApp() {
   useEffect(() => {
     return () => {
       if (cleanupRef.current) cleanupRef.current();
-      if (preloadCleanupRef.current) preloadCleanupRef.current();
     };
   }, []);
 
@@ -1345,7 +1321,9 @@ export default function PulseApp() {
         audio.src
       ) {
         wasInterruptedRef.current = false;
-        audio.play().catch(() => {});
+        audio.play().catch((error: unknown) => {
+          reportPlayRejection(error, currentTrackRef.current?.id);
+        });
       }
     };
 
@@ -1379,9 +1357,9 @@ export default function PulseApp() {
         onAudioSessionStateChange
       );
     };
-  }, []);
+  }, [reportPlayRejection]);
 
-  // iOS Lock Screen & AirPods MediaSession API (split to prevent notification flicker)
+  // Android media notification and iOS Lock Screen Media Session API
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     if (!currentTrack) {
@@ -1433,7 +1411,9 @@ export default function PulseApp() {
       } else if (!audioRef.current?.src) {
         void handleTogglePlay();
       } else {
-        audioRef.current.play().catch(() => {});
+        audioRef.current.play().catch((error: unknown) => {
+          reportPlayRejection(error, currentTrackRef.current?.id);
+        });
       }
     });
     navigator.mediaSession.setActionHandler("pause", () => {
@@ -1475,6 +1455,7 @@ export default function PulseApp() {
     handlePrev,
     handleSeek,
     handleTogglePlay,
+    reportPlayRejection,
   ]);
 
   useEffect(() => {
@@ -1871,8 +1852,7 @@ export default function PulseApp() {
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
       {/* Hidden native audio elements (primary + preloader) */}
-      <audio ref={audioRef} playsInline preload="auto" />
-      <audio ref={preloadAudioRef} playsInline preload="auto" className="hidden" />
+      <audio ref={audioRef} playsInline preload="none" />
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-200/70 dark:border-zinc-800/80 bg-[var(--surface-elevated)] backdrop-blur-xl pt-[env(safe-area-inset-top)]">
@@ -1932,14 +1912,29 @@ export default function PulseApp() {
         </div>
       )}
 
-      {/* One-time iOS Add to Home Screen Hint */}
-      {showA2hsHint && (
+      {/* Mobile install guidance; use the browser's native prompt when available. */}
+      {(showA2hsHint || installPrompt) && (
         <div className="mx-auto w-full max-w-2xl px-4 pt-3">
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-700 dark:text-zinc-300">
             <span>
-              Install <strong>Pulse</strong> on iPhone: tap{" "}
-              <strong>Share</strong> then <strong>Add to Home Screen</strong>.
+              {installPrompt ? (
+                <>Install <strong>Pulse</strong> for quick access and offline playback.</>
+              ) : (
+                <>
+                  Add <strong>Pulse</strong> to your home screen from your
+                  browser menu. On iPhone, use <strong>Share</strong> then{" "}
+                  <strong>Add to Home Screen</strong>.
+                </>
+              )}
             </span>
+            <button
+              type="button"
+              onClick={handleInstallApp}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
+            >
+              <Download className="h-3 w-3" />
+              {installPrompt ? "Install" : "How to install"}
+            </button>
             <button
               type="button"
               aria-label="Dismiss install hint"

@@ -224,6 +224,60 @@ test("progress_url finished without download_url falls through to youtube-mp36",
   }
 });
 
+test("a stalled progress_url aborts promptly and falls back to youtube-mp36", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_2_PARAM = "id";
+
+  let progressSignal: AbortSignal | undefined;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const host = new URL(String(input)).host;
+    if (host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          progress_url:
+            "https://youtube-api-progress-copy-development.up.railway.app/progress?id=slow",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (host === "youtube-api-progress-copy-development.up.railway.app") {
+      progressSignal = init?.signal ?? undefined;
+      return await new Promise<Response>((_resolve, reject) => {
+        progressSignal?.addEventListener(
+          "abort",
+          () => reject(progressSignal?.reason),
+          { once: true }
+        );
+      });
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await resolveViaRapidApi("slowjob1111", { mode: "stream" });
+    assert.equal(progressSignal?.aborted, true);
+    assert.equal(result?.url, "https://cdn.example.com/fallback.mp3");
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
 test("youtube-download-info-api is prioritized over youtube-mp36 and selects highest-bitrate audio", async () => {
   clearRapidApiCache();
   clearRapidApiCooldowns();
