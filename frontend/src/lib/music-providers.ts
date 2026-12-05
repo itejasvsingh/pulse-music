@@ -229,6 +229,8 @@ export async function findStrictYouTubeTrack(
 
 export function extractYouTubeUrlId(input: string): string | null {
   const trimmed = input.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+
   try {
     const url = new URL(trimmed);
     const host = url.hostname.replace(/^www\./, "").toLowerCase();
@@ -316,8 +318,10 @@ async function fetchPipedSearchFallback<T>(
 
 function extractPipedVideoId(urlOrId?: string): string | null {
   if (!urlOrId) return null;
+  const youtubeUrlId = extractYouTubeUrlId(urlOrId);
+  if (youtubeUrlId) return youtubeUrlId;
   const match = urlOrId.match(/[?&]v=([^&]+)/);
-  if (match?.[1]) return match[1];
+  if (match?.[1] && /^[a-zA-Z0-9_-]{11}$/.test(match[1])) return match[1];
   if (/^[a-zA-Z0-9_-]{11}$/.test(urlOrId)) return urlOrId;
   return null;
 }
@@ -531,9 +535,80 @@ export async function searchYouTubeMusicRapidAPI(
   return tracks;
 }
 
-export async function searchYouTube(
+interface PipedSearchItem {
+  url?: string;
+  videoId?: string;
+  id?: string;
+  title?: string;
+  uploaderName?: string;
+  thumbnail?: string;
+  duration?: number;
+}
+
+async function searchPipedYouTube(
   query: string,
-  filter: "music_songs" | "videos" = "music_songs"
+  filter: "music_songs" | "videos",
+  timeoutMs: number
+): Promise<Track[]> {
+  const data = await fetchPipedSearchFallback<{ items?: PipedSearchItem[] }>(
+    `/search?q=${encodeURIComponent(query)}&filter=${filter}`,
+    timeoutMs
+  );
+
+  return (data.items ?? [])
+    .map((item): Track | null => {
+      const videoId =
+        extractPipedVideoId(item.url) ??
+        extractPipedVideoId(item.videoId) ??
+        extractPipedVideoId(item.id);
+      if (!videoId) return null;
+      return {
+        id: videoId,
+        source: "youtube",
+        title: item.title || "Untitled",
+        artist: item.uploaderName || "YouTube",
+        album: "YouTube",
+        image:
+          item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        duration: Number(item.duration) || 0,
+      };
+    })
+    .filter((track): track is Track => track !== null)
+    .slice(0, 20);
+}
+
+function getMatchingSearchTerms(query: string): string[] {
+  return normalizeTrackText(query)
+    .split(" ")
+    .filter((term) => term.length > 1 || /^\d+$/.test(term));
+}
+
+function matchesSearchTerms(track: Track, terms: string[]): boolean {
+  const trackText = ` ${normalizeTrackText(`${track.title} ${track.artist}`)} `;
+  return terms.every((term) => trackText.includes(` ${term} `));
+}
+
+function mergeYouTubeSearchResults(
+  matchingMusic: Track[],
+  videoResults: Track[],
+  otherMusic: Track[]
+): Track[] {
+  const seen = new Set<string>();
+  const merged: Track[] = [];
+
+  for (const track of [...matchingMusic, ...videoResults, ...otherMusic]) {
+    if (seen.has(track.id)) continue;
+    seen.add(track.id);
+    merged.push(track);
+    if (merged.length === 20) break;
+  }
+
+  return merged;
+}
+
+async function searchYouTubeWithFilter(
+  query: string,
+  filter: "music_songs" | "videos"
 ): Promise<Track[]> {
   const hasRapidApi3 = Boolean(getRapidApi3Config());
 
@@ -548,35 +623,33 @@ export async function searchYouTube(
     }
   }
 
-  const data = await fetchPipedSearchFallback<{
-    items?: Array<{
-      url?: string;
-      title?: string;
-      uploaderName?: string;
-      thumbnail?: string;
-      duration?: number;
-    }>;
-  }>(
-    `/search?q=${encodeURIComponent(query)}&filter=${filter}`,
-    hasRapidApi3 ? 2500 : 4000
-  );
+  return searchPipedYouTube(query, filter, hasRapidApi3 ? 2500 : 4000);
+}
 
-  return (data.items ?? [])
-    .map((item): Track | null => {
-      const vid = extractPipedVideoId(item.url);
-      if (!vid) return null;
-      return {
-        id: vid,
-        source: "youtube" as const,
-        title: item.title || "Untitled",
-        artist: item.uploaderName || "YouTube",
-        album: "YouTube",
-        image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-        duration: Number(item.duration) || 0,
-      };
-    })
-    .filter((t): t is Track => t !== null)
-    .slice(0, 20);
+export async function searchYouTube(
+  query: string,
+  filter: "music_songs" | "videos" = "music_songs"
+): Promise<Track[]> {
+  const musicTracks = await searchYouTubeWithFilter(query, filter);
+  if (filter !== "music_songs") return musicTracks;
+
+  const terms = getMatchingSearchTerms(query);
+  const matchingMusic = musicTracks.filter((track) =>
+    matchesSearchTerms(track, terms)
+  );
+  if (terms.length === 0 || matchingMusic.length >= 3) return musicTracks;
+
+  try {
+    const videoResults = await searchPipedYouTube(query, "videos", 2500);
+    return mergeYouTubeSearchResults(
+      matchingMusic,
+      videoResults,
+      musicTracks.filter((track) => !matchesSearchTerms(track, terms))
+    );
+  } catch (error) {
+    console.warn("Standard YouTube video search failed", error);
+    return musicTracks;
+  }
 }
 
 export { selectBestPipedAudioStream, type PipedAudioStream };

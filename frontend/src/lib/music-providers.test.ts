@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clearRapidApiSearchCache,
+  extractYouTubeUrlId,
   searchYouTube,
   searchYouTubeMusicRapidAPI,
 } from "./music-providers.ts";
@@ -83,7 +84,7 @@ test("searchYouTubeMusicRapidAPI maps response, decodes HTML, and caches query",
   }
 });
 
-test("searchYouTube tries RapidAPI first when configured, falling back to Piped only on failure/empty", async () => {
+test("searchYouTube prefers RapidAPI and only supplements sparse song results", async () => {
   const origFetch = globalThis.fetch;
   const origHost = process.env.RAPIDAPI3_HOST;
   const origKey = process.env.RAPIDAPI3_KEY;
@@ -110,6 +111,18 @@ test("searchYouTube tries RapidAPI first when configured, falling back to Piped 
                 artist: "RapidAPI Artist",
                 duration_seconds: 200,
               },
+              {
+                videoId: "abc98765432",
+                title: "Primary Song (Live)",
+                artist: "Another Artist",
+                duration_seconds: 210,
+              },
+              {
+                videoId: "def98765432",
+                title: "Primary Song Acoustic",
+                artist: "Third Artist",
+                duration_seconds: 190,
+              },
             ],
           }),
           { status: 200 }
@@ -122,7 +135,7 @@ test("searchYouTube tries RapidAPI first when configured, falling back to Piped 
     const primaryResult = await searchYouTube("primary song");
     assert.equal(rapidCalled, true);
     assert.equal(pipedCalled, false);
-    assert.equal(primaryResult.length, 1);
+    assert.equal(primaryResult.length, 3);
     assert.equal(primaryResult[0].id, "xyz98765432");
     assert.equal(primaryResult[0].source, "youtube");
 
@@ -213,4 +226,84 @@ test("searchYouTube tries RapidAPI first when configured, falling back to Piped 
     restoreEnv("RAPIDAPI3_KEY", origKey);
     clearRapidApiSearchCache();
   }
+});
+
+test("searchYouTube supplements sparse music results with standard video uploads", async () => {
+  const origFetch = globalThis.fetch;
+  const origHost = process.env.RAPIDAPI3_HOST;
+  const origKey = process.env.RAPIDAPI3_KEY;
+
+  clearRapidApiSearchCache();
+  process.env.RAPIDAPI3_HOST = "youtube-music-api3.p.rapidapi.com";
+  process.env.RAPIDAPI3_KEY = "test-rapidapi3-key";
+
+  const pipedFilters: string[] = [];
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                videoId: "xyz98765432",
+                title: "Ullam Paadum Album Version",
+                artist: "Tamil Film Songs",
+                duration_seconds: 200,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+
+      const filter = new URL(url).searchParams.get("filter") ?? "";
+      pipedFilters.push(filter);
+      return new Response(
+        JSON.stringify({
+          items:
+            filter === "videos"
+              ? [
+                  {
+                    url: "/watch?v=Ullam123456",
+                    title:
+                      "Ullam Paadum- Wedding Song | 2 States | Lyrics...",
+                    uploaderName: "T-Series",
+                    duration: 225,
+                  },
+                ]
+              : [],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const results = await searchYouTube("ullam paadum 2 states");
+    assert.ok(pipedFilters.length > 0);
+    assert.deepEqual(new Set(pipedFilters), new Set(["videos"]));
+    assert.ok(
+      results.some(
+        (track) =>
+          track.id === "Ullam123456" &&
+          track.title === "Ullam Paadum- Wedding Song | 2 States | Lyrics..."
+      )
+    );
+    assert.equal(results[0].id, "Ullam123456");
+    assert.ok(results.some((track) => track.id === "xyz98765432"));
+  } finally {
+    globalThis.fetch = origFetch;
+    restoreEnv("RAPIDAPI3_HOST", origHost);
+    restoreEnv("RAPIDAPI3_KEY", origKey);
+    clearRapidApiSearchCache();
+  }
+});
+
+test("extractYouTubeUrlId accepts direct video IDs and supported YouTube URLs", () => {
+  assert.equal(extractYouTubeUrlId("Ullam123456"), "Ullam123456");
+  assert.equal(
+    extractYouTubeUrlId("https://www.youtube.com/watch?v=Ullam123456&t=20"),
+    "Ullam123456"
+  );
+  assert.equal(extractYouTubeUrlId("not-a-video-id"), null);
 });
