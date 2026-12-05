@@ -39,30 +39,8 @@ function setCached(key: string, url: string, source: string) {
   });
 }
 
-function signRenderRelayUrl(
-  backendUrl: string,
-  secret: string,
-  targetUrl: string,
-  headers?: Record<string, string>
-): string {
-  const exp = Math.floor(Date.now() / 1000) + 600; // 10 minutes
-  const b64headers =
-    headers && Object.keys(headers).length > 0
-      ? Buffer.from(JSON.stringify(headers), "utf8").toString("base64url")
-      : "";
-  const msg = b64headers
-    ? `relay:${targetUrl}:${exp}:${b64headers}`
-    : `relay:${targetUrl}:${exp}`;
-  const sig = crypto.createHmac("sha256", secret).update(msg).digest("hex");
-
-  const relay = new URL(`${backendUrl}/api/relay`);
-  relay.searchParams.set("url", targetUrl);
-  relay.searchParams.set("exp", String(exp));
-  relay.searchParams.set("sig", sig);
-  if (b64headers) {
-    relay.searchParams.set("b64headers", b64headers);
-  }
-  return relay.toString();
+function buildVercelRelayUrl(targetUrl: string): string {
+  return `/api/music/relay?url=${encodeURIComponent(targetUrl)}`;
 }
 
 export async function GET(request: NextRequest) {
@@ -88,15 +66,7 @@ export async function GET(request: NextRequest) {
       try {
         const resolved = await resolveViaRapidApi(id);
         if (resolved?.url) {
-          const finalUrl =
-            backendUrl && secret
-              ? signRenderRelayUrl(
-                  backendUrl,
-                  secret,
-                  resolved.url,
-                  resolved.headers
-                )
-              : resolved.url;
+          const finalUrl = buildVercelRelayUrl(resolved.url);
           return NextResponse.json({
             id,
             source: "rapidapi",

@@ -407,8 +407,10 @@ export async function downloadTrackForOffline(
   const elapsedMs = () => Math.round(performance.now() - dlStart);
   let lastLoggedPct = -25;
 
-  if (track.source === "youtube") {
-    onStatus?.("Preparing download...");
+  let audioBlob: Blob;
+  try {
+    if (track.source === "youtube") {
+      onStatus?.("Preparing download...");
     console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
     const signRes = await fetch(
       `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1`,
@@ -543,13 +545,13 @@ export async function downloadTrackForOffline(
         winner = directAttempt;
       } else {
         errors.push(directAttempt.error);
-        console.warn(`[Pulse Download] direct CDN failed, trying Render relay: ${directAttempt.error}`);
+        console.warn(`[Pulse Download] direct CDN failed, trying Vercel relay: ${directAttempt.error}`);
       }
     }
 
-    // 2. Try primary signed Render URL (relay or /api/audio)
+    // 2. Try same-origin Vercel relay URL (/api/music/relay) or signed Render URL
     if (!winner) {
-      const relayLabel = signJson.source === "rapidapi" ? "Render relay" : "Render";
+      const relayLabel = signJson.source === "rapidapi" ? "Vercel relay" : "Render";
       const primaryAttempt = await tryFetchAudio(signJson.url, 25_000, relayLabel);
       if ("res" in primaryAttempt) {
         winner = primaryAttempt;
@@ -639,12 +641,9 @@ export async function downloadTrackForOffline(
     !rawContentType.startsWith("application/octet-stream") &&
     rawContentType !== ""
   ) {
-    cleanupTimeout?.();
     throw new Error(`Invalid audio response type: ${rawContentType}`);
   }
 
-  let audioBlob: Blob;
-  try {
     if (audioRes.body && contentLength > 0) {
       const reader = audioRes.body.getReader();
       const chunks: Uint8Array[] = [];
