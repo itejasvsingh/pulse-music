@@ -644,41 +644,52 @@ export async function downloadTrackForOffline(
     throw new Error(`Invalid audio response type: ${rawContentType}`);
   }
 
-    if (audioRes.body && contentLength > 0) {
+    onProgress?.(4);
+
+    if (audioRes.body) {
       const reader = audioRes.body.getReader();
       const chunks: Uint8Array[] = [];
       let received = 0;
+      let lastEmittedPct = 4;
+      const estimatedBytes =
+        contentLength > 0
+          ? contentLength
+          : Math.max(1_500_000, Math.round((track.duration > 0 ? track.duration : 210) * 16_000));
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
           chunks.push(value);
           received += value.length;
-          const pct = Math.min(95, Math.round((received / contentLength) * 90) + 5);
-          onProgress?.(pct);
-          if (track.source === "youtube") {
+          const pct = Math.min(
+            95,
+            Math.max(5, Math.round((received / estimatedBytes) * 90) + 5)
+          );
+          if (pct > lastEmittedPct) {
+            lastEmittedPct = pct;
+            onProgress?.(pct);
             onStatus?.(`Downloading ${pct}%`);
-            if (pct - lastLoggedPct >= 25) {
+            if (track.source === "youtube" && pct - lastLoggedPct >= 25) {
               lastLoggedPct = pct;
               console.log(`[Pulse Download] stage=progress id=${track.id} pct=${pct}% ms=${elapsedMs()}`);
             }
           }
         }
       }
-      if (received !== contentLength) {
+      if (contentLength > 0 && received !== contentLength) {
         throw new Error("Incomplete download — please retry");
       }
       audioBlob = new Blob(chunks as BlobPart[], { type: contentType });
     } else {
       onProgress?.(50);
-      if (track.source === "youtube") {
-        onStatus?.("Downloading...");
-      }
+      onStatus?.("Downloading 50%");
       audioBlob = await audioRes.blob();
       if (contentLength > 0 && audioBlob.size !== contentLength) {
         throw new Error("Incomplete download — please retry");
       }
     }
+    onProgress?.(98);
+    onStatus?.("Saving offline...");
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError" && signal && !signal.aborted) {
       const msg = "Download transfer timed out after 45s";

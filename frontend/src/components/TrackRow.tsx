@@ -9,7 +9,6 @@ import {
   ListEnd,
   ListPlus,
   ListStart,
-  Loader2,
   MoreVertical,
   Music2,
   RotateCcw,
@@ -209,7 +208,36 @@ export const TrackRow = memo(function TrackRow({
           className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-90 ${PULSE_PRESS_CLASS}`}
         >
           {isDownloading ? (
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-700 dark:text-zinc-300" />
+            <span className="relative flex h-7 w-7 items-center justify-center">
+              <svg className="h-7 w-7 -rotate-90" viewBox="0 0 28 28" aria-hidden="true">
+                <circle
+                  cx="14"
+                  cy="14"
+                  r="11"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.25"
+                  className="text-zinc-200 dark:text-zinc-700"
+                />
+                <circle
+                  cx="14"
+                  cy="14"
+                  r="11"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.25"
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 11}
+                  strokeDashoffset={
+                    2 * Math.PI * 11 * (1 - Math.min(99, Math.max(2, downloadProgress ?? 0)) / 100)
+                  }
+                  className="text-[var(--accent-primary)] transition-[stroke-dashoffset] duration-150"
+                />
+              </svg>
+              <span className="absolute text-[8px] font-bold tabular-nums text-zinc-800 dark:text-zinc-100">
+                {Math.round(downloadProgress ?? 0)}%
+              </span>
+            </span>
           ) : isDownloaded ? (
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           ) : downloadError ? (
