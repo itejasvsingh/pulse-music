@@ -253,11 +253,16 @@ function mapTwoRowPlaylist(raw: unknown): DiscoverPlaylist | null {
   const title = readText(item.title) || readText(item.name);
   if (!title) return null;
 
+  const subtitle = readText(item.subtitle);
+  if (/^chart\s*[•·]\s*youtube charts$/i.test(subtitle)) {
+    return null;
+  }
+
   const id = rawId.startsWith("VL") ? rawId.slice(2) : rawId;
   return {
     id,
     title,
-    subtitle: readText(item.subtitle) || "YouTube Music Chart",
+    subtitle: subtitle || "YouTube Music Playlist",
     image: readThumbnail(item.thumbnail),
     source: "saavn",
   };
@@ -292,19 +297,14 @@ function extractArtistsFromItems(
 
 export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
   const { data, stale } = await fetchCached(
-    "ytm:home:v1",
+    "ytm:home:v2",
     HOME_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
 
-      const [exploreRes, chartsRes, homeRes] = await Promise.allSettled([
-        yt.music.getExplore(),
-        yt.actions.execute("/browse", {
-          browseId: "FEmusic_charts",
-          client: "YTMUSIC",
-          parse: true,
-        }),
-        yt.music.getHomeFeed(),
+      const [exploreRes, homeRes] = await Promise.allSettled([
+        yt.music.getExplore().catch(() => null),
+        yt.music.getHomeFeed().catch(() => null),
       ]);
 
       const songMap = new Map<string, Track>();
@@ -340,9 +340,27 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
           }
 
           if (type === "MusicResponsiveListItem") {
-            const tr = mapResponsiveTrack(obj);
-            if (tr && !songMap.has(tr.id)) {
-              songMap.set(tr.id, tr);
+            if (obj.item_type === "album") {
+              const alb = mapTwoRowAlbum(obj);
+              if (alb && !albumMap.has(alb.id)) albumMap.set(alb.id, alb);
+            } else if (obj.item_type === "playlist") {
+              const pl = mapTwoRowPlaylist(obj);
+              if (pl && !chartMap.has(pl.id)) chartMap.set(pl.id, pl);
+            } else if (obj.item_type === "artist") {
+              const id = typeof obj.id === "string" ? obj.id : "";
+              const name = readText(obj.title) || readText(obj.name);
+              if (id && name && !artistMap.has(id)) {
+                artistMap.set(id, {
+                  id,
+                  name,
+                  image: readThumbnail(obj.thumbnail),
+                });
+              }
+            } else {
+              const tr = mapResponsiveTrack(obj);
+              if (tr && !songMap.has(tr.id)) {
+                songMap.set(tr.id, tr);
+              }
             }
             continue;
           }
@@ -372,7 +390,11 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         }
       };
 
-      if (exploreRes.status === "fulfilled" && Array.isArray(exploreRes.value.sections)) {
+      if (
+        exploreRes.status === "fulfilled" &&
+        exploreRes.value &&
+        Array.isArray(exploreRes.value.sections)
+      ) {
         for (const sec of exploreRes.value.sections) {
           try {
             const contents = (sec as unknown as UnknownObj).contents;
@@ -383,21 +405,11 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         }
       }
 
-      if (chartsRes.status === "fulfilled") {
-        try {
-          const memo = (chartsRes.value as unknown as UnknownObj).contents_memo as
-            | Map<string, unknown[]>
-            | undefined;
-          if (memo && typeof memo.get === "function") {
-            processSectionItems(memo.get("MusicResponsiveListItem") ?? []);
-            processSectionItems(memo.get("MusicTwoRowItem") ?? []);
-          }
-        } catch {
-          // Ignore charts memo parse issues
-        }
-      }
-
-      if (homeRes.status === "fulfilled" && Array.isArray(homeRes.value.sections)) {
+      if (
+        homeRes.status === "fulfilled" &&
+        homeRes.value &&
+        Array.isArray(homeRes.value.sections)
+      ) {
         for (const sec of homeRes.value.sections) {
           try {
             const contents = (sec as unknown as UnknownObj).contents;
@@ -408,7 +420,65 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         }
       }
 
-      // Resolve proper artist avatars for top discovered artists when missing/album-art
+      // On cloud IPs where getExplore/getHomeFeed return empty sections,
+      // populate from live YouTube Music search queries with real IDs and artwork.
+      const fallbackSearches: Promise<void>[] = [];
+      const ingestSearchResult = (res: unknown) => {
+        if (!res || typeof res !== "object") return;
+        const obj = res as UnknownObj;
+        const shelves: unknown[] = [];
+        if (Array.isArray(obj.contents)) shelves.push(...obj.contents);
+        for (const key of ["songs", "albums", "playlists", "artists"]) {
+          if (obj[key]) shelves.push(obj[key]);
+        }
+        for (const shelf of shelves) {
+          if (!shelf || typeof shelf !== "object") continue;
+          const contents = (shelf as UnknownObj).contents;
+          if (Array.isArray(contents)) processSectionItems(contents);
+        }
+      };
+
+      if (songMap.size === 0) {
+        fallbackSearches.push(
+          yt.music
+            .search("India Top Songs", { type: "song" })
+            .then(ingestSearchResult)
+            .catch(() => {}),
+          yt.music
+            .search("New Hindi Songs", { type: "song" })
+            .then(ingestSearchResult)
+            .catch(() => {})
+        );
+      }
+      if (albumMap.size === 0) {
+        fallbackSearches.push(
+          yt.music
+            .search("New Hindi Songs", { type: "album" })
+            .then(ingestSearchResult)
+            .catch(() => {})
+        );
+      }
+      if (chartMap.size === 0) {
+        fallbackSearches.push(
+          yt.music
+            .search("India Top Songs", { type: "playlist" })
+            .then(ingestSearchResult)
+            .catch(() => {}),
+          yt.music
+            .search("New Punjabi Songs", { type: "playlist" })
+            .then(ingestSearchResult)
+            .catch(() => {}),
+          yt.music
+            .search("Tamil Hits", { type: "playlist" })
+            .then(ingestSearchResult)
+            .catch(() => {})
+        );
+      }
+
+      if (fallbackSearches.length > 0) {
+        await Promise.allSettled(fallbackSearches);
+      }
+
       const artists = Array.from(artistMap.values()).slice(0, 12);
 
       return {
