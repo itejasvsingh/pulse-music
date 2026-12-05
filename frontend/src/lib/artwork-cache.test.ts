@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   fetchArtworkBlobWithFallback,
+  fetchHdArtworkBlobWithFallback,
   getCachedOfflineArtworkObjectUrl,
+  getHdArtworkCandidates,
   revokeOfflineArtworkUrl,
   setCachedOfflineArtworkObjectUrl,
 } from "./artwork-cache.ts";
@@ -67,4 +69,51 @@ test("setCachedOfflineArtworkObjectUrl caches object URL and revokeOfflineArtwor
   revokeOfflineArtworkUrl("track-art-1", fakeRevoke);
   assert.deepEqual(revoked, ["blob:test/1"]);
   assert.equal(getCachedOfflineArtworkObjectUrl("track-art-1"), undefined);
+});
+
+test("getHdArtworkCandidates upgrades googleusercontent, saavn, and prioritizes YouTube HD", () => {
+  const yt = getHdArtworkCandidates(
+    "https://lh3.googleusercontent.com/abc=w120-h120-l90-rw",
+    { id: "vid123", source: "youtube" }
+  );
+  assert.equal(
+    yt[0],
+    "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj"
+  );
+  assert.ok(yt.includes("https://i.ytimg.com/vi/vid123/maxresdefault.jpg"));
+  assert.ok(yt.includes("https://i.ytimg.com/vi/vid123/sddefault.jpg"));
+  assert.ok(yt.includes("https://i.ytimg.com/vi/vid123/hqdefault.jpg"));
+
+  const saavn = getHdArtworkCandidates(
+    "https://c.saavncdn.com/123/song-150x150.jpg",
+    { id: "s1", source: "saavn" }
+  );
+  assert.equal(saavn[0], "https://c.saavncdn.com/123/song-500x500.jpg");
+});
+
+test("fetchHdArtworkBlobWithFallback falls back from 404 maxresdefault to sddefault", async () => {
+  const seenUrls: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (url.includes("maxresdefault.jpg")) {
+      return new Response(null, { status: 404 });
+    }
+    return new Response(new Uint8Array(2000), {
+      status: 200,
+      headers: { "Content-Type": "image/jpeg" },
+    });
+  }) as typeof fetch;
+
+  const result = await fetchHdArtworkBlobWithFallback(
+    "",
+    { id: "vid123", source: "youtube" },
+    undefined,
+    fakeFetch
+  );
+
+  assert.ok(result);
+  assert.equal(result.blob.size, 2000);
+  assert.ok(seenUrls.some((u) => u.includes("maxresdefault.jpg")));
+  assert.ok(seenUrls.some((u) => u.includes("sddefault.jpg")));
 });

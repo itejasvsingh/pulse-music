@@ -1,6 +1,8 @@
 import {
-  fetchArtworkBlobWithFallback,
+  blobToDataUrl,
+  fetchHdArtworkBlobWithFallback,
   getCachedOfflineArtworkObjectUrl,
+  getHdArtworkCandidates,
   revokeOfflineArtworkUrl,
   setCachedOfflineArtworkObjectUrl,
 } from "./artwork-cache";
@@ -360,6 +362,30 @@ export async function getOfflineArtworkUrl(
     return setCachedOfflineArtworkObjectUrl(trackId, offline.artworkBlob);
   }
   return fallbackUrl;
+}
+
+export async function getMediaSessionArtworkUrl(
+  track: Pick<Track, "id" | "source" | "image">
+): Promise<string> {
+  const offline = await getOfflineDownload(track.id);
+  if (offline?.artworkBlob) {
+    const dataUrl = await blobToDataUrl(track.id, offline.artworkBlob);
+    if (dataUrl) return dataUrl;
+    return setCachedOfflineArtworkObjectUrl(track.id, offline.artworkBlob);
+  }
+  const trimmed = track.image?.trim() ?? "";
+  if (
+    trimmed.includes("googleusercontent.com") ||
+    trimmed.includes("ggpht.com") ||
+    trimmed.includes("saavncdn.com")
+  ) {
+    return getHdArtworkCandidates(trimmed, track)[0] ?? trimmed;
+  }
+  if (trimmed) return trimmed;
+  if (track.source === "youtube" && track.id) {
+    return `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`;
+  }
+  return "";
 }
 
 export async function resolvePlayableAudio(
@@ -782,8 +808,12 @@ export async function downloadTrackForOffline(
 
   let artworkBlob: Blob | null = null;
   let artworkMimeType: string | undefined;
-  if (track.image) {
-    const fetchedArt = await fetchArtworkBlobWithFallback(track.image, signal);
+  if (track.image || (track.source === "youtube" && track.id)) {
+    const fetchedArt = await fetchHdArtworkBlobWithFallback(
+      track.image,
+      track,
+      signal
+    );
     if (fetchedArt) {
       artworkBlob = fetchedArt.blob;
       artworkMimeType = fetchedArt.mimeType;

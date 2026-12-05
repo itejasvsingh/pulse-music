@@ -4,6 +4,51 @@ export interface FetchedArtwork {
 }
 
 const artworkUrlCache = new Map<string, string>();
+const artworkDataUrlCache = new Map<string, string>();
+
+const MIN_HD_THUMB_BYTES = 1500;
+
+export function getHdArtworkCandidates(
+  imageUrl: string,
+  track?: { id: string; source?: string }
+): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (url: string) => {
+    const trimmed = url.trim();
+    if (trimmed && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  const trimmed = imageUrl?.trim() ?? "";
+
+  if (
+    trimmed.includes("googleusercontent.com") ||
+    trimmed.includes("ggpht.com")
+  ) {
+    const upgraded = trimmed
+      .replace(/=w\d+-h\d+[^?\s]*/i, "=w1080-h1080-l90-rj")
+      .replace(/=s\d+[^?\s]*/i, "=s1080");
+    pushUnique(upgraded);
+  }
+
+  if (trimmed.includes("saavncdn.com")) {
+    const upgraded = trimmed.replace(/-(?:50x50|150x150)\./i, "-500x500.");
+    pushUnique(upgraded);
+  }
+
+  if (track?.source === "youtube" && track.id) {
+    pushUnique(`https://i.ytimg.com/vi/${track.id}/maxresdefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${track.id}/sddefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${track.id}/hq720.jpg`);
+    if (trimmed) pushUnique(trimmed);
+    pushUnique(`https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`);
+  } else if (trimmed) {
+    pushUnique(trimmed);
+  }
+
+  return candidates;
+}
 
 export function getCachedOfflineArtworkObjectUrl(
   trackId: string
@@ -36,6 +81,28 @@ export function revokeOfflineArtworkUrl(
     }
     artworkUrlCache.delete(trackId);
   }
+  artworkDataUrlCache.delete(trackId);
+}
+
+export async function blobToDataUrl(
+  trackId: string,
+  blob: Blob
+): Promise<string> {
+  const cached = artworkDataUrlCache.get(trackId);
+  if (cached) return cached;
+  if (typeof FileReader === "undefined") return "";
+  const dataUrl = await new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      resolve(typeof reader.result === "string" ? reader.result : "");
+    };
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(blob);
+  });
+  if (dataUrl) {
+    artworkDataUrlCache.set(trackId, dataUrl);
+  }
+  return dataUrl;
 }
 
 export async function fetchArtworkBlobWithFallback(
@@ -70,6 +137,30 @@ export async function fetchArtworkBlobWithFallback(
 
   if (trimmed.startsWith("https://")) {
     return tryFetch(`/api/music/image-proxy?url=${encodeURIComponent(trimmed)}`);
+  }
+  return null;
+}
+
+export async function fetchHdArtworkBlobWithFallback(
+  imageUrl: string,
+  track?: { id: string; source?: string },
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch
+): Promise<FetchedArtwork | null> {
+  const candidates = getHdArtworkCandidates(imageUrl, track);
+  for (const candidate of candidates) {
+    if (signal?.aborted) return null;
+    const fetched = await fetchArtworkBlobWithFallback(candidate, signal, fetchFn);
+    if (!fetched) continue;
+    if (
+      (candidate.endsWith("/maxresdefault.jpg") ||
+        candidate.endsWith("/sddefault.jpg") ||
+        candidate.endsWith("/hq720.jpg")) &&
+      fetched.blob.size < MIN_HD_THUMB_BYTES
+    ) {
+      continue;
+    }
+    return fetched;
   }
   return null;
 }

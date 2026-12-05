@@ -75,7 +75,7 @@ import { isExactTrackMatch } from "@/lib/matcher";
 import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
-  getOfflineArtworkUrl,
+  getMediaSessionArtworkUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
@@ -1538,10 +1538,8 @@ export default function PulseApp() {
         ? [
             {
               src: artSrc,
-              sizes: active.source === "youtube" ? "480x360" : "500x500",
+              sizes: active.source === "youtube" ? "1280x720" : "1000x1000",
             },
-            { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-            { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
           ]
         : [
             { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -1556,10 +1554,15 @@ export default function PulseApp() {
       });
     };
 
-    applyMetadata(active.image);
-    void getOfflineArtworkUrl(active.id, active.image).then((localOrFallback) => {
-      if (!cancelled && localOrFallback && localOrFallback !== active.image) {
-        applyMetadata(localOrFallback);
+    const initialArt =
+      active.image?.trim() ||
+      (active.source === "youtube" && active.id
+        ? `https://i.ytimg.com/vi/${active.id}/hqdefault.jpg`
+        : "");
+    applyMetadata(initialArt);
+    void getMediaSessionArtworkUrl(active).then((resolvedArt) => {
+      if (!cancelled && resolvedArt && resolvedArt !== initialArt) {
+        applyMetadata(resolvedArt);
       }
     });
 
