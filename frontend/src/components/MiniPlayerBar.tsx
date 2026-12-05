@@ -1,6 +1,8 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
+import { PULSE_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
 
 interface MiniPlayerBarProps {
@@ -21,7 +23,19 @@ export function MiniPlayerBar({
   onNext,
 }: MiniPlayerBarProps) {
   return (
-    <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2">
+    <motion.div
+      drag="y"
+      dragConstraints={{ top: -70, bottom: 0 }}
+      dragElastic={0.35}
+      dragSnapToOrigin
+      onDragEnd={(_, info) => {
+        if (info.offset.y < -35 || info.velocity.y < -300) {
+          onOpenNowPlaying();
+        }
+      }}
+      transition={PULSE_SPRING}
+      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2 touch-pan-x"
+    >
       <div
         className="flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[var(--surface-elevated)] p-2 backdrop-blur-md"
         style={{ boxShadow: "var(--shadow-player)" }}
@@ -31,7 +45,11 @@ export function MiniPlayerBar({
           onClick={onOpenNowPlaying}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
+          <motion.div
+            layoutId="pulse-player-artwork"
+            transition={PULSE_SPRING}
+            className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100"
+          >
             {track.image ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -44,7 +62,7 @@ export function MiniPlayerBar({
                 <Music2 className="h-5 w-5" />
               </div>
             )}
-          </div>
+          </motion.div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               {track.title}
@@ -81,6 +99,6 @@ export function MiniPlayerBar({
           </button>
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }

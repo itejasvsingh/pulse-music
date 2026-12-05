@@ -2137,6 +2137,14 @@ export default function PulseApp() {
           setQueueIndex(idx);
           loadAndPlayIndex(queue, idx);
         }}
+        onReorderQueue={(nextQueue) => {
+          const activeId = currentTrack?.id;
+          setQueue(nextQueue);
+          if (activeId) {
+            const nextIdx = nextQueue.findIndex((t) => t.id === activeId);
+            if (nextIdx >= 0) setQueueIndex(nextIdx);
+          }
+        }}
       />
 
       {/* Add-to-Playlist Modal */}

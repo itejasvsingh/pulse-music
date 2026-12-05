@@ -1,10 +1,12 @@
 "use client";
 
+import { AnimatePresence, motion, Reorder } from "framer-motion";
 import {
   ArrowDownToLine,
   CheckCircle2,
   ChevronDown,
   Gauge,
+  GripVertical,
   Heart,
   ListMusic,
   ListPlus,
@@ -23,7 +25,9 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { extractArtworkAccentColor } from "@/lib/artwork-color";
 import { formatDuration } from "@/lib/format";
+import { PULSE_SPRING } from "@/lib/motion";
 import {
   findActiveLyricIndex,
   parseLrc,
@@ -70,6 +74,7 @@ interface NowPlayingSheetProps {
   ) => void;
   onToggleAutoPlayRadio: () => void;
   onSelectQueueIndex: (index: number) => void;
+  onReorderQueue?: (nextQueue: Track[]) => void;
 }
 
 export function NowPlayingSheet({
@@ -103,12 +108,16 @@ export function NowPlayingSheet({
   onSetSleepTimer,
   onToggleAutoPlayRadio,
   onSelectQueueIndex,
+  onReorderQueue,
 }: NowPlayingSheetProps) {
   const [activeView, setActiveView] = useState<"player" | "queue" | "lyrics">(
     "player"
   );
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
+  const [artworkColor, setArtworkColor] = useState<string | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
   const [lyricsState, setLyricsState] = useState<{
     trackId: string;
     data: LyricsPayload | null;
@@ -171,6 +180,18 @@ export function NowPlayingSheet({
     [syncedLines, currentTime]
   );
 
+  const trackImage = track?.image || "";
+  useEffect(() => {
+    if (!open || !trackImage) return;
+    let cancelled = false;
+    extractArtworkAccentColor(trackImage).then((color) => {
+      if (!cancelled) setArtworkColor(color);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, trackImage]);
+
   useEffect(() => {
     if (activeView === "lyrics" && activeLyricIdx >= 0 && activeLyricRef.current) {
       activeLyricRef.current.scrollIntoView({
@@ -180,11 +201,15 @@ export function NowPlayingSheet({
     }
   }, [activeView, activeLyricIdx]);
 
-  if (!open || !track) return null;
-
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
-  const effectiveDuration = duration > 0 ? duration : track.duration || 0;
+  const effectiveDuration =
+    track ? (duration > 0 ? duration : track.duration || 0) : 0;
+  const displayedTime = isScrubbing ? scrubTime : currentTime;
+  const scrubPct =
+    effectiveDuration > 0
+      ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100))
+      : 0;
 
   const sleepLabel =
     sleepTimer === null
@@ -196,12 +221,37 @@ export function NowPlayingSheet({
       : "Timer";
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Now playing"
-      className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-    >
+    <AnimatePresence>
+      {open && track && (
+        <motion.div
+          key="now-playing-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Now playing"
+          initial={{ y: "100%", opacity: 0.92 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: "100%", opacity: 0.92 }}
+          transition={PULSE_SPRING}
+          drag="y"
+          dragConstraints={{ top: 0, bottom: 0 }}
+          dragElastic={{ top: 0.08, bottom: 0.55 }}
+          dragSnapToOrigin
+          onDragEnd={(_, info) => {
+            if (info.offset.y > 110 || info.velocity.y > 500) {
+              onClose();
+            }
+          }}
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+          style={{
+            boxShadow: "var(--shadow-sheet)",
+            backgroundImage: artworkColor
+              ? `radial-gradient(circle at 50% 18%, ${artworkColor}26 0%, transparent 64%)`
+              : "radial-gradient(circle at 50% 18%, var(--accent-soft) 0%, transparent 64%)",
+          }}
+        >
+          <div className="flex justify-center pt-2 pb-0.5">
+            <div className="h-1 w-10 rounded-full bg-zinc-300/80 dark:bg-zinc-700/80" />
+          </div>
       {/* Top Header */}
       <div className="flex items-center justify-between px-5 py-3">
         <button
@@ -334,6 +384,67 @@ export function NowPlayingSheet({
             <p className="py-12 text-center text-sm text-zinc-400">
               Queue is empty.
             </p>
+          ) : onReorderQueue ? (
+            <Reorder.Group
+              axis="y"
+              values={queue}
+              onReorder={onReorderQueue}
+              className="space-y-1.5"
+            >
+              {queue.map((item, idx) => {
+                const active = idx === queueIndex;
+                return (
+                  <Reorder.Item
+                    key={item.id}
+                    value={item}
+                    className={`flex w-full items-center gap-2 rounded-2xl p-2 text-left transition ${
+                      active
+                        ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
+                        : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
+                    }`}
+                  >
+                    <GripVertical className="h-4 w-4 shrink-0 text-zinc-400 cursor-grab active:cursor-grabbing" />
+                    <button
+                      type="button"
+                      onClick={() => onSelectQueueIndex(idx)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
+                        {item.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                            <Music2 className="h-4 w-4" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`truncate text-sm font-medium ${
+                            active
+                              ? "text-zinc-950 dark:text-white"
+                              : "text-zinc-800 dark:text-zinc-200"
+                          }`}
+                        >
+                          {item.title}
+                        </p>
+                        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                          {item.artist}
+                        </p>
+                      </div>
+                      <span className="text-xs text-zinc-400">
+                        {formatDuration(item.duration)}
+                      </span>
+                    </button>
+                  </Reorder.Item>
+                );
+              })}
+            </Reorder.Group>
           ) : (
             <div className="space-y-1.5">
               {queue.map((item, idx) => {
@@ -391,7 +502,11 @@ export function NowPlayingSheet({
         <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-2 max-w-lg mx-auto w-full">
           {/* Album Art */}
           <div className="flex flex-1 items-center justify-center py-4">
-            <div className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800">
+            <motion.div
+              layoutId="pulse-player-artwork"
+              transition={PULSE_SPRING}
+              className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800"
+            >
               {track.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -404,7 +519,7 @@ export function NowPlayingSheet({
                   <Music2 className="h-20 w-20" />
                 </div>
               )}
-            </div>
+            </motion.div>
           </div>
 
           <div className="space-y-5">
@@ -516,20 +631,43 @@ export function NowPlayingSheet({
               )}
             </div>
 
-            {/* Seek Slider */}
-            <div className="space-y-1.5">
+            {/* Seek Slider with Scrubbing Tooltip */}
+            <div className="relative space-y-1.5">
+              {isScrubbing && (
+                <div
+                  className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
+                  style={{ left: `${scrubPct}%` }}
+                >
+                  {formatDuration(displayedTime)}
+                </div>
+              )}
               <input
                 type="range"
                 aria-label="Seek audio position"
                 min={0}
                 max={effectiveDuration || 100}
                 step={1}
-                value={Math.min(currentTime, effectiveDuration || 100)}
-                onChange={(e) => onSeek(Number(e.target.value))}
+                value={Math.min(displayedTime, effectiveDuration || 100)}
+                onPointerDown={() => {
+                  setScrubTime(currentTime);
+                  setIsScrubbing(true);
+                }}
+                onTouchStart={() => {
+                  setScrubTime(currentTime);
+                  setIsScrubbing(true);
+                }}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setScrubTime(val);
+                  onSeek(val);
+                }}
+                onPointerUp={() => setIsScrubbing(false)}
+                onTouchEnd={() => setIsScrubbing(false)}
+                onBlur={() => setIsScrubbing(false)}
                 className="pulse-slider w-full"
               />
               <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
-                <span>{formatDuration(currentTime)}</span>
+                <span>{formatDuration(displayedTime)}</span>
                 <span>{formatDuration(effectiveDuration)}</span>
               </div>
             </div>
@@ -600,6 +738,8 @@ export function NowPlayingSheet({
           </div>
         </div>
       )}
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
