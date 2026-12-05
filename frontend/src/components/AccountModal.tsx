@@ -16,8 +16,10 @@ import {
   isFirebaseConfigured,
   resetPasswordEmail,
   signInEmail,
+  signInPhonePin,
   signOutUser,
   signUpEmail,
+  signUpPhonePin,
 } from "@/lib/firebase";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { formatBytes } from "@/lib/format";
@@ -57,8 +59,11 @@ export function AccountModal({
   onClose,
 }: AccountModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [authMethod, setAuthMethod] = useState<"email" | "phone">("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -77,17 +82,31 @@ export function AccountModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || password.length < 6 || busy) return;
+    if (busy) return;
+    if (authMethod === "email") {
+      if (!email.trim() || password.length < 6) return;
+    } else {
+      if (!phoneNumber.trim() || !/^\d{4,6}$/.test(pin.trim())) return;
+    }
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      if (mode === "signin") {
-        await signInEmail(email.trim(), password);
+      if (authMethod === "email") {
+        if (mode === "signin") {
+          await signInEmail(email.trim(), password);
+        } else {
+          await signUpEmail(email.trim(), password);
+        }
+        setPassword("");
       } else {
-        await signUpEmail(email.trim(), password);
+        if (mode === "signin") {
+          await signInPhonePin(phoneNumber.trim(), pin.trim());
+        } else {
+          await signUpPhonePin(phoneNumber.trim(), pin.trim());
+        }
+        setPin("");
       }
-      setPassword("");
       onClose();
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -158,7 +177,7 @@ export function AccountModal({
             <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-3.5">
               <p className="text-xs text-zinc-500">Signed in as</p>
               <p className="truncate text-sm font-semibold text-zinc-900 mt-0.5">
-                {user.email}
+                {user.email || user.phoneNumber || "Phone account"}
               </p>
               <p className="text-xs text-emerald-700 mt-1">
                 Likes, playlists, and downloads manifest sync automatically.
@@ -185,11 +204,44 @@ export function AccountModal({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <p className="text-xs text-zinc-500">
-              Sign in with email and password to sync your likes, playlists, and
-              downloads manifest across devices.
+              Sign in with email or phone + PIN to sync your likes, playlists,
+              and downloads manifest across devices.
             </p>
 
-            <div className="inline-flex rounded-xl bg-zinc-100 p-1 w-full">
+            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMethod("email");
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  authMethod === "email"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMethod("phone");
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  authMethod === "phone"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                Phone + PIN
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
               <button
                 type="button"
                 onClick={() => {
@@ -199,7 +251,7 @@ export function AccountModal({
                 }}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
                   mode === "signin"
-                    ? "bg-white text-zinc-900 shadow-xs"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
                     : "text-zinc-500"
                 }`}
               >
@@ -214,7 +266,7 @@ export function AccountModal({
                 }}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
                   mode === "signup"
-                    ? "bg-white text-zinc-900 shadow-xs"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
                     : "text-zinc-500"
                 }`}
               >
@@ -222,40 +274,70 @@ export function AccountModal({
               </button>
             </div>
 
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:bg-white"
-            />
+            {authMethod === "email" ? (
+              <>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email address"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                />
 
-            <input
-              type="password"
-              required
-              minLength={6}
-              autoComplete={
-                mode === "signin" ? "current-password" : "new-password"
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password (min 6 characters)"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:bg-white"
-            />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete={
+                    mode === "signin" ? "current-password" : "new-password"
+                  }
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password (min 6 characters)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                />
 
-            {mode === "signin" && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleForgotPassword}
-                  className="text-xs font-medium text-zinc-500 hover:text-zinc-900"
-                >
-                  Forgot password?
-                </button>
-              </div>
+                {mode === "signin" && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleForgotPassword}
+                      className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <input
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="Phone with country code (e.g. +919876543210)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                />
+
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4,6}"
+                  required
+                  minLength={4}
+                  maxLength={6}
+                  autoComplete="off"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="4–6 digit PIN"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                />
+              </>
             )}
 
             {error && (
@@ -272,8 +354,13 @@ export function AccountModal({
 
             <button
               type="submit"
-              disabled={busy || !email.trim() || password.length < 6}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-40"
+              disabled={
+                busy ||
+                (authMethod === "email"
+                  ? !email.trim() || password.length < 6
+                  : !phoneNumber.trim() || !/^\d{4,6}$/.test(pin.trim()))
+              }
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 dark:bg-zinc-100 py-2.5 text-sm font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {mode === "signin" ? "Sign in" : "Create account"}

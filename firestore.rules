@@ -53,6 +53,12 @@ service cloud.firestore {
     //   - duration: number (required, >= 0) - Duration in seconds
     //   - downloadedAt: number (required, > 0) - Epoch timestamp in ms
     //
+    // Collection: phoneAccounts (server-only via Firebase Admin SDK)
+    // Document ID: {doc} (normalized phone number / account key)
+    // Fields:
+    //   - Stores phone-number + bcrypt PIN hashes; strictly denied to all
+    //     client reads and writes.
+    //
     // ===============================================================
 
     // ===============================================================
@@ -188,6 +194,13 @@ service cloud.firestore {
         allow update: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);
         allow delete: if isOwner(uid);
       }
+    }
+
+    // Server-only collection storing phone-number + bcrypt PIN hashes.
+    // Accessed exclusively via Firebase Admin SDK (which bypasses rules);
+    // all client-side reads and writes are strictly denied.
+    match /phoneAccounts/{doc} {
+      allow read, write: if false;
     }
 
     // ===============================================================

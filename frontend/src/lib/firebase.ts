@@ -4,6 +4,7 @@ import {
   getAuth,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signOut,
   type Auth,
@@ -99,6 +100,49 @@ export async function resetPasswordEmail(email: string): Promise<void> {
   await sendPasswordResetEmail(fb.auth, email);
 }
 
+async function callPhonePinEndpoint(
+  endpoint: string,
+  phoneNumber: string,
+  pin: string
+): Promise<User> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phoneNumber, pin }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    code?: string;
+    detail?: string;
+  };
+  if (!res.ok || !data.token) {
+    const err = new Error(data.detail || "Phone authentication failed.") as Error & {
+      code?: string;
+    };
+    err.code = data.code || "PHONE_AUTH_ERROR";
+    throw err;
+  }
+  const cred = await signInWithCustomToken(fb.auth, data.token);
+  return cred.user;
+}
+
+export async function signInPhonePin(
+  phoneNumber: string,
+  pin: string
+): Promise<User> {
+  return callPhonePinEndpoint("/api/auth/phone/login", phoneNumber, pin);
+}
+
+export async function signUpPhonePin(
+  phoneNumber: string,
+  pin: string
+): Promise<User> {
+  return callPhonePinEndpoint("/api/auth/phone/signup", phoneNumber, pin);
+}
+
 export function friendlyAuthError(err: unknown): string {
   const code =
     typeof err === "object" && err !== null && "code" in err
@@ -120,6 +164,15 @@ export function friendlyAuthError(err: unknown): string {
       return "Too many attempts — please wait a moment and try again.";
     case "auth/network-request-failed":
       return "Network error — check your internet connection.";
+    case "WRONG_PIN":
+    case "UNKNOWN_PHONE":
+    case "LOCKED_OUT":
+    case "WEAK_PIN":
+    case "PHONE_EXISTS":
+    case "INVALID_PHONE":
+    case "INVALID_PIN":
+    case "PHONE_AUTH_UNCONFIGURED":
+      return err instanceof Error ? err.message : "Phone authentication failed.";
     default:
       return err instanceof Error ? err.message : "Authentication failed.";
   }
