@@ -49,7 +49,7 @@ export interface ResolvedAudio {
   cleanup: () => void;
 }
 
-const CLIENT_STREAM_TTL_MS = 25 * 60 * 1000;
+const CLIENT_STREAM_TTL_MS = 8 * 60 * 1000; // Signed URLs are valid for 10 min
 const clientStreamCache = new Map<
   string,
   { url: string; expiresAt: number }
@@ -86,20 +86,13 @@ async function fetchStreamUrlCached(
   if (existing) return existing;
 
   const promise = (async () => {
-    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&mode=stream`;
+    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&mode=stream&sign=1`;
     const res = await fetch(streamEndpoint);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error || "Failed to fetch stream URL");
-    }
-    const contentType = res.headers.get("content-type") || "";
-    if (contentType.startsWith("audio/") || contentType.startsWith("application/octet-stream")) {
-      await res.body?.cancel().catch(() => {});
-      clientStreamCache.set(key, {
-        url: streamEndpoint,
-        expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
-      });
-      return streamEndpoint;
+      throw new Error(
+        String(err?.error || err?.detail || `Stream failed (HTTP ${res.status})`)
+      );
     }
     const data = (await res.json()) as { url: string };
     if (!data.url) {
@@ -190,144 +183,143 @@ export async function downloadTrackForOffline(
   await ensurePersistentStorage();
   onProgress?.(2);
 
-  let remoteUrl =
-    track.source === "saavn"
-      ? quality === "320kbps"
+  let audioRes: Response;
+  let cleanupTimeout: (() => void) | null = null;
+
+  if (track.source === "youtube") {
+    onStatus?.("Preparing on server...");
+    const signRes = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1`,
+      { signal }
+    );
+    if (!signRes.ok) {
+      const err = await signRes.json().catch(() => ({}));
+      throw new Error(
+        String(
+          err?.error ||
+            err?.detail ||
+            `Failed to sign YouTube download (HTTP ${signRes.status})`
+        )
+      );
+    }
+    const signJson = (await signRes.json()) as { url?: string };
+    if (!signJson.url) {
+      throw new Error("Signed YouTube download URL was empty");
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 90_000);
+    const onParentAbort = () => controller.abort();
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+    cleanupTimeout = () => {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener("abort", onParentAbort);
+    };
+
+    try {
+      audioRes = await fetch(signJson.url, { signal: controller.signal });
+    } catch (err) {
+      cleanupTimeout();
+      throw err;
+    }
+
+    if (!audioRes.ok) {
+      cleanupTimeout();
+      const errBody = await audioRes.json().catch(() => null);
+      const detail =
+        errBody?.detail || errBody?.error || audioRes.statusText || "Download failed";
+      throw new Error(`YouTube download failed (HTTP ${audioRes.status}): ${detail}`);
+    }
+  } else {
+    let remoteUrl =
+      quality === "320kbps"
         ? track.streamUrl320 || track.streamUrl
-        : track.streamUrl160 || track.streamUrl
-      : undefined;
-  let resolvedSource: string | undefined = track.source;
-  let directAudioRes: Response | null = null;
+        : track.streamUrl160 || track.streamUrl;
 
-  if (!remoteUrl) {
-    if (track.source === "youtube") {
-      onStatus?.("Preparing on server...");
-    }
-    const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&mode=download`,
-      { signal }
-    );
-    if (!streamRes.ok) {
-      if (track.source === "youtube") {
-        throw new Error("No downloadable version found. Try the Saavn source.");
+    if (!remoteUrl) {
+      const streamRes = await fetch(
+        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}`,
+        { signal }
+      );
+      if (!streamRes.ok) {
+        const err = await streamRes.json().catch(() => ({}));
+        throw new Error(String(err?.error || "Failed to get download stream"));
       }
-      const err = await streamRes.json().catch(() => ({}));
-      throw new Error(String(err?.error || "Failed to get download stream"));
-    }
-    const respType = streamRes.headers.get("content-type") || "";
-    if (respType.startsWith("audio/") || respType.startsWith("application/octet-stream")) {
-      onStatus?.("");
-      directAudioRes = streamRes;
-      resolvedSource = streamRes.headers.get("x-pulse-source") || "backend";
-    } else {
-      onStatus?.("");
-      const streamJson = (await streamRes.json()) as {
-        url: string;
-        source?: string;
-      };
+      const streamJson = (await streamRes.json()) as { url?: string };
       remoteUrl = streamJson.url;
-      resolvedSource = streamJson.source;
     }
-  }
-  if (!directAudioRes && !remoteUrl) {
-    throw new Error(
-      track.source === "youtube"
-        ? "No downloadable version found. Try the Saavn source."
-        : "Empty stream URL"
-    );
-  }
-
-  const fetchViaCdnOrProxy = async (
-    url: string,
-    tryDirectCdn: boolean
-  ): Promise<Response> => {
-    if (url.startsWith("/api/proxy-audio")) {
-      return fetch(url, { signal });
+    if (!remoteUrl) {
+      throw new Error("Empty stream URL");
     }
-    if (tryDirectCdn) {
-      try {
-        const directRes = await fetch(url, { signal });
-        if (directRes.ok) return directRes;
-      } catch {
-        // CORS or network error -> fall back to proxy
-      }
+
+    let directOk: Response | null = null;
+    try {
+      const directRes = await fetch(remoteUrl, { signal });
+      if (directRes.ok) directOk = directRes;
+    } catch {
+      // CORS or network error -> fall back to proxy
     }
-    return fetch(`/api/proxy-audio?url=${encodeURIComponent(url)}`, {
-      signal,
-    });
-  };
+    audioRes =
+      directOk ??
+      (await fetch(`/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`, {
+        signal,
+      }));
 
-  let usedSaavnFallback =
-    track.source === "youtube" && resolvedSource === "saavn-fallback";
-
-  let audioRes =
-    directAudioRes ??
-    (await fetchViaCdnOrProxy(
-      remoteUrl!,
-      track.source === "saavn" || resolvedSource === "saavn-fallback"
-    ));
-
-  // If Piped/googlevideo URL failed (403/IP-bound), ask stream route for strict Saavn match
-  if (
-    !audioRes.ok &&
-    track.source === "youtube" &&
-    resolvedSource !== "saavn-fallback"
-  ) {
-    const fallbackRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&preferSaavnFallback=1`,
-      { signal }
-    );
-    if (fallbackRes.ok) {
-      const fbJson = (await fallbackRes.json()) as {
-        url?: string;
-        source?: string;
-      };
-      if (fbJson.url) {
-        usedSaavnFallback = true;
-        audioRes = await fetchViaCdnOrProxy(fbJson.url, true);
-      }
+    if (!audioRes.ok) {
+      throw new Error(`Audio download failed (${audioRes.status})`);
     }
-  }
-
-  if (!audioRes.ok) {
-    if (track.source === "youtube") {
-      throw new Error("No downloadable version found. Try the Saavn source.");
-    }
-    throw new Error(`Audio download failed (${audioRes.status})`);
   }
 
   const contentLength = Number(audioRes.headers.get("content-length")) || 0;
-  const contentType = audioRes.headers.get("content-type") || "audio/mp4";
-
-  let audioBlob: Blob;
-  if (audioRes.body && contentLength > 0) {
-    const reader = audioRes.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        received += value.length;
-        const pct = Math.min(95, Math.round((received / contentLength) * 90) + 5);
-        onProgress?.(pct);
-      }
-    }
-    if (received !== contentLength) {
-      throw new Error("Incomplete download — please retry");
-    }
-    audioBlob = new Blob(chunks as BlobPart[], { type: contentType });
-  } else {
-    onProgress?.(50);
-    audioBlob = await audioRes.blob();
-    if (contentLength > 0 && audioBlob.size !== contentLength) {
-      throw new Error("Incomplete download — please retry");
-    }
+  const contentType = (audioRes.headers.get("content-type") || "audio/mp4").toLowerCase();
+  if (
+    !contentType.startsWith("audio/") &&
+    !contentType.startsWith("application/octet-stream")
+  ) {
+    cleanupTimeout?.();
+    throw new Error(`Invalid audio response type: ${contentType}`);
   }
 
-  if (audioBlob.size === 0) {
-    throw new Error("Downloaded audio was empty");
+  let audioBlob: Blob;
+  try {
+    if (audioRes.body && contentLength > 0) {
+      const reader = audioRes.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.length;
+          const pct = Math.min(95, Math.round((received / contentLength) * 90) + 5);
+          onProgress?.(pct);
+          if (track.source === "youtube") {
+            onStatus?.(`Downloading ${pct}%`);
+          }
+        }
+      }
+      if (received !== contentLength) {
+        throw new Error("Incomplete download — please retry");
+      }
+      audioBlob = new Blob(chunks as BlobPart[], { type: contentType });
+    } else {
+      onProgress?.(50);
+      if (track.source === "youtube") {
+        onStatus?.("Downloading...");
+      }
+      audioBlob = await audioRes.blob();
+      if (contentLength > 0 && audioBlob.size !== contentLength) {
+        throw new Error("Incomplete download — please retry");
+      }
+    }
+  } finally {
+    cleanupTimeout?.();
+    onStatus?.("");
+  }
+
+  if (audioBlob.size <= 10_000) {
+    throw new Error("Downloaded audio was too small or empty");
   }
 
   let artworkBlob: Blob | null = null;
@@ -358,5 +350,5 @@ export async function downloadTrackForOffline(
   });
 
   onProgress?.(100);
-  return { usedSaavnFallback };
+  return { usedSaavnFallback: false };
 }

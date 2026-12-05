@@ -1168,7 +1168,7 @@ export default function PulseApp() {
           });
         }
       )
-        .then(async (result) => {
+        .then(async () => {
           if (user) {
             await upsertCloudDownloadManifest(user.uid, next).catch(() => {});
           }
@@ -1177,11 +1177,7 @@ export default function PulseApp() {
             delete copy[next.id];
             return copy;
           });
-          showToast(
-            result.usedSaavnFallback
-              ? "Saved the Saavn version"
-              : `Downloaded "${next.title}"`
-          );
+          showToast(`Downloaded "${next.title}"`);
         })
         .catch((err) => {
           setDownloadProgress((prev) => {

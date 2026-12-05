@@ -1,5 +1,9 @@
+import asyncio
+import hashlib
+import hmac
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,12 +15,20 @@ from fastapi.testclient import TestClient
 import main
 
 
+def _sign(video_id: str, mode: str, exp: int) -> str:
+    payload = f"{video_id}:{mode}:{exp}".encode("utf-8")
+    return hmac.new(
+        os.environ["PULSE_API_SECRET"].encode("utf-8"), payload, hashlib.sha256
+    ).hexdigest()
+
+
 class PulseBackendTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.orig_cache_dir = main.CACHE_DIR
         main.CACHE_DIR = Path(self.tmp_dir.name)
-        main.stream_cache = main.TTLCache(ttl_seconds=1800)
+        main.resolved_url_cache = main.TTLCache(ttl_seconds=main.RESOLVED_URL_TTL_SECONDS)
+        main._resolve_locks.clear()
         self.client = TestClient(main.app)
         self.headers = {"x-pulse-secret": os.environ["PULSE_API_SECRET"]}
 
@@ -24,88 +36,63 @@ class PulseBackendTests(unittest.TestCase):
         main.CACHE_DIR = self.orig_cache_dir
         self.tmp_dir.cleanup()
 
-    def test_health_pot_provider_ready_true_and_false(self) -> None:
-        ok_resp = MagicMock()
-        ok_resp.status_code = 200
-        ok_resp.json.return_value = {"version": "2.0.2"}
+    def test_hmac_signed_url_valid_and_expired(self) -> None:
+        expired_exp = int(time.time()) - 60
+        expired_sig = _sign("dQw4w9WgXcQ", "stream", expired_exp)
+        res_expired = self.client.get(
+            f"/api/audio/dQw4w9WgXcQ?mode=stream&exp={expired_exp}&sig={expired_sig}"
+        )
+        self.assertEqual(res_expired.status_code, 401)
 
-        mock_client_ok = AsyncMock()
-        mock_client_ok.get = AsyncMock(return_value=ok_resp)
-        mock_client_ok.__aenter__ = AsyncMock(return_value=mock_client_ok)
-        mock_client_ok.__aexit__ = AsyncMock(return_value=None)
+        bad_exp = int(time.time()) + 300
+        res_bad_sig = self.client.get(
+            f"/api/audio/dQw4w9WgXcQ?mode=stream&exp={bad_exp}&sig=deadbeef"
+        )
+        self.assertEqual(res_bad_sig.status_code, 401)
 
-        with patch("main.httpx.AsyncClient", return_value=mock_client_ok):
-            res = self.client.get("/health")
-        self.assertEqual(res.status_code, 200)
-        body = res.json()
-        self.assertEqual(body["status"], "ok")
-        self.assertTrue(body["cookieless"])
-        self.assertTrue(body["potProviderReady"])
-        self.assertEqual(body["potServerVersion"], "2.0.2")
+        # Valid signature succeeds
+        cached_file = main._cache_path("dQw4w9WgXcQ")
+        cached_file.write_bytes(b"M4A_DATA" * 2000)  # > 10 KB
+        valid_exp = int(time.time()) + 300
+        valid_sig = _sign("dQw4w9WgXcQ", "stream", valid_exp)
+        res_ok = self.client.get(
+            f"/api/audio/dQw4w9WgXcQ?mode=stream&exp={valid_exp}&sig={valid_sig}"
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(res_ok.headers.get("x-pulse-mode"), "stream")
+        self.assertEqual(res_ok.headers.get("x-pulse-source"), "cache")
 
-        mock_client_fail = AsyncMock()
-        mock_client_fail.get = AsyncMock(side_effect=OSError("connection refused"))
-        mock_client_fail.__aenter__ = AsyncMock(return_value=mock_client_fail)
-        mock_client_fail.__aexit__ = AsyncMock(return_value=None)
+    def test_in_memory_cache_and_request_coalescing(self) -> None:
+        extract_calls = 0
 
-        with patch("main.httpx.AsyncClient", return_value=mock_client_fail):
-            res_down = self.client.get("/health")
-        self.assertEqual(res_down.status_code, 200)
-        body_down = res_down.json()
-        self.assertFalse(body_down["potProviderReady"])
-        self.assertIsNone(body_down["potServerVersion"])
+        async def slow_extract(video_id: str):
+            nonlocal extract_calls
+            extract_calls += 1
+            await asyncio.sleep(0.05)
+            return {
+                "video_id": video_id,
+                "url": "https://cdn.example.com/audio.m4a",
+                "http_headers": {},
+                "content_type": "audio/mp4",
+                "ext": "m4a",
+                "source": "yt-dlp",
+            }
 
-    def test_mode_stream_proxies_range_without_full_download(self) -> None:
-        fake_upstream = MagicMock()
-        fake_upstream.status_code = 206
-        fake_upstream.headers = {
-            "accept-ranges": "bytes",
-            "content-type": "audio/mp4",
-            "content-length": "4",
-            "content-range": "bytes 0-3/100",
-        }
+        async def run_concurrent():
+            with patch("main._extract_stream_fast", side_effect=slow_extract):
+                return await asyncio.gather(
+                    main._resolve_video_url("coalesce123"),
+                    main._resolve_video_url("coalesce123"),
+                )
 
-        async def fake_iter_bytes(chunk_size: int = 65536):
-            yield b"M4A!"
+        (info1, _), (info2, ms2) = asyncio.run(run_concurrent())
+        self.assertEqual(extract_calls, 1)
+        self.assertEqual(info1["url"], "https://cdn.example.com/audio.m4a")
+        self.assertEqual(info2["url"], "https://cdn.example.com/audio.m4a")
+        self.assertEqual(ms2, 0)
 
-        fake_upstream.aiter_bytes = fake_iter_bytes
-        fake_upstream.aclose = AsyncMock()
-
-        mock_async_client = MagicMock()
-        mock_async_client.build_request.return_value = MagicMock()
-        mock_async_client.send = AsyncMock(return_value=fake_upstream)
-        mock_async_client.aclose = AsyncMock()
-
-        extracted = {
-            "video_id": "dQw4w9WgXcQ",
-            "url": "https://cdn.example.com/audio.m4a",
-            "http_headers": {},
-            "title": "Test",
-            "artist": "Artist",
-            "thumbnail": "",
-            "duration": "3:33",
-            "ext": "m4a",
-            "source": "yt-dlp",
-        }
-
-        with patch("main._extract_stream_sync", return_value=extracted), patch(
-            "main.httpx.AsyncClient", return_value=mock_async_client
-        ):
-            res = self.client.get(
-                "/api/audio/dQw4w9WgXcQ?mode=stream",
-                headers={**self.headers, "Range": "bytes=0-3"},
-            )
-
-        self.assertEqual(res.status_code, 206)
-        self.assertEqual(res.content, b"M4A!")
-        self.assertEqual(res.headers.get("content-range"), "bytes 0-3/100")
-        self.assertEqual(res.headers.get("x-pulse-mode"), "stream")
-        self.assertEqual(res.headers.get("x-pulse-source"), "yt-dlp")
-        # Should not write to disk cache in mode=stream
-        self.assertFalse((main.CACHE_DIR / "dQw4w9WgXcQ.m4a").exists())
-
-    def test_mode_download_atomic_cache_and_content_length(self) -> None:
-        payload = b"FAKE_M4A_BYTES" * 16
+    def test_mode_download_atomic_cache_and_cors_expose_headers(self) -> None:
+        payload = b"FAKE_M4A_BYTES" * 1000  # > 10 KB
 
         class FakeYDL:
             def __init__(self, opts):
@@ -123,10 +110,15 @@ class PulseBackendTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(payload)
 
-        with patch("main.yt_dlp.YoutubeDL", FakeYDL):
+        with patch(
+            "main._resolve_video_url",
+            side_effect=RuntimeError("force ytdlp fallback"),
+        ), patch("main.yt_dlp.YoutubeDL", FakeYDL):
+            exp = int(time.time()) + 300
+            sig = _sign("abcDEF12345", "download", exp)
             res = self.client.get(
-                "/api/audio/abcDEF12345?mode=download",
-                headers=self.headers,
+                f"/api/audio/abcDEF12345?mode=download&exp={exp}&sig={sig}",
+                headers={"Origin": "https://pulse-music.vercel.app"},
             )
 
         self.assertEqual(res.status_code, 200)
@@ -134,13 +126,15 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(res.headers.get("content-length"), str(len(payload)))
         self.assertEqual(res.headers.get("content-type"), "audio/mp4")
         self.assertEqual(res.headers.get("x-pulse-mode"), "download")
-        self.assertEqual(res.headers.get("x-pulse-source"), "yt-dlp")
+        expose = res.headers.get("access-control-expose-headers", "")
+        self.assertIn("Content-Length", expose)
+        self.assertIn("X-Pulse-Resolve-Ms", expose)
         cached = main.CACHE_DIR / "abcDEF12345.m4a"
         self.assertTrue(cached.exists())
         self.assertEqual(cached.read_bytes(), payload)
 
-    def test_fallback_to_invidious_piped_when_ytdlp_bot_blocked(self) -> None:
-        class BotBlockedYDL:
+    def test_503_includes_diagnostic_attempts(self) -> None:
+        class FailingYDL:
             def __init__(self, opts):
                 pass
 
@@ -153,33 +147,22 @@ class PulseBackendTests(unittest.TestCase):
             def extract_info(self, url, download=False):
                 raise RuntimeError("Sign in to confirm you're not a bot")
 
-        invidious_resp = MagicMock()
-        invidious_resp.status_code = 200
-        invidious_resp.json.return_value = {
-            "title": "Fallback Song",
-            "author": "Fallback Artist",
-            "lengthSeconds": 180,
-            "adaptiveFormats": [
-                {"type": "audio/webm; codecs=\"opus\"", "bitrate": "160000", "url": "https://cdn.example/opus"},
-                {"type": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": "128000", "url": "https://cdn.example/low.m4a"},
-                {"type": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": "256000", "url": "https://cdn.example/best.m4a"},
-            ],
-        }
-
-        mock_sync_client = MagicMock()
-        mock_sync_client.get.return_value = invidious_resp
-        mock_sync_client.__enter__ = MagicMock(return_value=mock_sync_client)
-        mock_sync_client.__exit__ = MagicMock(return_value=False)
-
-        with patch("main.yt_dlp.YoutubeDL", BotBlockedYDL), patch.object(
+        with patch("main.yt_dlp.YoutubeDL", FailingYDL), patch.object(
             main.fallback_pool,
             "get_candidates",
-            return_value=[("invidious", "https://inv.example.com")],
-        ), patch("main.httpx.Client", return_value=mock_sync_client):
-            info = main._extract_stream_sync("xyz98765432")
+            return_value=[],
+        ):
+            res = self.client.get(
+                "/api/audio/botBlocked1?mode=stream",
+                headers=self.headers,
+            )
 
-        self.assertEqual(info["source"], "invidious")
-        self.assertEqual(info["url"], "https://cdn.example/best.m4a")
+        self.assertEqual(res.status_code, 503)
+        body = res.json()
+        self.assertIn("detail", body)
+        self.assertIn("attempts", body)
+        self.assertIsInstance(body["attempts"], list)
+        self.assertGreaterEqual(len(body["attempts"]), 3)
 
 
 if __name__ == "__main__":

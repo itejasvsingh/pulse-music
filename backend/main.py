@@ -1,6 +1,10 @@
 import asyncio
+from contextlib import asynccontextmanager
+import hashlib
+import hmac
 import os
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -11,19 +15,20 @@ import httpx
 import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from ytmusicapi import YTMusic
 
 CACHE_DIR = Path(os.getenv("PULSE_CACHE_DIR", "/tmp/pulse_cache"))
 CACHE_MAX_BYTES = 250 * 1024 * 1024  # 250 MB LRU cap
+MIN_VALID_AUDIO_BYTES = 10 * 1024  # 10 KB minimum valid audio size
 POT_SERVER_URL = "http://127.0.0.1:4416"
 YTDLP_PROXY = os.getenv("YTDLP_PROXY", "").strip()
-COOKIELESS_CLIENTS = ["mweb", "android_vr", "tv_simply", "web"]
+RESOLVED_URL_TTL_SECONDS = 20 * 60  # 20 minutes
 
 INVIDIOUS_HEALTH_URL = "https://api.invidious.io/instances.json?sort_by=health"
 INSTANCE_REFRESH_SECONDS = 6 * 3600
 INSTANCE_COOLDOWN_SECONDS = 15 * 60
-FALLBACK_TIMEOUT_SECONDS = 4.0
+FALLBACK_RACE_TIMEOUT_SECONDS = 3.0
 
 DEFAULT_PIPED_INSTANCES = [
     "https://pipedapi.kavin.rocks",
@@ -37,12 +42,12 @@ SAFE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 class TTLCache:
     """Thread-safe in-memory TTL cache for extracted stream metadata."""
 
-    def __init__(self, ttl_seconds: int = 1800) -> None:
+    def __init__(self, ttl_seconds: int = RESOLVED_URL_TTL_SECONDS) -> None:
         self._ttl = ttl_seconds
-        self._store: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+        self._store: Dict[Any, Tuple[float, Dict[str, Any]]] = {}
         self._lock = threading.Lock()
 
-    def get(self, key: Tuple[str, str]) -> Optional[Dict[str, Any]]:
+    def get(self, key: Any) -> Optional[Dict[str, Any]]:
         now = time.monotonic()
         with self._lock:
             entry = self._store.get(key)
@@ -54,35 +59,113 @@ class TTLCache:
                 return None
             return value
 
-    def set(self, key: Tuple[str, str], value: Dict[str, Any]) -> None:
+    def set(self, key: Any, value: Dict[str, Any]) -> None:
         now = time.monotonic()
         expires_at = now + self._ttl
         with self._lock:
             expired_keys = [k for k, (exp, _) in self._store.items() if now >= exp]
             for k in expired_keys:
                 del self._store[k]
-            self._store[key] = (expires_at, value)
+            self._store[key] = (expires_at, {**value, "expires_at": time.time() + self._ttl})
+
+    def delete(self, key: Any) -> None:
+        with self._lock:
+            self._store.pop(key, None)
 
 
-stream_cache = TTLCache(ttl_seconds=1800)
+resolved_url_cache = TTLCache(ttl_seconds=RESOLVED_URL_TTL_SECONDS)
+_resolve_locks: Dict[str, asyncio.Lock] = {}
+_resolve_locks_guard = threading.Lock()
+
 PULSE_API_SECRET = os.getenv("PULSE_API_SECRET", "").strip()
 if not PULSE_API_SECRET:
     raise RuntimeError("PULSE_API_SECRET environment variable must be set")
 
 
+def _get_resolve_lock(video_id: str) -> asyncio.Lock:
+    with _resolve_locks_guard:
+        lock = _resolve_locks.get(video_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            _resolve_locks[video_id] = lock
+        return lock
+
+
 def verify_secret(x_pulse_secret: Optional[str] = Header(default=None)) -> None:
-    if x_pulse_secret != PULSE_API_SECRET:
+    if not x_pulse_secret or not hmac.compare_digest(x_pulse_secret, PULSE_API_SECRET):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
-app = FastAPI(title="Pulse YouTube Backend", version="2.1.0")
+def verify_audio_auth(
+    video_id: str,
+    mode: str = "stream",
+    exp: Optional[int] = None,
+    sig: Optional[str] = None,
+    x_pulse_secret: Optional[str] = None,
+) -> None:
+    if x_pulse_secret and hmac.compare_digest(x_pulse_secret, PULSE_API_SECRET):
+        return
+    if exp is not None and sig:
+        if int(time.time()) > exp:
+            raise HTTPException(status_code=401, detail="Signed URL expired")
+        payload = f"{video_id}:{mode}:{exp}".encode("utf-8")
+        expected = hmac.new(
+            PULSE_API_SECRET.encode("utf-8"), payload, hashlib.sha256
+        ).hexdigest()
+        if hmac.compare_digest(expected, sig.strip().lower()):
+            return
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
+
+_shared_http_client: Optional[httpx.AsyncClient] = None
+
+
+def _create_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(30.0, connect=8.0),
+        limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+    )
+
+
+def get_http_client() -> httpx.AsyncClient:
+    global _shared_http_client
+    if _shared_http_client is None or _shared_http_client.is_closed:
+        _shared_http_client = _create_http_client()
+    return _shared_http_client
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _shared_http_client
+    _shared_http_client = _create_http_client()
+    try:
+        yield
+    finally:
+        if _shared_http_client is not None and not _shared_http_client.is_closed:
+            await _shared_http_client.aclose()
+            _shared_http_client = None
+
+
+app = FastAPI(title="Pulse YouTube Backend", version="2.2.0", lifespan=lifespan)
+
+frontend_origin = os.getenv("PULSE_FRONTEND_ORIGIN", "*").strip() or "*"
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in frontend_origin.split(",") if o.strip()],
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "HEAD", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=[
+        "Content-Length",
+        "Content-Range",
+        "Accept-Ranges",
+        "Content-Type",
+        "X-Pulse-Source",
+        "X-Pulse-Mode",
+        "X-Pulse-Resolve-Ms",
+    ],
 )
 
 
@@ -112,8 +195,7 @@ class FallbackInstancePool:
             self._cooldown_until[base_url] = time.monotonic() + INSTANCE_COOLDOWN_SECONDS
 
     def _is_available(self, base_url: str, now: float) -> bool:
-        until = self._cooldown_until.get(base_url, 0.0)
-        return now >= until
+        return now >= self._cooldown_until.get(base_url, 0.0)
 
     def refresh_if_needed(self) -> None:
         if os.getenv("INVIDIOUS_INSTANCES", "").strip():
@@ -125,7 +207,7 @@ class FallbackInstancePool:
 
         discovered: List[str] = []
         try:
-            with httpx.Client(timeout=FALLBACK_TIMEOUT_SECONDS, follow_redirects=True) as client:
+            with httpx.Client(timeout=FALLBACK_RACE_TIMEOUT_SECONDS, follow_redirects=True) as client:
                 resp = client.get(INVIDIOUS_HEALTH_URL)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -173,6 +255,14 @@ class FallbackInstancePool:
 fallback_pool = FallbackInstancePool()
 
 
+class ExtractionError(RuntimeError):
+    """Raised when all extraction tiers fail, carrying diagnostic attempts."""
+
+    def __init__(self, message: str, attempts: List[str]) -> None:
+        super().__init__(message)
+        self.attempts = attempts
+
+
 def _validate_video_id(video_id: str) -> str:
     if not SAFE_VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=400, detail="Invalid video_id")
@@ -203,7 +293,7 @@ def _enforce_cache_lru(protected_path: Optional[Path] = None) -> None:
     if total_size <= CACHE_MAX_BYTES:
         return
 
-    files.sort(key=lambda item: item[0])  # oldest first
+    files.sort(key=lambda item: item[0])
     for _, size, path in files:
         if total_size <= CACHE_MAX_BYTES:
             break
@@ -287,6 +377,7 @@ def _search_video_sync(query: str) -> List[Dict[str, Any]]:
         "extract_flat": True,
         "skip_download": True,
         "source_address": "0.0.0.0",
+        "socket_timeout": 8,
     }
     if YTDLP_PROXY:
         ydl_opts["proxy"] = YTDLP_PROXY
@@ -315,15 +406,19 @@ def _search_video_sync(query: str) -> List[Dict[str, Any]]:
     return results
 
 
-def _build_ytdlp_opts(client: str, download_outtmpl: Optional[str] = None) -> Dict[str, Any]:
+def _build_ytdlp_opts(
+    player_clients: List[str], download_outtmpl: Optional[str] = None
+) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
-        "format": "bestaudio[ext=m4a]/bestaudio",
+        "format": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio",
         "noplaylist": True,
         "source_address": "0.0.0.0",
+        "socket_timeout": 8,
+        "retries": 1,
         "extractor_args": {
-            "youtube": {"player_client": [client]},
+            "youtube": {"player_client": player_clients},
             "youtubepot-bgutilhttp": {"base_url": [POT_SERVER_URL]},
         },
     }
@@ -344,153 +439,294 @@ def _build_ytdlp_opts(client: str, download_outtmpl: Optional[str] = None) -> Di
     return opts
 
 
-def _extract_via_fallback_sync(video_id: str) -> Dict[str, Any]:
-    candidates = fallback_pool.get_candidates()
-    last_err: Optional[Exception] = None
-
-    with httpx.Client(timeout=FALLBACK_TIMEOUT_SECONDS, follow_redirects=True) as client:
-        for kind, base_url in candidates:
-            try:
-                if kind == "invidious":
-                    resp = client.get(f"{base_url}/api/v1/videos/{video_id}")
-                    if resp.status_code != 200:
-                        fallback_pool.mark_failed(base_url)
-                        continue
-                    data = resp.json()
-                    adaptive = data.get("adaptiveFormats") or []
-                    m4a_streams = [
-                        f for f in adaptive
-                        if isinstance(f, dict)
-                        and str(f.get("type", "")).startswith("audio/mp4")
-                        and f.get("url")
-                    ]
-                    m4a_streams.sort(key=lambda f: int(f.get("bitrate") or 0), reverse=True)
-                    if not m4a_streams:
-                        fallback_pool.mark_failed(base_url)
-                        continue
-                    return {
-                        "video_id": video_id,
-                        "url": m4a_streams[0]["url"],
-                        "http_headers": {},
-                        "title": data.get("title") or "Untitled",
-                        "artist": data.get("author") or "Unknown",
-                        "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-                        "duration": _format_duration(data.get("lengthSeconds")),
-                        "ext": "m4a",
-                        "source": "invidious",
-                    }
-
-                resp = client.get(f"{base_url}/streams/{video_id}")
-                if resp.status_code != 200:
-                    fallback_pool.mark_failed(base_url)
-                    continue
-                data = resp.json()
-                audio_streams = data.get("audioStreams") or []
-                m4a_streams = [
-                    s for s in audio_streams
-                    if isinstance(s, dict)
-                    and "audio/mp4" in str(s.get("mimeType", ""))
-                    and s.get("url")
-                ]
-                m4a_streams.sort(key=lambda s: int(s.get("bitrate") or 0), reverse=True)
-                if not m4a_streams:
-                    fallback_pool.mark_failed(base_url)
-                    continue
-                return {
-                    "video_id": video_id,
-                    "url": m4a_streams[0]["url"],
-                    "http_headers": {},
-                    "title": data.get("title") or "Untitled",
-                    "artist": data.get("uploader") or "Unknown",
-                    "thumbnail": data.get("thumbnailUrl") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-                    "duration": _format_duration(data.get("duration")),
-                    "ext": "m4a",
-                    "source": "piped",
-                }
-            except Exception as exc:
-                last_err = exc
-                fallback_pool.mark_failed(base_url)
-
-    raise RuntimeError(f"All fallback instances failed: {last_err or 'no healthy instances'}")
-
-
-def _extract_stream_sync(video_id: str) -> Dict[str, Any]:
+def _extract_ytdlp_sync(video_id: str, player_clients: List[str]) -> Dict[str, Any]:
     url = f"https://www.youtube.com/watch?v={video_id}"
-    last_err: Optional[Exception] = None
+    ydl_opts = _build_ytdlp_opts(player_clients)
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    stream_url = (info or {}).get("url")
+    if not stream_url and (info or {}).get("requested_formats"):
+        stream_url = info["requested_formats"][0].get("url")
+    if not stream_url:
+        raise RuntimeError("No playable audio stream URL returned")
 
-    for client_name in COOKIELESS_CLIENTS:
-        ydl_opts = _build_ytdlp_opts(client_name)
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-            stream_url = (info or {}).get("url")
-            if not stream_url and (info or {}).get("requested_formats"):
-                stream_url = info["requested_formats"][0].get("url")
-            if stream_url:
-                return {
-                    "video_id": video_id,
-                    "url": stream_url,
-                    "http_headers": info.get("http_headers") or {},
-                    "title": info.get("title") or "Untitled",
-                    "artist": info.get("artist") or info.get("uploader") or info.get("channel") or "Unknown",
-                    "thumbnail": _pick_thumbnail(info, video_id),
-                    "duration": _format_duration(info.get("duration")),
-                    "ext": info.get("ext") or "m4a",
-                    "source": "yt-dlp",
-                }
-        except Exception as exc:
-            last_err = exc
+    ext = str(info.get("ext") or "m4a").lower()
+    content_type = "audio/mp4" if ext in ("m4a", "mp4") else f"audio/{ext}"
+    return {
+        "video_id": video_id,
+        "url": stream_url,
+        "http_headers": info.get("http_headers") or {},
+        "content_type": content_type,
+        "content_length": info.get("filesize") or info.get("filesize_approx"),
+        "title": info.get("title") or "Untitled",
+        "artist": info.get("artist") or info.get("uploader") or info.get("channel") or "Unknown",
+        "thumbnail": _pick_thumbnail(info, video_id),
+        "duration": _format_duration(info.get("duration")),
+        "ext": ext,
+        "source": "yt-dlp",
+    }
+
+
+async def _query_single_fallback(
+    client: httpx.AsyncClient, kind: str, base_url: str, video_id: str
+) -> Dict[str, Any]:
+    try:
+        if kind == "invidious":
+            resp = await client.get(
+                f"{base_url}/api/v1/videos/{video_id}",
+                timeout=FALLBACK_RACE_TIMEOUT_SECONDS,
+            )
+            if resp.status_code != 200:
+                fallback_pool.mark_failed(base_url)
+                raise RuntimeError(f"HTTP {resp.status_code}")
+            data = resp.json()
+            adaptive = data.get("adaptiveFormats") or []
+            m4a_streams = [
+                f for f in adaptive
+                if isinstance(f, dict)
+                and str(f.get("type", "")).startswith("audio/mp4")
+                and f.get("url")
+            ]
+            m4a_streams.sort(key=lambda f: int(f.get("bitrate") or 0), reverse=True)
+            if not m4a_streams:
+                fallback_pool.mark_failed(base_url)
+                raise RuntimeError("No audio/mp4 stream")
+            return {
+                "video_id": video_id,
+                "url": m4a_streams[0]["url"],
+                "http_headers": {},
+                "content_type": "audio/mp4",
+                "content_length": m4a_streams[0].get("clen"),
+                "title": data.get("title") or "Untitled",
+                "artist": data.get("author") or "Unknown",
+                "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                "duration": _format_duration(data.get("lengthSeconds")),
+                "ext": "m4a",
+                "source": "invidious",
+            }
+
+        resp = await client.get(
+            f"{base_url}/streams/{video_id}",
+            timeout=FALLBACK_RACE_TIMEOUT_SECONDS,
+        )
+        if resp.status_code != 200:
+            fallback_pool.mark_failed(base_url)
+            raise RuntimeError(f"HTTP {resp.status_code}")
+        data = resp.json()
+        audio_streams = data.get("audioStreams") or []
+        m4a_streams = [
+            s for s in audio_streams
+            if isinstance(s, dict)
+            and "audio/mp4" in str(s.get("mimeType", ""))
+            and s.get("url")
+        ]
+        m4a_streams.sort(key=lambda s: int(s.get("bitrate") or 0), reverse=True)
+        if not m4a_streams:
+            fallback_pool.mark_failed(base_url)
+            raise RuntimeError("No audio/mp4 stream")
+        return {
+            "video_id": video_id,
+            "url": m4a_streams[0]["url"],
+            "http_headers": {},
+            "content_type": "audio/mp4",
+            "content_length": m4a_streams[0].get("contentLength"),
+            "title": data.get("title") or "Untitled",
+            "artist": data.get("uploader") or "Unknown",
+            "thumbnail": data.get("thumbnailUrl") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+            "duration": _format_duration(data.get("duration")),
+            "ext": "m4a",
+            "source": "piped",
+        }
+    except Exception as exc:
+        fallback_pool.mark_failed(base_url)
+        raise RuntimeError(f"{kind}({base_url}): {exc}") from exc
+
+
+async def _race_fallback_instances(
+    video_id: str, attempts: List[str]
+) -> Dict[str, Any]:
+    candidates = await asyncio.to_thread(fallback_pool.get_candidates)
+    top_candidates = candidates[:3]
+    if not top_candidates:
+        attempts.append("fallback: no healthy instances available")
+        raise ExtractionError("All YouTube extraction attempts failed", attempts)
+
+    client = get_http_client()
+    tasks = [
+        asyncio.create_task(_query_single_fallback(client, kind, base_url, video_id))
+        for kind, base_url in top_candidates
+    ]
+    pending = set(tasks)
+    deadline = time.monotonic() + FALLBACK_RACE_TIMEOUT_SECONDS
 
     try:
-        return _extract_via_fallback_sync(video_id)
-    except Exception as fb_exc:
-        raise RuntimeError(f"yt-dlp failed ({last_err}); fallback failed ({fb_exc})") from fb_exc
+        while pending:
+            remaining = max(0.05, deadline - time.monotonic())
+            done, pending = await asyncio.wait(
+                pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not done:
+                attempts.append("fallback: timed out after 3s")
+                break
+            for task in done:
+                exc = task.exception()
+                if exc is None:
+                    result = task.result()
+                    for p in pending:
+                        p.cancel()
+                    return result
+                attempts.append(str(exc))
+    finally:
+        for p in pending:
+            p.cancel()
+
+    raise ExtractionError("All YouTube extraction attempts failed", attempts)
 
 
-def _download_m4a_to_cache_sync(video_id: str) -> Tuple[Path, str]:
-    target = _cache_path(video_id)
-    if target.exists() and target.stat().st_size > 0:
-        os.utime(target, None)
-        return target, "cache"
+async def _extract_stream_fast(video_id: str) -> Dict[str, Any]:
+    attempts: List[str] = []
 
+    for clients in (["android_vr", "mweb"], ["tv_simply"]):
+        label = ",".join(clients)
+        try:
+            return await asyncio.to_thread(_extract_ytdlp_sync, video_id, clients)
+        except Exception as exc:
+            attempts.append(f"yt-dlp({label}): {exc}")
+
+    return await _race_fallback_instances(video_id, attempts)
+
+
+async def _resolve_video_url(
+    video_id: str, force_refresh: bool = False
+) -> Tuple[Dict[str, Any], int]:
+    if not force_refresh:
+        cached = resolved_url_cache.get(video_id)
+        if cached is not None:
+            return cached, 0
+
+    lock = _get_resolve_lock(video_id)
+    async with lock:
+        if not force_refresh:
+            cached = resolved_url_cache.get(video_id)
+            if cached is not None:
+                return cached, 0
+
+        start = time.perf_counter()
+        info = await _extract_stream_fast(video_id)
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        resolved_url_cache.set(video_id, info)
+        return info, elapsed_ms
+
+
+def _remux_to_m4a_sync(src_path: Path, dst_path: Path) -> None:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(src_path),
+        "-vn",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        str(dst_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0 or not dst_path.exists() or dst_path.stat().st_size <= MIN_VALID_AUDIO_BYTES:
+        raise RuntimeError(f"ffmpeg remux failed: {proc.stderr[-300:]}")
+
+
+def _ytdlp_download_m4a_sync(video_id: str, target: Path) -> str:
     url = f"https://www.youtube.com/watch?v={video_id}"
     token = uuid.uuid4().hex[:8]
     tmp_stem = CACHE_DIR / f"{video_id}.tmp.{token}"
     tmp_m4a = Path(f"{tmp_stem}.m4a")
     last_err: Optional[Exception] = None
 
-    for client_name in COOKIELESS_CLIENTS:
-        ydl_opts = _build_ytdlp_opts(client_name, download_outtmpl=f"{tmp_stem}.%(ext)s")
+    for clients in (["android_vr", "mweb"], ["tv_simply"]):
+        ydl_opts = _build_ytdlp_opts(clients, download_outtmpl=f"{tmp_stem}.%(ext)s")
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
-            if tmp_m4a.exists() and tmp_m4a.stat().st_size > 0:
+            if tmp_m4a.exists() and tmp_m4a.stat().st_size > MIN_VALID_AUDIO_BYTES:
                 os.replace(tmp_m4a, target)
                 _enforce_cache_lru(protected_path=target)
-                return target, "yt-dlp"
+                return "yt-dlp"
         except Exception as exc:
             last_err = exc
+        finally:
             for leftover in CACHE_DIR.glob(f"{video_id}.tmp.{token}*"):
                 leftover.unlink(missing_ok=True)
 
-    # Fallback tier: resolve URL via Invidious/Piped and download atomically
-    try:
-        fb_info = _extract_via_fallback_sync(video_id)
-        with httpx.Client(timeout=60.0, follow_redirects=True) as client:
-            with client.stream("GET", fb_info["url"], headers=fb_info.get("http_headers") or {}) as resp:
-                resp.raise_for_status()
-                with open(tmp_m4a, "wb") as fh:
-                    for chunk in resp.iter_bytes(chunk_size=65536):
-                        fh.write(chunk)
-        if tmp_m4a.exists() and tmp_m4a.stat().st_size > 0:
-            os.replace(tmp_m4a, target)
-            _enforce_cache_lru(protected_path=target)
-            return target, str(fb_info.get("source") or "piped")
-    except Exception as fb_exc:
-        tmp_m4a.unlink(missing_ok=True)
-        raise RuntimeError(f"Download failed via yt-dlp ({last_err}) and fallback ({fb_exc})") from fb_exc
+    raise RuntimeError(f"yt-dlp download failed: {last_err}")
 
-    raise RuntimeError("Download produced empty file")
+
+async def _download_m4a_to_cache(video_id: str) -> Tuple[Path, str, int]:
+    target = _cache_path(video_id)
+    if target.exists() and target.stat().st_size > MIN_VALID_AUDIO_BYTES:
+        os.utime(target, None)
+        return target, "cache", 0
+
+    start = time.perf_counter()
+    attempts: List[str] = []
+
+    # Step 1: Try fast direct httpx download from resolved URL
+    try:
+        info, _ = await _resolve_video_url(video_id)
+        token = uuid.uuid4().hex[:8]
+        tmp_raw = CACHE_DIR / f"{video_id}.raw.{token}"
+        tmp_m4a = CACHE_DIR / f"{video_id}.tmp.{token}.m4a"
+        client = get_http_client()
+        try:
+            async with client.stream(
+                "GET",
+                info["url"],
+                headers=info.get("http_headers") or {},
+                timeout=httpx.Timeout(60.0, connect=8.0),
+            ) as resp:
+                if resp.status_code in (403, 410):
+                    resolved_url_cache.delete(video_id)
+                    raise RuntimeError(f"Upstream HTTP {resp.status_code}")
+                resp.raise_for_status()
+                resp_ct = resp.headers.get("content-type", info.get("content_type", "")).lower()
+                with open(tmp_raw, "wb") as fh:
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        fh.write(chunk)
+
+            if tmp_raw.exists() and tmp_raw.stat().st_size > MIN_VALID_AUDIO_BYTES:
+                is_m4a = (
+                    info.get("ext") in ("m4a", "mp4")
+                    or "audio/mp4" in resp_ct
+                    or "video/mp4" in resp_ct
+                )
+                if is_m4a:
+                    os.replace(tmp_raw, target)
+                else:
+                    await asyncio.to_thread(_remux_to_m4a_sync, tmp_raw, tmp_m4a)
+                    os.replace(tmp_m4a, target)
+                _enforce_cache_lru(protected_path=target)
+                elapsed_ms = int((time.perf_counter() - start) * 1000)
+                return target, str(info.get("source") or "yt-dlp"), elapsed_ms
+            raise RuntimeError("Direct download produced file <= 10 KB")
+        finally:
+            tmp_raw.unlink(missing_ok=True)
+            tmp_m4a.unlink(missing_ok=True)
+    except ExtractionError as exc:
+        attempts.extend(exc.attempts)
+    except Exception as exc:
+        attempts.append(f"direct-httpx: {exc}")
+
+    # Step 2: Fallback to yt-dlp full download
+    try:
+        src = await asyncio.to_thread(_ytdlp_download_m4a_sync, video_id, target)
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        return target, src, elapsed_ms
+    except Exception as exc:
+        attempts.append(f"yt-dlp-download: {exc}")
+
+    raise ExtractionError("Backend audio download failed", attempts)
 
 
 def _parse_range_header(range_header: str, file_size: int) -> Optional[Tuple[int, int]]:
@@ -518,6 +754,7 @@ def _serve_cached_file(
     video_id: str,
     mode: str,
     source_header: str,
+    resolve_ms: int,
     range_header: Optional[str] = None,
 ) -> StreamingResponse:
     file_size = file_path.stat().st_size
@@ -528,6 +765,7 @@ def _serve_cached_file(
         "Content-Type": "audio/mp4",
         "X-Pulse-Source": source_header,
         "X-Pulse-Mode": mode,
+        "X-Pulse-Resolve-Ms": str(resolve_ms),
     }
     if mode == "download":
         base_headers["Content-Disposition"] = f'inline; filename="{video_id}.m4a"'
@@ -591,16 +829,16 @@ async def health() -> Dict[str, Any]:
     pot_ready = False
     pot_version: Optional[str] = None
     try:
-        async with httpx.AsyncClient(timeout=1.0) as client:
-            resp = await client.get(f"{POT_SERVER_URL}/ping")
-            if resp.status_code == 200:
-                pot_ready = True
-                try:
-                    payload = resp.json()
-                    if isinstance(payload, dict) and payload.get("version") is not None:
-                        pot_version = str(payload["version"])
-                except Exception:
-                    pot_version = None
+        client = get_http_client()
+        resp = await client.get(f"{POT_SERVER_URL}/ping", timeout=1.0)
+        if resp.status_code == 200:
+            pot_ready = True
+            try:
+                payload = resp.json()
+                if isinstance(payload, dict) and payload.get("version") is not None:
+                    pot_version = str(payload["version"])
+            except Exception:
+                pot_version = None
     except Exception:
         pot_ready = False
 
@@ -634,75 +872,144 @@ async def search(
 @app.get("/api/stream/{video_id}", dependencies=[Depends(verify_secret)])
 async def get_stream(video_id: str) -> Dict[str, Any]:
     _validate_video_id(video_id)
-    cache_key = (video_id, "audio")
-    cached = stream_cache.get(cache_key)
+    cached = resolved_url_cache.get(video_id)
     if cached is not None:
         return {**cached, "cached": True}
 
     try:
-        data = await asyncio.to_thread(_extract_stream_sync, video_id)
-        stream_cache.set(cache_key, data)
+        data, _ = await _resolve_video_url(video_id)
         return {**data, "cached": False}
+    except ExtractionError as exc:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "attempts": exc.attempts},
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
 
 
-@app.get("/api/audio/{video_id}", dependencies=[Depends(verify_secret)])
+@app.get("/api/audio/{video_id}")
 async def proxy_audio_stream(
     video_id: str,
     request: Request,
     mode: Literal["stream", "download"] = Query("stream"),
+    exp: Optional[int] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
+    x_pulse_secret: Optional[str] = Header(default=None),
     title: Optional[str] = Query(default=None),
     artist: Optional[str] = Query(default=None),
 ):
-    del title, artist  # accepted for diagnostics/routing symmetry
+    del title, artist
     _validate_video_id(video_id)
+    verify_audio_auth(
+        video_id=video_id,
+        mode=mode,
+        exp=exp,
+        sig=sig,
+        x_pulse_secret=x_pulse_secret,
+    )
+
     range_header = request.headers.get("range")
     cached_file = _cache_path(video_id)
 
-    # Mode B: Backend download -> atomic cache -> full .m4a delivery
+    # Mode B: Reliable backend download -> atomic cache -> full .m4a delivery
     if mode == "download":
         try:
-            file_path, source_name = await asyncio.to_thread(_download_m4a_to_cache_sync, video_id)
+            file_path, source_name, resolve_ms = await _download_m4a_to_cache(video_id)
+        except ExtractionError as exc:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": str(exc), "attempts": exc.attempts},
+            )
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Backend audio download failed: {exc}") from exc
-        return _serve_cached_file(file_path, video_id, "download", source_name, range_header=range_header)
+            return JSONResponse(
+                status_code=503,
+                content={"detail": f"Backend audio download failed: {exc}", "attempts": []},
+            )
+        return _serve_cached_file(
+            file_path,
+            video_id,
+            "download",
+            source_name,
+            resolve_ms,
+            range_header=range_header,
+        )
 
     # Mode A: Fast playback from cache if already present, else direct proxy-stream
-    if cached_file.exists() and cached_file.stat().st_size > 0:
-        return _serve_cached_file(cached_file, video_id, "stream", "cache", range_header=range_header)
+    if cached_file.exists() and cached_file.stat().st_size > MIN_VALID_AUDIO_BYTES:
+        return _serve_cached_file(
+            cached_file,
+            video_id,
+            "stream",
+            "cache",
+            0,
+            range_header=range_header,
+        )
 
-    cache_key = (video_id, "audio")
-    info = stream_cache.get(cache_key)
-    if info is None:
-        try:
-            info = await asyncio.to_thread(_extract_stream_sync, video_id)
-            stream_cache.set(cache_key, info)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
-
-    headers: Dict[str, str] = {}
-    for k, v in (info.get("http_headers") or {}).items():
-        if isinstance(k, str) and isinstance(v, str):
-            headers[k] = v
-    if range_header:
-        headers["Range"] = range_header
-
-    client = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
-    req = client.build_request("GET", info["url"], headers=headers)
     try:
-        upstream = await client.send(req, stream=True)
+        info, resolve_ms = await _resolve_video_url(video_id)
+    except ExtractionError as exc:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "attempts": exc.attempts},
+        )
     except Exception as exc:
-        await client.aclose()
-        raise HTTPException(
-            status_code=502, detail=f"Upstream audio fetch failed: {exc}"
-        ) from exc
+        return JSONResponse(
+            status_code=503,
+            content={"detail": f"Stream extraction failed: {exc}", "attempts": []},
+        )
 
+    client = get_http_client()
+    upstream = None
+    for attempt in range(2):
+        headers: Dict[str, str] = {
+            str(k): str(v)
+            for k, v in (info.get("http_headers") or {}).items()
+            if isinstance(k, str) and isinstance(v, str)
+        }
+        if range_header:
+            headers["Range"] = range_header
+
+        req = client.build_request("GET", info["url"], headers=headers)
+        try:
+            upstream = await client.send(req, stream=True)
+        except Exception as exc:
+            if attempt == 0:
+                resolved_url_cache.delete(video_id)
+                try:
+                    info, resolve_ms = await _resolve_video_url(video_id, force_refresh=True)
+                    continue
+                except ExtractionError as re_exc:
+                    return JSONResponse(
+                        status_code=503,
+                        content={"detail": str(re_exc), "attempts": re_exc.attempts},
+                    )
+            return JSONResponse(
+                status_code=503,
+                content={"detail": f"Upstream audio fetch failed: {exc}", "attempts": []},
+            )
+
+        if upstream.status_code in (403, 410) and attempt == 0:
+            await upstream.aclose()
+            upstream = None
+            resolved_url_cache.delete(video_id)
+            try:
+                info, resolve_ms = await _resolve_video_url(video_id, force_refresh=True)
+                continue
+            except ExtractionError as re_exc:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": str(re_exc), "attempts": re_exc.attempts},
+                )
+        break
+
+    assert upstream is not None
     resp_headers: Dict[str, str] = {
         "Accept-Ranges": upstream.headers.get("accept-ranges", "bytes"),
-        "Content-Type": upstream.headers.get("content-type", "audio/mp4"),
+        "Content-Type": upstream.headers.get("content-type", info.get("content_type", "audio/mp4")),
         "X-Pulse-Source": str(info.get("source") or "yt-dlp"),
         "X-Pulse-Mode": "stream",
+        "X-Pulse-Resolve-Ms": str(resolve_ms),
     }
     for key in ("content-length", "content-range", "cache-control"):
         if key in upstream.headers:
@@ -714,7 +1021,6 @@ async def proxy_audio_stream(
                 yield chunk
         finally:
             await upstream.aclose()
-            await client.aclose()
 
     return StreamingResponse(
         stream_body(),
