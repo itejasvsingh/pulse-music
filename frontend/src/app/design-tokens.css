@@ -1,0 +1,52 @@
+:root {
+  /* Brand Accent (Pink -> Violet Pulse Gradient) */
+  --accent-primary: #db2777;
+  --accent-secondary: #7c3aed;
+  --accent-soft: rgba(219, 39, 119, 0.1);
+  --accent-foreground: #ffffff;
+  --accent-gradient: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
+
+  /* Surfaces & Elevation */
+  --surface-card: #ffffff;
+  --surface-elevated: rgba(255, 255, 255, 0.94);
+  --surface-sheet: #ffffff;
+  --shadow-card: 0 2px 10px rgba(9, 9, 11, 0.05);
+  --shadow-player: 0 8px 28px rgba(9, 9, 11, 0.12);
+  --shadow-sheet: 0 -10px 40px rgba(9, 9, 11, 0.18);
+
+  /* Radii & Spacing */
+  --radius-card: 1rem;
+  --radius-button: 0.75rem;
+  --radius-sheet: 1.5rem;
+  --radius-pill: 9999px;
+  --space-section: 1rem;
+  --space-card: 0.875rem;
+
+  /* Typography */
+  --text-heading: 1.125rem;
+  --text-title: 0.875rem;
+  --text-body: 0.875rem;
+  --text-caption: 0.75rem;
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast: 150ms;
+  --duration-base: 240ms;
+  --duration-slow: 360ms;
+}
+
+html.dark {
+  --accent-primary: #f472b6;
+  --accent-secondary: #a78bfa;
+  --accent-soft: rgba(244, 114, 182, 0.14);
+  --accent-foreground: #09090b;
+  --accent-gradient: linear-gradient(135deg, #f472b6 0%, #a78bfa 100%);
+
+  --surface-card: #18181b;
+  --surface-elevated: rgba(24, 24, 27, 0.94);
+  --surface-sheet: #09090b;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.35);
+  --shadow-player: 0 10px 32px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 -12px 44px rgba(0, 0, 0, 0.65);
+}

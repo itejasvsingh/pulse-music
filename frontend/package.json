@@ -12,6 +12,7 @@
   "dependencies": {
     "dexie": "^4.4.7",
     "firebase": "^13.4.0",
+    "framer-motion": "^15.0.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
     "react": "19.3.1",

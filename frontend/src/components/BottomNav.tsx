@@ -29,7 +29,7 @@ export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
               onClick={() => onSelectTab(id)}
               className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
                 active
-                  ? "text-zinc-950 dark:text-white"
+                  ? "text-[var(--accent-primary)]"
                   : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
               }`}
             >

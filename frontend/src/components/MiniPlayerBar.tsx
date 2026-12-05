@@ -22,7 +22,10 @@ export function MiniPlayerBar({
 }: MiniPlayerBarProps) {
   return (
     <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2">
-      <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-2 shadow-lg backdrop-blur-md">
+      <div
+        className="flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[var(--surface-elevated)] p-2 backdrop-blur-md"
+        style={{ boxShadow: "var(--shadow-player)" }}
+      >
         <button
           type="button"
           onClick={onOpenNowPlaying}

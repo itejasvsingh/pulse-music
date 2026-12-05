@@ -7,6 +7,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { MotionConfig } from "framer-motion";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
@@ -1777,6 +1778,7 @@ export default function PulseApp() {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-dvh bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
       {/* Hidden native audio elements (primary + preloader) */}
       <audio ref={audioRef} playsInline preload="auto" />
@@ -2223,5 +2225,6 @@ export default function PulseApp() {
         />
       )}
     </div>
+    </MotionConfig>
   );
 }
