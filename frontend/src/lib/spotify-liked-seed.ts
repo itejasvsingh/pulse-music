@@ -1,7 +1,15 @@
 import type { Track } from "./types.ts";
 
 export const SPOTIFY_LIKED_PLAYLIST_KEY = "spotify_liked_12052026";
+export const SPOTIFY_LIKED_SEED_SYNC_KEY = "spotify_liked_12052026_v2";
 export const SPOTIFY_LIKED_PLAYLIST_TITLE = "Spotify Liked Songs";
+
+const UI_CHROME_STRINGS = new Set([
+  "play",
+  "liked songs",
+  "q what do you want to play?",
+  "what do you want to play?",
+]);
 
 export const RAW_SPOTIFY_LIKED_QUERIES = [
   "BOMBSTEKK",
@@ -62,6 +70,73 @@ export const RAW_SPOTIFY_LIKED_QUERIES = [
   "Good Thing",
   "Cradles",
   "Play Date",
+  "ORIGINAL BACKGROUND SCORE",
+  "Par Chanias De",
+  "3 Pag",
+  "Tere Bina Na Guzira E",
+  "O Shera-Teer Te",
+  "The Weeknd Daft Punk",
+  "Command Makima Rap",
+  "What It is Block Boy Koda",
+  "Blood Alucard Rap Rustage TOPHAM",
+  "KLINK",
+  "Celebrate Good",
+  "Funkton America",
+  "Cocaine SpedUp",
+  "NASTY GIRL ON CAMERA",
+  "supervillain",
+  "YOASOBI nikeru",
+  "Double",
+  "MARCO",
+  "Tonys Mayhem",
+  "Cant Help Falling in Love",
+  "Biggest Criminal In India",
+  "137 Radhe Samay",
+  "That's Haarikas",
+  "MIDDLE",
+  "Cristal MOET MORGENS",
+  "Strawberries",
+  "Pripo Sanela Sachin Jigar",
+  "Clap Freestyle",
+  "Maine Royaan Remix",
+  "Nice To Meet",
+  "Rolex Steve Aoki",
+  "SHABD ZAYN",
+  "abcdefu",
+  "hot girl bummer",
+  "Itz A Hustle",
+  "Marn harryaa 2.0",
+  "White Town Your Woman",
+  "Doja Cat",
+  "Beggin original version",
+  "Radioactive",
+  "I WANNA BE",
+  "Sexy And I Know It",
+  "Hairathe",
+  "Wanna Know",
+  "Highway to Hell",
+  "Mystic",
+  "No Rest for the Wicked",
+  "Bella Ciao",
+  "ENDENTE",
+  "Singh Shastri",
+  "Surboy",
+  "Intro Dinfected",
+  "Pratiks",
+  "Come On",
+  "215",
+  "All The Things",
+  "WRLDO",
+  "God",
+  "AOK",
+  "WHOLE",
+  "DRUGS",
+  "Hearth",
+  "Good",
+  "Feeling",
+  "Rebels",
+  "Everything Sounds",
+  "For the Record",
 ] as const;
 
 export function normalizeLikedTrackQueries(
@@ -73,6 +148,7 @@ export function normalizeLikedTrackQueries(
     const cleaned = raw.replace(/\s+/g, " ").trim();
     if (cleaned.length < 3) continue;
     const key = cleaned.toLowerCase();
+    if (UI_CHROME_STRINGS.has(key)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(cleaned);

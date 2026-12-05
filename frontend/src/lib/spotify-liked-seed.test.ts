@@ -7,12 +7,15 @@ import {
 } from "./spotify-liked-seed.ts";
 import type { Track } from "./types.ts";
 
-test("normalizeLikedTrackQueries trims, filters short strings, and deduplicates case-insensitively", () => {
+test("normalizeLikedTrackQueries trims, filters short/UI strings, and deduplicates case-insensitively", () => {
   const out = normalizeLikedTrackQueries([
     "  So High  ",
     "so   high",
     "",
     "ab",
+    "Play",
+    "Liked Songs",
+    "Q What do you want to play?",
     "Cradles",
     "Play Date",
   ]);

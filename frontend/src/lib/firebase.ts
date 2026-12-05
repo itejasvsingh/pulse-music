@@ -897,22 +897,32 @@ export async function upsertSeededCloudPlaylist(
     playlistKey,
     name
   );
-  if (existingId) {
-    return existingId;
-  }
-
-  const targetId = normalizePlaylistKey(playlistKey) || `seed-${Date.now()}`;
+  const targetId =
+    existingId ?? (normalizePlaylistKey(playlistKey) || `seed-${Date.now()}`);
   const now = Date.now();
   type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
-  const ops: BatchOp[] = [
-    (b) =>
+  const ops: BatchOp[] = [];
+
+  const existingTrackIds = new Set<string>();
+  if (existingId) {
+    const existingTracksSnap = await getDocs(
+      collection(firestore, "users", uid, "playlists", existingId, "tracks")
+    );
+    for (const d of existingTracksSnap.docs) {
+      existingTrackIds.add(d.id);
+    }
+  } else {
+    ops.push((b) =>
       b.set(doc(firestore, "users", uid, "playlists", targetId), {
         name: name.trim(),
         createdAt: now,
-      }),
-  ];
+      })
+    );
+  }
 
   tracks.forEach((t, idx) => {
+    if (existingTrackIds.has(t.id)) return;
+    existingTrackIds.add(t.id);
     const tRef = doc(firestore, "users", uid, "playlists", targetId, "tracks", t.id);
     ops.push((b) =>
       b.set(tRef, {
@@ -922,6 +932,10 @@ export async function upsertSeededCloudPlaylist(
       })
     );
   });
+
+  if (ops.length === 0) {
+    return targetId;
+  }
 
   for (let i = 0; i < ops.length; i += 450) {
     const batch = writeBatch(firestore);

@@ -1298,8 +1298,8 @@ export default function PulseApp() {
         if (!already) missingIds.push(id);
       }
       const likedMetaKey = user?.uid
-        ? `spotify_liked_12052026:${user.uid}`
-        : "spotify_liked_12052026";
+        ? `spotify_liked_12052026_v2:${user.uid}`
+        : "spotify_liked_12052026_v2";
       const likedAlready = await db.syncMeta
         .get(likedMetaKey)
         .catch(() => undefined);
@@ -1342,7 +1342,7 @@ export default function PulseApp() {
           if (likedData?.tracks?.length > 0) {
             resolvedLists.push({
               id: likedData.playlistKey,
-              playlistKey: likedData.playlistKey,
+              playlistKey: "spotify_liked_12052026_v2",
               title: likedData.title,
               tracks: likedData.tracks,
             });
@@ -1356,9 +1356,13 @@ export default function PulseApp() {
         for (const pl of resolvedLists) {
           if (cancelled || pl.tracks.length === 0) continue;
           const metaKey = `${pl.playlistKey}:${user.uid}`;
+          const cloudKey =
+            pl.playlistKey === "spotify_liked_12052026_v2"
+              ? "spotify_liked_12052026"
+              : pl.playlistKey;
           await upsertSeededCloudPlaylist(
             user.uid,
-            pl.playlistKey,
+            cloudKey,
             pl.title,
             pl.tracks
           );
@@ -1368,22 +1372,39 @@ export default function PulseApp() {
         }
       } else {
         const existingLocal = await db.playlists.toArray().catch(() => []);
-        const existingNames = new Set(
-          existingLocal.map((p) => p.name.trim().toLowerCase())
+        const existingByName = new Map(
+          existingLocal
+            .filter((p) => p.id != null)
+            .map((p) => [p.name.trim().toLowerCase(), Number(p.id)])
         );
         for (const pl of resolvedLists) {
           if (cancelled || pl.tracks.length === 0) continue;
           const metaKey = pl.playlistKey;
-          if (!existingNames.has(pl.title.trim().toLowerCase())) {
-            const localId = Number(
+          const existingLocalId = existingByName.get(
+            pl.title.trim().toLowerCase()
+          );
+          const localId =
+            existingLocalId ??
+            Number(
               await db.playlists.add({
                 name: pl.title,
                 createdAt: Date.now(),
               })
             );
+          const existingTracks = existingLocalId
+            ? await db.playlistTracks
+                .where("playlistId")
+                .equals(localId)
+                .toArray()
+            : [];
+          const existingTrackIds = new Set(existingTracks.map((t) => t.id));
+          const missingTracks = pl.tracks.filter(
+            (t) => !existingTrackIds.has(t.id)
+          );
+          if (missingTracks.length > 0) {
             const now = Date.now();
             await db.playlistTracks.bulkAdd(
-              pl.tracks.map((t, i) => ({
+              missingTracks.map((t, i) => ({
                 playlistId: localId,
                 id: t.id,
                 source: t.source,
@@ -1393,7 +1414,7 @@ export default function PulseApp() {
                 image: t.image,
                 duration: t.duration,
                 addedAt: now + i,
-                order: i,
+                order: existingTracks.length + i,
               }))
             );
           }
