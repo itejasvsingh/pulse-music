@@ -65,9 +65,19 @@ export const TrackRow = memo(function TrackRow({
   onRemove,
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
-  const artworkSrc = useOfflineArtworkUrl(track.id, track.image, isDownloaded);
-  const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+  const rawArtworkSrc = useOfflineArtworkUrl(track.id, track.image, isDownloaded);
+  const youtubeFallbackSrc =
+    track.source === "youtube" && track.id
+      ? `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`
+      : "";
+  const artworkSrc =
+    rawArtworkSrc && !failedSrcs.includes(rawArtworkSrc)
+      ? rawArtworkSrc
+      : youtubeFallbackSrc && !failedSrcs.includes(youtubeFallbackSrc)
+        ? youtubeFallbackSrc
+        : "";
+  const showArtwork = Boolean(artworkSrc);
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
 
@@ -92,7 +102,11 @@ export const TrackRow = memo(function TrackRow({
             <img
               src={artworkSrc}
               alt={track.title}
-              onError={() => setImgErrorSrc(artworkSrc)}
+              onError={() =>
+                setFailedSrcs((prev) =>
+                  prev.includes(artworkSrc) ? prev : [...prev, artworkSrc]
+                )
+              }
               className="h-full w-full object-cover"
               loading="lazy"
             />
@@ -305,6 +319,45 @@ export const TrackRow = memo(function TrackRow({
                     Add to queue
                   </button>
                 )}
+                {onMoveUp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMoveUp();
+                      setMenuOpen(false);
+                    }}
+                    className="flex sm:hidden w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                    Move up
+                  </button>
+                )}
+                {onMoveDown && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMoveDown();
+                      setMenuOpen(false);
+                    }}
+                    className="flex sm:hidden w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                    Move down
+                  </button>
+                )}
+                {onRemove && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRemove(track);
+                      setMenuOpen(false);
+                    }}
+                    className="flex sm:hidden w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -315,7 +368,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             onClick={onMoveUp}
             aria-label="Move track up"
-            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
+            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </button>
@@ -326,7 +379,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             onClick={onMoveDown}
             aria-label="Move track down"
-            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
+            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
           >
             <ArrowDown className="h-3.5 w-3.5" />
           </button>
@@ -337,7 +390,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             onClick={() => onRemove(track)}
             aria-label="Remove"
-            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
+            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
           >
             <Trash2 className="h-4 w-4" />
           </button>
