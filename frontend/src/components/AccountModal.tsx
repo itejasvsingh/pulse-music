@@ -127,6 +127,7 @@ export function AccountModal({
       setPin("");
       onClose();
     } catch (err) {
+      console.error("[AccountModal] Auth error:", err);
       setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
@@ -146,6 +147,7 @@ export function AccountModal({
       await resetPasswordEmail(trimmed);
       setInfo(`Password reset email sent to ${trimmed}. Check your inbox.`);
     } catch (err) {
+      console.error("[AccountModal] Auth error:", err);
       setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
@@ -180,6 +182,7 @@ export function AccountModal({
       setNewPassword("");
       setInfo("Account details updated.");
     } catch (err) {
+      console.error("[AccountModal] Auth error:", err);
       setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
