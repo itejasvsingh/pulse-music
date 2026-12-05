@@ -710,7 +710,7 @@ export function NowPlayingSheet({
                 type="button"
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? "Pause" : "Play"}
-                className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-lg transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
+                className="pulse-accent-btn flex h-16 w-16 items-center justify-center rounded-full transition active:scale-95"
               >
                 {isPlaying ? (
                   <Pause className="h-7 w-7 fill-current" />

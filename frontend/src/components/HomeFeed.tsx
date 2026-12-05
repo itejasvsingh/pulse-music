@@ -200,9 +200,9 @@ export function HomeFeed({
           <button
             type="button"
             onClick={() => handleSelectGenre(null)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
               selectedGenreId === null
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                ? "pulse-accent-btn"
                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
             }`}
           >
@@ -213,9 +213,9 @@ export function HomeFeed({
               key={g.id}
               type="button"
               onClick={() => handleSelectGenre(g.id)}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                 selectedGenreId === g.id
-                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                  ? "pulse-accent-btn"
                   : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
               }`}
             >
@@ -238,7 +238,7 @@ export function HomeFeed({
                 <button
                   type="button"
                   onClick={() => onPlayAll(genreTracks, false)}
-                  className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900"
+                  className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95"
                 >
                   <Play className="h-3 w-3 fill-current" />
                   Play all

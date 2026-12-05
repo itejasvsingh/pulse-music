@@ -117,7 +117,7 @@ export function PlaylistsTab({
                 <button
                   type="button"
                   onClick={() => onPlayAll(selectedPlaylistTracks, 0)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
+                  className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   Play All
@@ -240,7 +240,7 @@ export function PlaylistsTab({
             <button
               type="submit"
               disabled={!newPlaylistName.trim()}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
+              className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-2xl px-4 py-2.5 text-sm font-medium transition disabled:opacity-40"
             >
               <Plus className="h-4 w-4" />
               New

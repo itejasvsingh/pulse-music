@@ -72,7 +72,7 @@ export const TrackRow = memo(function TrackRow({
     <div
       className={`relative group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
         isActive
-          ? "bg-zinc-100 dark:bg-zinc-800/90 ring-1 ring-zinc-200 dark:ring-zinc-700"
+          ? "bg-[var(--accent-soft)] ring-1 ring-pink-500/25"
           : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
       }`}
     >
@@ -98,11 +98,11 @@ export const TrackRow = memo(function TrackRow({
             </div>
           )}
           {isActive && isPlaying && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+            <div className="absolute inset-0 flex items-center justify-center bg-black/35">
               <div className="flex items-end gap-0.5 h-3.5">
-                <span className="w-0.5 bg-white animate-pulse h-3" />
+                <span className="w-0.5 bg-[var(--accent-primary)] animate-pulse h-3" />
                 <span className="w-0.5 bg-white animate-pulse h-2" />
-                <span className="w-0.5 bg-white animate-pulse h-3.5" />
+                <span className="w-0.5 bg-[var(--accent-secondary)] animate-pulse h-3.5" />
               </div>
             </div>
           )}

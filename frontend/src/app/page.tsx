@@ -1837,7 +1837,7 @@ export default function PulseApp() {
       <audio ref={preloadAudioRef} playsInline preload="auto" className="hidden" />
 
       {/* Top App Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-100 dark:border-zinc-800 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-30 border-b border-zinc-200/70 dark:border-zinc-800/80 bg-[var(--surface-elevated)] backdrop-blur-xl pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5">
             <Image
@@ -1845,9 +1845,9 @@ export default function PulseApp() {
               alt="Pulse"
               width={32}
               height={32}
-              className="h-8 w-8 rounded-xl object-cover"
+              className="h-8 w-8 rounded-xl object-cover shadow-sm ring-1 ring-pink-500/20"
             />
-            <span className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
+            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-950 via-zinc-800 to-pink-600 dark:from-white dark:via-zinc-100 dark:to-pink-400 bg-clip-text text-transparent">
               Pulse
             </span>
           </div>
@@ -2091,6 +2091,8 @@ export default function PulseApp() {
           track={currentTrack}
           isPlaying={isPlaying}
           isLoadingTrack={isLoadingTrack}
+          currentTime={currentTime}
+          duration={duration}
           onOpenNowPlaying={() => setNowPlayingOpen(true)}
           onTogglePlay={handleTogglePlay}
           onNext={handleNext}

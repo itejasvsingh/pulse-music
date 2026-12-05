@@ -52,10 +52,20 @@ input[type="range"].pulse-slider::-webkit-slider-thumb {
   height: 14px;
   width: 14px;
   border-radius: 9999px;
-  background: #18181b;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  background: var(--accent-gradient);
+  box-shadow: 0 2px 8px rgba(219, 39, 119, 0.35);
 }
 
 html.dark input[type="range"].pulse-slider::-webkit-slider-thumb {
-  background: #fafafa;
+  background: var(--accent-gradient);
+}
+
+.pulse-accent-btn {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(219, 39, 119, 0.26);
+}
+
+.pulse-accent-btn:hover {
+  filter: brightness(1.06);
 }
