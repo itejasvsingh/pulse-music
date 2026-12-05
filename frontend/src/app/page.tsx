@@ -60,6 +60,7 @@ import {
 import { formatBytes } from "@/lib/format";
 import {
   downloadTrackForOffline,
+  fetchYouTubeRapidApiStreamUrl,
   prefetchStreamUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
@@ -191,6 +192,7 @@ export default function PulseApp() {
   });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
+  const rapidApiRetriedRef = useRef<Set<string>>(new Set());
 
   // Live IndexedDB queries
   const likedRecords = useLiveQuery(
@@ -815,6 +817,28 @@ export default function PulseApp() {
       const active = currentTrackRef.current;
       if (!active) return;
       if (active.source === "youtube") {
+        if (!rapidApiRetriedRef.current.has(active.id)) {
+          rapidApiRetriedRef.current.add(active.id);
+          void fetchYouTubeRapidApiStreamUrl(active, "160kbps").then((rapidUrl) => {
+            if (rapidUrl && currentTrackRef.current?.id === active.id) {
+              audio.src = rapidUrl;
+              audio.load();
+              void audio.play().catch(() => {
+                setYtEmbedTrack(active);
+                setIsPlaying(true);
+              });
+              return;
+            }
+            const code = audio.error?.code;
+            showToast(
+              `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
+            );
+            audio.pause();
+            setYtEmbedTrack(active);
+            setIsPlaying(true);
+          });
+          return;
+        }
         const code = audio.error?.code;
         showToast(
           `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`

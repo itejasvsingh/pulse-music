@@ -1,10 +1,14 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
+import ipaddress
+import json
 import os
 import re
 import resource
+import socket
 import subprocess
 import sys
 import threading
@@ -12,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 import yt_dlp
@@ -1232,3 +1237,150 @@ async def get_radio(video_id: str) -> Dict[str, Any]:
         return {"video_id": video_id, "tracks": tracks}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Radio lookup failed: {exc}") from exc
+
+
+def verify_relay_auth(
+    url: str,
+    exp: int,
+    sig: str,
+    b64headers: Optional[str] = None,
+) -> None:
+    if int(time.time()) > exp:
+        raise HTTPException(status_code=401, detail="Relay URL expired")
+    msg = f"relay:{url}:{exp}:{b64headers}" if b64headers else f"relay:{url}:{exp}"
+    expected = hmac.new(
+        PULSE_API_SECRET.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(expected, sig.strip().lower()):
+        raise HTTPException(status_code=401, detail="Invalid relay signature")
+
+
+def _check_ip_safe(ip_str: str) -> None:
+    ip_obj = ipaddress.ip_address(ip_str)
+    if (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        raise HTTPException(status_code=400, detail=f"Blocked IP range: {ip_str}")
+
+
+def _validate_relay_url_sync(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Relay URL must use HTTPS")
+
+    hostname = parsed.hostname.strip().lower()
+    if hostname in ("localhost", "ip6-localhost") or hostname.endswith(".localhost") or hostname.endswith(".local"):
+        raise HTTPException(status_code=400, detail="Blocked local hostname")
+
+    # If hostname is an IP literal, validate it directly before DNS lookup
+    try:
+        _check_ip_safe(hostname)
+        return
+    except ValueError:
+        pass
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=400, detail=f"Could not resolve hostname: {exc}") from exc
+
+    if not addr_infos:
+        raise HTTPException(status_code=400, detail="Hostname resolved to no addresses")
+
+    for info in addr_infos:
+        sockaddr = info[4]
+        if sockaddr and isinstance(sockaddr[0], str):
+            _check_ip_safe(sockaddr[0])
+
+
+def _decode_b64_headers(b64headers: Optional[str]) -> Dict[str, str]:
+    if not b64headers:
+        return {}
+    try:
+        padded = b64headers + "=" * (-len(b64headers) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return {}
+        blocked = {"host", "content-length", "connection", "transfer-encoding"}
+        return {
+            str(k): str(v)
+            for k, v in data.items()
+            if isinstance(k, str) and isinstance(v, str) and k.lower() not in blocked
+        }
+    except Exception:
+        return {}
+
+
+@app.get("/api/relay")
+async def relay_audio(
+    request: Request,
+    url: str = Query(..., min_length=8),
+    exp: int = Query(...),
+    sig: str = Query(..., min_length=16),
+    b64headers: Optional[str] = Query(default=None),
+):
+    verify_relay_auth(url=url, exp=exp, sig=sig, b64headers=b64headers)
+    await asyncio.to_thread(_validate_relay_url_sync, url)
+
+    upstream_headers = _decode_b64_headers(b64headers)
+    range_header = request.headers.get("range")
+    if range_header:
+        upstream_headers["Range"] = range_header
+
+    client = get_http_client()
+    req = client.build_request("GET", url, headers=upstream_headers)
+    try:
+        upstream = await client.send(
+            req,
+            stream=True,
+            timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Relay upstream fetch failed: {exc}"},
+        )
+
+    if upstream.status_code not in (200, 206):
+        status = upstream.status_code
+        await upstream.aclose()
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Relay upstream returned HTTP {status}"},
+        )
+
+    ct = (upstream.headers.get("content-type") or "audio/mpeg").lower()
+    if ct.startswith("text/html") or ct.startswith("application/json"):
+        await upstream.aclose()
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Relay upstream returned non-audio content-type: {ct}"},
+        )
+
+    resp_headers: Dict[str, str] = {
+        "Accept-Ranges": upstream.headers.get("accept-ranges", "bytes"),
+        "Content-Type": upstream.headers.get("content-type", "audio/mpeg"),
+        "X-Pulse-Source": "rapidapi-relay",
+    }
+    for key in ("content-length", "content-range", "cache-control", "content-disposition"):
+        if key in upstream.headers:
+            resp_headers[key] = upstream.headers[key]
+
+    async def stream_body():
+        try:
+            async for chunk in upstream.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream.aclose()
+
+    return StreamingResponse(
+        stream_body(),
+        status_code=upstream.status_code,
+        headers=resp_headers,
+    )

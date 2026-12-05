@@ -232,6 +232,90 @@ class PulseBackendTests(unittest.TestCase):
         self.assertIsInstance(body["rssMb"], float)
         self.assertEqual(body["attempts"], mock_attempts)
 
+    def test_relay_valid_hmac_and_cors_headers(self) -> None:
+        target_url = "https://cdn.example.com/track.mp3"
+        exp = int(time.time()) + 300
+        sig = hmac.new(
+            os.environ["PULSE_API_SECRET"].encode("utf-8"),
+            f"relay:{target_url}:{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        fake_upstream = MagicMock()
+        fake_upstream.status_code = 200
+        fake_upstream.headers = {
+            "content-type": "audio/mpeg",
+            "content-length": "8",
+            "accept-ranges": "bytes",
+        }
+
+        async def iter_bytes(chunk_size: int = 65536):
+            yield b"MP3BYTES"
+
+        fake_upstream.aiter_bytes = iter_bytes
+        fake_upstream.aclose = AsyncMock()
+
+        mock_client = MagicMock()
+        mock_client.build_request.return_value = MagicMock()
+        mock_client.send = AsyncMock(return_value=fake_upstream)
+
+        with patch(
+            "main.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 0))],
+        ), patch("main.get_http_client", return_value=mock_client):
+            res = self.client.get(
+                "/api/relay",
+                params={"url": target_url, "exp": exp, "sig": sig},
+                headers={"Origin": "https://pulse-music.vercel.app"},
+            )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.content, b"MP3BYTES")
+        self.assertEqual(res.headers.get("content-type"), "audio/mpeg")
+        self.assertEqual(res.headers.get("x-pulse-source"), "rapidapi-relay")
+        expose = res.headers.get("access-control-expose-headers", "")
+        self.assertIn("Content-Length", expose)
+        self.assertIn("X-Pulse-Source", expose)
+
+    def test_relay_rejects_invalid_and_expired_signatures(self) -> None:
+        target_url = "https://cdn.example.com/track.mp3"
+        expired_exp = int(time.time()) - 30
+        expired_sig = hmac.new(
+            os.environ["PULSE_API_SECRET"].encode("utf-8"),
+            f"relay:{target_url}:{expired_exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        res_exp = self.client.get(
+            "/api/relay",
+            params={"url": target_url, "exp": expired_exp, "sig": expired_sig},
+        )
+        self.assertEqual(res_exp.status_code, 401)
+
+        res_bad = self.client.get(
+            "/api/relay",
+            params={"url": target_url, "exp": int(time.time()) + 300, "sig": "0" * 64},
+        )
+        self.assertEqual(res_bad.status_code, 401)
+
+    def test_relay_rejects_ssrf_private_and_metadata_ips(self) -> None:
+        for bad_url in (
+            "http://cdn.example.com/track.mp3",
+            "https://127.0.0.1/secret",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.5/internal.mp3",
+        ):
+            exp = int(time.time()) + 300
+            sig = hmac.new(
+                os.environ["PULSE_API_SECRET"].encode("utf-8"),
+                f"relay:{bad_url}:{exp}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            res = self.client.get(
+                "/api/relay",
+                params={"url": bad_url, "exp": exp, "sig": sig},
+            )
+            self.assertEqual(res.status_code, 400, f"Expected 400 for {bad_url}")
+
 
 if __name__ == "__main__":
     unittest.main()

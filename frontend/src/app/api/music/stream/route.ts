@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSaavnStream } from "@/lib/music-providers";
+import {
+  isRapidApiConfigured,
+  resolveViaRapidApi,
+} from "@/lib/yt-downloader-api";
 
 export const maxDuration = 60;
 
@@ -35,6 +39,32 @@ function setCached(key: string, url: string, source: string) {
   });
 }
 
+function signRenderRelayUrl(
+  backendUrl: string,
+  secret: string,
+  targetUrl: string,
+  headers?: Record<string, string>
+): string {
+  const exp = Math.floor(Date.now() / 1000) + 600; // 10 minutes
+  const b64headers =
+    headers && Object.keys(headers).length > 0
+      ? Buffer.from(JSON.stringify(headers), "utf8").toString("base64url")
+      : "";
+  const msg = b64headers
+    ? `relay:${targetUrl}:${exp}:${b64headers}`
+    : `relay:${targetUrl}:${exp}`;
+  const sig = crypto.createHmac("sha256", secret).update(msg).digest("hex");
+
+  const relay = new URL(`${backendUrl}/api/relay`);
+  relay.searchParams.set("url", targetUrl);
+  relay.searchParams.set("exp", String(exp));
+  relay.searchParams.set("sig", sig);
+  if (b64headers) {
+    relay.searchParams.set("b64headers", b64headers);
+  }
+  return relay.toString();
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id")?.trim() ?? "";
@@ -42,20 +72,53 @@ export async function GET(request: NextRequest) {
   const quality =
     searchParams.get("quality") === "320kbps" ? "320kbps" : "160kbps";
   const mode = searchParams.get("mode") === "download" ? "download" : "stream";
+  const provider = searchParams.get("provider")?.trim() ?? "";
 
   if (!id) {
     return NextResponse.json({ error: "Missing 'id'" }, { status: 400 });
   }
 
-  // Strict YouTube-only signed direct URL for Render middleman (zero Vercel proxy hop)
   if (source === "youtube") {
     const backendUrl = process.env.YTDLP_BACKEND_URL?.trim().replace(/\/+$/, "");
     const secret = process.env.PULSE_API_SECRET?.trim() ?? "";
+    const rapidConfigured = isRapidApiConfigured();
+    let rapidWarning: string | undefined;
+
+    if ((mode === "download" || provider === "rapidapi") && rapidConfigured) {
+      try {
+        const resolved = await resolveViaRapidApi(id);
+        if (resolved?.url) {
+          const finalUrl =
+            backendUrl && secret
+              ? signRenderRelayUrl(
+                  backendUrl,
+                  secret,
+                  resolved.url,
+                  resolved.headers
+                )
+              : resolved.url;
+          return NextResponse.json({
+            id,
+            source: "rapidapi",
+            mode,
+            url: finalUrl,
+            directUrl: resolved.url,
+            mimeType: resolved.mimeType,
+            rapidApiConfigured: true,
+          });
+        }
+      } catch (err) {
+        rapidWarning =
+          err instanceof Error ? err.message : "RapidAPI resolution failed";
+      }
+    }
 
     if (!backendUrl || !secret) {
       return NextResponse.json(
         {
-          error: !backendUrl
+          error: rapidWarning
+            ? `${rapidWarning}; and YouTube backend is not configured`
+            : !backendUrl
             ? "YouTube backend is not configured (missing YTDLP_BACKEND_URL)"
             : "YouTube backend secret is not configured (missing PULSE_API_SECRET)",
         },
@@ -75,6 +138,8 @@ export async function GET(request: NextRequest) {
       source: "youtube",
       mode,
       url: signedUrl,
+      rapidApiConfigured: rapidConfigured,
+      ...(rapidWarning ? { warning: rapidWarning } : {}),
     });
   }
 

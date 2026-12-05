@@ -28,8 +28,13 @@ npm run dev
    - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
    - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
    - `NEXT_PUBLIC_FIREBASE_APP_ID`
-   - `YTDLP_BACKEND_URL` (optional; without it YouTube uses Piped and then strict Saavn matching; with it you get more reliable playback and downloads)
-   - `PULSE_API_SECRET` (required only if `YTDLP_BACKEND_URL` is set; must match backend `PULSE_API_SECRET`)
+   - `YTDLP_BACKEND_URL` (optional; Render FastAPI `yt-dlp` + `bgutil` PO token backend URL)
+   - `PULSE_API_SECRET` (required if `YTDLP_BACKEND_URL` is set; must match backend `PULSE_API_SECRET`)
+   - `RAPIDAPI_KEY` (optional; enables third-party RapidAPI YouTube audio downloader for offline downloads and streaming fallback, relayed via Render `/api/relay`)
+   - `RAPIDAPI_YT_HOST` (optional; e.g. `youtube-mp36.p.rapidapi.com` or `youtube-mp310.p.rapidapi.com`)
+   - `RAPIDAPI_YT_ENDPOINT` (optional; full endpoint URL or path, e.g. `https://youtube-mp310.p.rapidapi.com/download/mp3` or `/dl`)
+   - `RAPIDAPI_YT_METHOD` (optional; `GET` default, or `POST`)
+   - `RAPIDAPI_YT_PARAM` (optional; query/body param name, `url` default, or `id` if the provider expects raw 11-char video ID)
 
 ## Optional YouTube Backend Hosting
 

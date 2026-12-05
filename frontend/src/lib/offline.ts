@@ -113,6 +113,26 @@ async function fetchStreamUrlCached(
   }
 }
 
+export async function fetchYouTubeRapidApiStreamUrl(
+  track: Track,
+  quality: SaavnQuality
+): Promise<string | null> {
+  if (track.source !== "youtube") return null;
+  try {
+    const res = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=stream&provider=rapidapi&sign=1`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { url?: string; source?: string };
+    if (data.source === "rapidapi" && data.url) {
+      return data.url;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function prefetchStreamUrl(
   track: Track,
   quality: SaavnQuality = "160kbps"
@@ -185,12 +205,13 @@ export async function downloadTrackForOffline(
 
   let audioRes: Response;
   let cleanupTimeout: (() => void) | null = null;
+  let fallbackMimeType: string | undefined;
   const dlStart = performance.now();
   const elapsedMs = () => Math.round(performance.now() - dlStart);
   let lastLoggedPct = -25;
 
   if (track.source === "youtube") {
-    onStatus?.("Preparing on server...");
+    onStatus?.("Preparing download...");
     console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
     const signRes = await fetch(
       `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1`,
@@ -206,7 +227,16 @@ export async function downloadTrackForOffline(
       console.error(`[Pulse Download] stage=error phase=signing ms=${elapsedMs()} ${msg}`);
       throw new Error(msg);
     }
-    const signJson = (await signRes.json()) as { url?: string };
+    const signJson = (await signRes.json()) as {
+      url?: string;
+      source?: string;
+      mimeType?: string;
+      warning?: string;
+    };
+    if (signJson.warning) {
+      console.warn(`[Pulse Download] rapidapi fallback warning: ${signJson.warning}`);
+    }
+    fallbackMimeType = signJson.mimeType;
     if (!signJson.url) {
       throw new Error("Signed YouTube download URL was empty");
     }
@@ -328,13 +358,18 @@ export async function downloadTrackForOffline(
   }
 
   const contentLength = Number(audioRes.headers.get("content-length")) || 0;
-  const contentType = (audioRes.headers.get("content-type") || "audio/mp4").toLowerCase();
+  const rawContentType = (audioRes.headers.get("content-type") || "").toLowerCase();
+  const contentType =
+    rawContentType && rawContentType !== "application/octet-stream"
+      ? rawContentType
+      : fallbackMimeType || "audio/mp4";
   if (
-    !contentType.startsWith("audio/") &&
-    !contentType.startsWith("application/octet-stream")
+    !rawContentType.startsWith("audio/") &&
+    !rawContentType.startsWith("application/octet-stream") &&
+    rawContentType !== ""
   ) {
     cleanupTimeout?.();
-    throw new Error(`Invalid audio response type: ${contentType}`);
+    throw new Error(`Invalid audio response type: ${rawContentType}`);
   }
 
   let audioBlob: Blob;
