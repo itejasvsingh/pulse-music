@@ -272,6 +272,55 @@ export function prefetchStreamUrl(
 /**
  * Offline-first audio resolver: checks IndexedDB before touching the network.
  */
+const STREAM_CACHE_MAX_TRACKS = 50;
+const STREAM_CACHE_MAX_BYTES = 250 * 1024 * 1024; // 250 MB
+const streamCacheInflight = new Set<string>();
+
+async function cacheStreamInBackground(
+  trackId: string,
+  url: string
+): Promise<void> {
+  if (!url || streamCacheInflight.has(trackId)) return;
+  streamCacheInflight.add(trackId);
+  try {
+    const existing = await db.streamCache.get(trackId);
+    if (existing) return;
+
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const blob = await res.blob();
+    if (!blob || blob.size < 1024) return;
+
+    await db.streamCache.put({
+      trackId,
+      audioBlob: blob,
+      mimeType: blob.type || "audio/mp4",
+      sizeBytes: blob.size,
+      lastPlayedAt: Date.now(),
+    });
+
+    const all = await db.streamCache.orderBy("lastPlayedAt").toArray();
+    let totalBytes = all.reduce((sum, r) => sum + (r.sizeBytes || 0), 0);
+    let count = all.length;
+    const toDelete: string[] = [];
+    for (const item of all) {
+      if (count <= STREAM_CACHE_MAX_TRACKS && totalBytes <= STREAM_CACHE_MAX_BYTES) {
+        break;
+      }
+      toDelete.push(item.trackId);
+      count -= 1;
+      totalBytes -= item.sizeBytes || 0;
+    }
+    if (toDelete.length > 0) {
+      await db.streamCache.bulkDelete(toDelete);
+    }
+  } catch {
+    // Best-effort rolling cache; never fail playback
+  } finally {
+    streamCacheInflight.delete(trackId);
+  }
+}
+
 export async function resolvePlayableAudio(
   track: Track,
   quality: SaavnQuality = "160kbps"
@@ -294,7 +343,26 @@ export async function resolvePlayableAudio(
     };
   }
 
+  const cachedStream = await db.streamCache.get(track.id);
+  if (cachedStream?.audioBlob) {
+    void db.streamCache
+      .update(track.id, { lastPlayedAt: Date.now() })
+      .catch(() => {});
+    const audioUrl = URL.createObjectURL(cachedStream.audioBlob);
+    return {
+      url: audioUrl,
+      streamSource: "offline",
+      isOffline: false,
+      cleanup: () => {
+        URL.revokeObjectURL(audioUrl);
+      },
+    };
+  }
+
   const entry = await fetchStreamEntryCached(track, quality);
+  if (track.source === "youtube" && entry.url) {
+    void cacheStreamInBackground(track.id, entry.url);
+  }
   return {
     url: entry.url,
     fallbackUrl: entry.fallbackUrl,

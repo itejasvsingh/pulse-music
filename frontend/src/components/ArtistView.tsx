@@ -53,6 +53,7 @@ export function ArtistView({
   const [artist, setArtist] = useState<DiscoverArtist | null>(null);
   const [topTracks, setTopTracks] = useState<Track[]>([]);
   const [albums, setAlbums] = useState<DiscoverAlbum[]>([]);
+  const [singles, setSingles] = useState<DiscoverAlbum[]>([]);
   const [relatedArtists, setRelatedArtists] = useState<DiscoverArtist[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +67,7 @@ export function ArtistView({
           artist: DiscoverArtist;
           topTracks: Track[];
           albums: DiscoverAlbum[];
+          singles?: DiscoverAlbum[];
           relatedArtists: DiscoverArtist[];
         };
       })
@@ -74,6 +76,7 @@ export function ArtistView({
         setArtist(data.artist);
         setTopTracks(data.topTracks ?? []);
         setAlbums(data.albums ?? []);
+        setSingles(data.singles ?? []);
         setRelatedArtists(data.relatedArtists ?? []);
       })
       .catch((err) => {
@@ -206,6 +209,48 @@ export function ArtistView({
               </h3>
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {albums.map((alb) => (
+                  <button
+                    key={alb.id}
+                    type="button"
+                    onClick={() => onSelectAlbum(alb.id)}
+                    className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                  >
+                    <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 shadow-xs">
+                      {alb.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={alb.image}
+                          alt={alb.title}
+                          className="h-full w-full object-cover transition group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                          <Disc3 className="h-8 w-8" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      {alb.title}
+                    </p>
+                    {alb.year && (
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {alb.year}
+                      </p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Clickable Singles & EPs */}
+          {singles.length > 0 && (
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                Singles &amp; EPs
+              </h3>
+              <div className="flex gap-3 overflow-x-auto pb-2">
+                {singles.map((alb) => (
                   <button
                     key={alb.id}
                     type="button"

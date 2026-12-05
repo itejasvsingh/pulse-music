@@ -73,6 +73,7 @@ export interface DiscoverArtist {
 
 export interface DiscoverCategory {
   id: string;
+  params?: string;
   name: string;
 }
 

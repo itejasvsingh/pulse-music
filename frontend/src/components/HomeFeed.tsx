@@ -64,6 +64,9 @@ export function HomeFeed({
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
     null
   );
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState<string | null>(
+    null
+  );
   const [categoryTracks, setCategoryTracks] = useState<Track[]>([]);
   const [categoryAlbums, setCategoryAlbums] = useState<DiscoverAlbum[]>([]);
   const [categoryPlaylists, setCategoryPlaylists] = useState<
@@ -75,7 +78,7 @@ export function HomeFeed({
     let cancelled = false;
 
     async function load() {
-      const cached = await db.homeCache.get("home-v2").catch(() => undefined);
+      const cached = await db.homeCache.get("home-v3").catch(() => undefined);
       if (!cancelled && cached?.data) {
         setFeed(cached.data as DiscoverHomeFeed);
         setLoading(false);
@@ -89,7 +92,7 @@ export function HomeFeed({
         setFeed(data);
         setOfflineFallback(Boolean(data.stale));
         await db.homeCache
-          .put({ key: "home-v2", data, updatedAt: Date.now() })
+          .put({ key: "home-v3", data, updatedAt: Date.now() })
           .catch(() => {});
       } catch {
         if (!cancelled && cached?.data) {
@@ -106,8 +109,14 @@ export function HomeFeed({
     };
   }, []);
 
-  const handleSelectCategory = async (categoryId: string | null) => {
+  const handleSelectCategory = async (
+    categoryId: string | null,
+    params?: string
+  ) => {
     setSelectedCategoryId(categoryId);
+    setSelectedCategoryKey(
+      categoryId ? `${categoryId}:${params ?? ""}` : null
+    );
     if (!categoryId) {
       setCategoryTracks([]);
       setCategoryAlbums([]);
@@ -116,9 +125,9 @@ export function HomeFeed({
     }
     setCategoryLoading(true);
     try {
-      const res = await fetch(
-        `/api/home/genre?id=${encodeURIComponent(categoryId)}`
-      );
+      const qs = new URLSearchParams({ id: categoryId });
+      if (params) qs.set("params", params);
+      const res = await fetch(`/api/home/genre?${qs.toString()}`);
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as {
         tracks?: Track[];
@@ -246,20 +255,23 @@ export function HomeFeed({
           >
             All
           </button>
-          {feed.categories.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => handleSelectCategory(c.id)}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                selectedCategoryId === c.id
-                  ? "pulse-accent-btn"
-                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-              }`}
-            >
-              {c.name}
-            </button>
-          ))}
+          {feed.categories.map((c) => {
+            const cKey = `${c.id}:${c.params ?? ""}`;
+            return (
+              <button
+                key={cKey}
+                type="button"
+                onClick={() => handleSelectCategory(c.id, c.params)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  selectedCategoryKey === cKey
+                    ? "pulse-accent-btn"
+                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                }`}
+              >
+                {c.name}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -268,8 +280,9 @@ export function HomeFeed({
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {feed.categories.find((c) => c.id === selectedCategoryId)?.name ||
-                "Category"}{" "}
+              {feed.categories.find(
+                (c) => `${c.id}:${c.params ?? ""}` === selectedCategoryKey
+              )?.name || "Category"}{" "}
               Hits
             </h2>
             {categoryTracks.length > 0 && (

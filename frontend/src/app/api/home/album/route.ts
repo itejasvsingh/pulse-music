@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDiscoverAlbum } from "@/lib/discover";
+import { getDiscoverAlbum } from "@/lib/ytmusic-discover";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -9,7 +9,11 @@ export async function GET(request: NextRequest) {
   }
   try {
     const data = await getDiscoverAlbum(id);
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: {
+        "Cache-Control": "public, s-maxage=900, stale-while-revalidate=43200",
+      },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to load album";

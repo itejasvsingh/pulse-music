@@ -106,6 +106,14 @@ export interface LyricsCacheRecord {
   updatedAt: number;
 }
 
+export interface StreamCacheRecord {
+  trackId: string;
+  audioBlob: Blob;
+  mimeType: string;
+  sizeBytes: number;
+  lastPlayedAt: number;
+}
+
 class PulseDatabase extends Dexie {
   likedTracks!: Table<LikedTrackRecord, string>;
   playlists!: Table<PlaylistRecord, number>;
@@ -118,6 +126,7 @@ class PulseDatabase extends Dexie {
   homeCache!: Table<HomeCacheRecord, string>;
   recentlyPlayed!: Table<RecentlyPlayedRecord, string>;
   lyricsCache!: Table<LyricsCacheRecord, string>;
+  streamCache!: Table<StreamCacheRecord, string>;
 
   constructor() {
     super("pulse_music_db");
@@ -207,6 +216,20 @@ class PulseDatabase extends Dexie {
             });
           });
       });
+    this.version(8).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      offlineMeta: "id, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
+      deezerResolved: "deezerId, resolvedAt",
+      homeCache: "key, updatedAt",
+      recentlyPlayed: "id, playedAt",
+      lyricsCache: "trackId, updatedAt",
+      streamCache: "trackId, lastPlayedAt",
+    });
   }
 }
 
