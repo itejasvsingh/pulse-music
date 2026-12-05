@@ -1,17 +1,24 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   EmailAuthProvider,
+  getAdditionalUserInfo,
   getAuth,
   linkWithCredential,
   onAuthStateChanged,
+  RecaptchaVerifier,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
+  signInWithPhoneNumber,
   signOut,
   updateEmail,
   updatePassword,
+  type ConfirmationResult,
   type Auth,
   type User,
+  type UserCredential,
 } from "firebase/auth";
 import {
   collection,
@@ -20,7 +27,6 @@ import {
   getDoc,
   getDocs,
   initializeFirestore,
-  limit,
   onSnapshot,
   orderBy,
   persistentLocalCache,
@@ -28,7 +34,6 @@ import {
   query,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
@@ -52,6 +57,8 @@ export const isFirebaseConfigured = Boolean(
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedFirestore: Firestore | null = null;
+let phoneSignupConfirmation: ConfirmationResult | null = null;
+let phoneSignupRecaptcha: RecaptchaVerifier | null = null;
 
 function ensureFirebase(): { app: FirebaseApp; auth: Auth; firestore: Firestore } | null {
   if (typeof window === "undefined" || !isFirebaseConfigured) return null;
@@ -254,8 +261,14 @@ export async function signUpPinAccount(params: {
 
   const trimmedEmail = params.email?.trim().toLowerCase() || "";
   const phoneDigits = params.phoneNumber?.trim().replace(/\D/g, "") || "";
+  if (phoneDigits) {
+    throw new Error("Verify the phone number before creating this account.");
+  }
   const primaryIdentifier = trimmedEmail || params.phoneNumber?.trim() || "";
   const rawSecret = params.pin?.trim() || params.password || "";
+  if (params.pin && !/^\d{6}$/.test(params.pin.trim())) {
+    throw new Error("PIN must be exactly 6 digits.");
+  }
   const cred = await createUserWithEmailAndPassword(
     fb.auth,
     toFirebaseAuthEmail(primaryIdentifier),
@@ -266,6 +279,86 @@ export async function signUpPinAccount(params: {
     ...(phoneDigits ? { phoneNumber: phoneDigits } : {}),
   }).catch(() => {});
   return cred.user;
+}
+
+export async function sendPhoneSignupCode(phoneNumber: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  const normalizedPhone = phoneNumber.trim().replace(/[\s()-]/g, "");
+  if (!/^\+[1-9]\d{6,14}$/.test(normalizedPhone)) {
+    throw new Error("Enter a valid phone number with its country code.");
+  }
+
+  const container = document.getElementById("pulse-phone-recaptcha");
+  if (!container) throw new Error("Phone verification is unavailable.");
+  phoneSignupRecaptcha?.clear();
+  phoneSignupRecaptcha = new RecaptchaVerifier(fb.auth, container, {
+    size: "invisible",
+  });
+
+  try {
+    phoneSignupConfirmation = await signInWithPhoneNumber(
+      fb.auth,
+      normalizedPhone,
+      phoneSignupRecaptcha
+    );
+  } catch (error) {
+    phoneSignupRecaptcha.clear();
+    phoneSignupRecaptcha = null;
+    phoneSignupConfirmation = null;
+    throw error;
+  }
+}
+
+export async function completePhoneSignup(params: {
+  email?: string;
+  phoneNumber: string;
+  code: string;
+  pin?: string;
+  password?: string;
+}): Promise<User> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  if (!phoneSignupConfirmation) {
+    throw new Error("Request a phone verification code first.");
+  }
+
+  const trimmedEmail = params.email?.trim().toLowerCase() || "";
+  const phoneDigits = params.phoneNumber.trim().replace(/\D/g, "");
+  const normalizedPhone = params.phoneNumber.trim().replace(/[\s()-]/g, "");
+  if (!/^\+[1-9]\d{6,14}$/.test(normalizedPhone)) {
+    throw new Error("Enter a valid phone number with its country code.");
+  }
+  const rawSecret = params.pin?.trim() || params.password || "";
+  if (params.pin && !/^\d{6}$/.test(params.pin.trim())) {
+    throw new Error("PIN must be exactly 6 digits.");
+  }
+  const verified = await phoneSignupConfirmation.confirm(params.code.trim());
+  const isNewPhoneUser = getAdditionalUserInfo(verified)?.isNewUser ?? false;
+  phoneSignupConfirmation = null;
+  phoneSignupRecaptcha?.clear();
+  phoneSignupRecaptcha = null;
+  if (verified.user.phoneNumber !== normalizedPhone) {
+    await signOut(fb.auth);
+    throw new Error("Phone verification did not match the entered number.");
+  }
+  const credential = EmailAuthProvider.credential(
+    toFirebaseAuthEmail(trimmedEmail || normalizedPhone),
+    toFirebaseAuthPassword(rawSecret)
+  );
+  let linked: UserCredential;
+  try {
+    linked = await linkWithCredential(verified.user, credential);
+  } catch (error) {
+    if (isNewPhoneUser) await deleteUser(verified.user);
+    await signOut(fb.auth);
+    throw error;
+  }
+  await upsertUserProfile(linked.user.uid, {
+    ...(trimmedEmail ? { linkedEmail: trimmedEmail } : {}),
+    phoneNumber: phoneDigits,
+  }).catch(() => {});
+  return linked.user;
 }
 
 export async function signInPinAccount(params: {
@@ -313,52 +406,6 @@ export async function signInPinAccount(params: {
     }
   };
 
-  const findPhoneForLinkedEmail = async (
-    targetEmail: string
-  ): Promise<string | null> => {
-    try {
-      const lookupSnap = await getDoc(
-        doc(fb.firestore, "emailLookups", targetEmail)
-      );
-      if (lookupSnap.exists()) {
-        const phone = (lookupSnap.data() as { phoneNumber?: unknown }).phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-    } catch {
-      // Fall through to users query
-    }
-
-    try {
-      const usersRef = collection(fb.firestore, "users");
-      const linkedSnap = await getDocs(
-        query(usersRef, where("linkedEmail", "==", targetEmail), limit(1))
-      );
-      if (!linkedSnap.empty) {
-        const phone = (linkedSnap.docs[0].data() as { phoneNumber?: unknown })
-          .phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-
-      const emailSnap = await getDocs(
-        query(usersRef, where("email", "==", targetEmail), limit(1))
-      );
-      if (!emailSnap.empty) {
-        const phone = (emailSnap.docs[0].data() as { phoneNumber?: unknown })
-          .phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-    } catch {
-      // Ignore query errors; original auth error will be surfaced
-    }
-    return null;
-  };
-
   let user: User;
   try {
     user = await trySignInWithSecretVariants(email);
@@ -372,14 +419,26 @@ export async function signInPinAccount(params: {
       isEmailInput &&
       (code === "auth/invalid-credential" || code === "auth/user-not-found")
     ) {
-      const linkedPhone = await findPhoneForLinkedEmail(
-        trimmedIdentifier.toLowerCase()
-      );
-      if (linkedPhone) {
-        user = await trySignInWithSecretVariants(toFirebaseAuthEmail(linkedPhone));
-      } else {
-        throw err;
+      const response = await fetch("/api/auth/linked-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: trimmedIdentifier.toLowerCase(),
+          password,
+        }),
+      });
+      const result = (await response.json().catch(() => null)) as
+        | { token?: unknown; error?: unknown }
+        | null;
+      if (!response.ok || typeof result?.token !== "string") {
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "Linked-email sign-in is temporarily unavailable."
+        );
       }
+      const cred = await signInWithCustomToken(fb.auth, result.token);
+      user = cred.user;
     } else {
       throw err;
     }

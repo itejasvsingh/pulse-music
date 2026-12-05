@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   isAllowedRelayTarget,
-  RELAY_CORS_HEADERS,
 } from "@/lib/relay-allowlist";
 
 function getAudioContentType(upstream: Response, target: URL): string {
@@ -13,10 +12,6 @@ function getAudioContentType(upstream: Response, target: URL): string {
   return "audio/mp4";
 }
 
-export async function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: RELAY_CORS_HEADERS });
-}
-
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const targetUrl = searchParams.get("url")?.trim() ?? "";
@@ -24,7 +19,7 @@ export async function GET(request: NextRequest) {
   if (!targetUrl) {
     return NextResponse.json(
       { error: "Missing 'url' parameter" },
-      { status: 400, headers: RELAY_CORS_HEADERS }
+      { status: 400 }
     );
   }
 
@@ -34,14 +29,14 @@ export async function GET(request: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: "Invalid URL" },
-      { status: 400, headers: RELAY_CORS_HEADERS }
+      { status: 400 }
     );
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return NextResponse.json(
       { error: "Unsupported protocol" },
-      { status: 400, headers: RELAY_CORS_HEADERS }
+      { status: 400 }
     );
   }
 
@@ -49,7 +44,7 @@ export async function GET(request: NextRequest) {
   if (!isAllowedRelayTarget(parsed, backendUrl)) {
     return NextResponse.json(
       { error: "Host not allowed" },
-      { status: 403, headers: RELAY_CORS_HEADERS }
+      { status: 403 }
     );
   }
 
@@ -73,7 +68,7 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(25_000),
     });
 
-    const responseHeaders = new Headers(RELAY_CORS_HEADERS);
+    const responseHeaders = new Headers();
     const passthroughHeaders = [
       "content-length",
       "content-range",
@@ -95,7 +90,7 @@ export async function GET(request: NextRequest) {
       err instanceof Error ? err.message : "Audio relay request failed";
     return NextResponse.json(
       { error: message },
-      { status: 502, headers: RELAY_CORS_HEADERS }
+      { status: 502 }
     );
   }
 }

@@ -58,6 +58,54 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(res_ok.headers.get("x-pulse-mode"), "stream")
         self.assertEqual(res_ok.headers.get("x-pulse-source"), "cache")
 
+    def test_linked_email_login_returns_only_a_custom_token(self) -> None:
+        class FakeIdentityResponse:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"localId": "user-123"}
+
+        class FakeIdentityClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def post(self, _url, *, params, json):
+                self.request = {"params": params, "json": json}
+                return FakeIdentityResponse()
+
+        client = FakeIdentityClient()
+        with (
+            patch(
+                "main.get_linked_email_auth_target_sync",
+                return_value={
+                    "uid": "user-123",
+                    "authEmail": "phone_919876543210@phone.pulse.app",
+                },
+            ),
+            patch("main.httpx.AsyncClient", return_value=client),
+            patch("main.create_custom_token_sync", return_value="custom-token"),
+        ):
+            response = self.client.post(
+                "/api/auth/linked-email/login",
+                json={
+                    "email": "linked@example.com",
+                    "password": "pulse_123456",
+                    "apiKey": "public-firebase-api-key",
+                },
+                headers=self.headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"token": "custom-token"})
+        self.assertEqual(
+            client.request["json"]["email"],
+            "phone_919876543210@phone.pulse.app",
+        )
+
     def test_sequential_single_client_fallback_and_timeout(self) -> None:
         called_clients = []
 
@@ -407,25 +455,26 @@ class PulseBackendTests(unittest.TestCase):
             self.assertEqual(res.status_code, 400, f"Expected 400 for {bad_url}")
 
     def test_phone_pin_hashing_and_weak_pin_rejection(self) -> None:
-        hashed = phone_auth.hash_pin("8492")
+        hashed = phone_auth.hash_pin("849217")
         self.assertTrue(hashed.startswith("$2"))
-        self.assertTrue(phone_auth.verify_pin("8492", hashed))
-        self.assertFalse(phone_auth.verify_pin("9999", hashed))
+        self.assertTrue(phone_auth.verify_pin("849217", hashed))
+        self.assertFalse(phone_auth.verify_pin("999999", hashed))
 
         with self.assertRaises(main.HTTPException) as ctx:
             phone_auth.validate_pin("1234", check_strength=True)
         self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(
+            phone_auth.validate_pin("849217", check_strength=True), "849217"
+        )
 
-    def test_phone_pin_lockout_after_five_failed_attempts(self) -> None:
+    def test_failed_pin_attempts_do_not_lock_out_the_account(self) -> None:
         store = {}
-        pin_hash = phone_auth.hash_pin("7391")
+        pin_hash = phone_auth.hash_pin("739128")
         doc_id, uid = phone_auth.phone_doc_id_and_uid("+919876543210")
         store[doc_id] = {
             "phoneNumber": "+919876543210",
             "pinHash": pin_hash,
             "uid": uid,
-            "failedAttempts": 0,
-            "lockedUntil": 0,
         }
 
         class FakeSnap:
@@ -457,30 +506,21 @@ class PulseBackendTests(unittest.TestCase):
         fake_auth.create_custom_token.return_value = b"custom-jwt-token"
 
         with patch("phone_auth._get_firebase_clients", return_value=(fake_auth, FakeDB())):
-            for i in range(4):
+            for i in range(6):
                 res = self.client.post(
                     "/api/auth/phone/login",
-                    json={"phoneNumber": "+919876543210", "pin": "0000"},
+                    json={"phoneNumber": "+919876543210", "pin": "000000"},
                     headers=self.headers,
                 )
                 self.assertEqual(res.status_code, 401, f"attempt {i + 1}")
 
-            # 5th wrong attempt triggers 15-minute lockout (429)
-            res5 = self.client.post(
+            # A known phone number cannot be locked out by an attacker.
+            res_correct = self.client.post(
                 "/api/auth/phone/login",
-                json={"phoneNumber": "+919876543210", "pin": "0000"},
+                json={"phoneNumber": "+919876543210", "pin": "739128"},
                 headers=self.headers,
             )
-            self.assertEqual(res5.status_code, 429)
-            self.assertEqual(res5.json()["code"], "LOCKED_OUT")
-
-            # Even the correct PIN is blocked during lockout
-            res_locked = self.client.post(
-                "/api/auth/phone/login",
-                json={"phoneNumber": "+919876543210", "pin": "7391"},
-                headers=self.headers,
-            )
-            self.assertEqual(res_locked.status_code, 429)
+            self.assertEqual(res_correct.status_code, 200)
 
     def test_pin_email_phone_linking_and_password_interchange(self) -> None:
         collections: dict = {}
@@ -575,7 +615,7 @@ class PulseBackendTests(unittest.TestCase):
             # 1. Signup with email + PIN only (no password)
             res_signup = self.client.post(
                 "/api/auth/pin/signup",
-                json={"email": "User@Example.com", "pin": "7391"},
+                json={"email": "User@Example.com", "pin": "739128"},
                 headers=self.headers,
             )
             self.assertEqual(res_signup.status_code, 200)
@@ -585,7 +625,7 @@ class PulseBackendTests(unittest.TestCase):
             # 2. Login with email + PIN
             res_login_email = self.client.post(
                 "/api/auth/pin/login",
-                json={"identifier": "user@example.com", "pin": "7391"},
+                json={"identifier": "user@example.com", "pin": "739128"},
                 headers=self.headers,
             )
             self.assertEqual(res_login_email.status_code, 200)
@@ -606,7 +646,7 @@ class PulseBackendTests(unittest.TestCase):
             # 4. Login with mobile + PIN AND mobile + password -> same uid
             res_phone_pin = self.client.post(
                 "/api/auth/pin/login",
-                json={"identifier": "+919876543210", "pin": "7391"},
+                json={"identifier": "+919876543210", "pin": "739128"},
                 headers=self.headers,
             )
             self.assertEqual(res_phone_pin.status_code, 200)
@@ -623,21 +663,21 @@ class PulseBackendTests(unittest.TestCase):
             # 5. Switch/update PIN -> old PIN fails, new PIN succeeds
             res_repin = self.client.post(
                 "/api/auth/pin/link",
-                json={"pin": "8492"},
+                json={"pin": "849217"},
                 headers={**self.headers, "Authorization": "Bearer fake-id-token"},
             )
             self.assertEqual(res_repin.status_code, 200)
 
             res_old_pin = self.client.post(
                 "/api/auth/pin/login",
-                json={"identifier": "user@example.com", "pin": "7391"},
+                json={"identifier": "user@example.com", "pin": "739128"},
                 headers=self.headers,
             )
             self.assertEqual(res_old_pin.status_code, 401)
 
             res_new_pin = self.client.post(
                 "/api/auth/pin/login",
-                json={"identifier": "user@example.com", "pin": "8492"},
+                json={"identifier": "user@example.com", "pin": "849217"},
                 headers=self.headers,
             )
             self.assertEqual(res_new_pin.status_code, 200)

@@ -16,8 +16,10 @@ import {
   friendlyAuthError,
   getUserProfile,
   isFirebaseConfigured,
+  completePhoneSignup,
   linkAccountCredentials,
   linkEmailToCurrentUser,
+  sendPhoneSignupCode,
   sendAccountPasswordReset,
   signInPinAccount,
   signOutUser,
@@ -69,6 +71,8 @@ export function AccountModal({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [phoneVerificationCode, setPhoneVerificationCode] = useState("");
+  const [phoneVerificationSent, setPhoneVerificationSent] = useState(false);
   const [pin, setPin] = useState("");
   const [securityOpen, setSecurityOpen] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");
@@ -159,12 +163,15 @@ export function AccountModal({
     (/^\d{4,6}$/.test(secret.trim()) || secret.length >= 6);
   const isSignupCredentialValid = signupUsePassword
     ? password.length >= 6
-    : /^\d{4,6}$/.test(pin.trim());
+    : /^\d{6}$/.test(pin.trim());
   const isFormValid =
     mode === "signin"
       ? isSigninValid
       : (Boolean(email.trim()) || Boolean(phoneNumber.trim())) &&
-        isSignupCredentialValid;
+        isSignupCredentialValid &&
+        (!phoneNumber.trim() ||
+          !phoneVerificationSent ||
+          /^\d{6}$/.test(phoneVerificationCode));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,15 +186,33 @@ export function AccountModal({
           secret,
         });
       } else {
-        await signUpPinAccount({
-          ...(email.trim() ? { email: email.trim() } : {}),
-          ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
-          ...(signupUsePassword ? { password } : { pin: pin.trim() }),
-        });
+        const signupEmail = email.trim();
+        const signupPhone = phoneNumber.trim();
+        if (signupPhone && !phoneVerificationSent) {
+          await sendPhoneSignupCode(signupPhone);
+          setPhoneVerificationSent(true);
+          setInfo("Verification code sent. Enter the code to create your account.");
+          return;
+        }
+        if (signupPhone) {
+          await completePhoneSignup({
+            ...(signupEmail ? { email: signupEmail } : {}),
+            phoneNumber: signupPhone,
+            code: phoneVerificationCode,
+            ...(signupUsePassword ? { password } : { pin: pin.trim() }),
+          });
+        } else {
+          await signUpPinAccount({
+            ...(signupEmail ? { email: signupEmail } : {}),
+            ...(signupUsePassword ? { password } : { pin: pin.trim() }),
+          });
+        }
       }
       setSecret("");
       setPassword("");
       setPin("");
+      setPhoneVerificationCode("");
+      setPhoneVerificationSent(false);
       onClose();
     } catch (err) {
       console.error("[AccountModal] Auth error:", err);
@@ -538,7 +563,7 @@ export function AccountModal({
             <p className="text-xs text-zinc-500">
               {mode === "signin"
                 ? "Sign in with your email or mobile number and your PIN or password."
-                : "Create an account with email, mobile, or both — a 4–6 digit PIN is all you need."}
+                : "Create an account with email, mobile, or both. Mobile numbers are verified by SMS; PINs must be 6 digits."}
             </p>
 
             {mode === "signin" ? (
@@ -597,22 +622,45 @@ export function AccountModal({
                   type="tel"
                   autoComplete="tel"
                   value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  onChange={(e) => {
+                    setPhoneNumber(e.target.value);
+                    setPhoneVerificationSent(false);
+                    setPhoneVerificationCode("");
+                  }}
                   placeholder="Mobile (e.g. +919876543210)"
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/15 focus:bg-white dark:focus:bg-zinc-900"
                 />
+                {phoneNumber.trim() && phoneVerificationSent && (
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    required
+                    minLength={6}
+                    maxLength={6}
+                    value={phoneVerificationCode}
+                    onChange={(e) =>
+                      setPhoneVerificationCode(
+                        e.target.value.replace(/\D/g, "").slice(0, 6)
+                      )
+                    }
+                    placeholder="6-digit SMS verification code"
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/15 focus:bg-white dark:focus:bg-zinc-900"
+                  />
+                )}
                 {!signupUsePassword ? (
                   <input
                     type="password"
                     inputMode="numeric"
-                    pattern="[0-9]{4,6}"
+                    pattern="[0-9]{6}"
                     required
-                    minLength={4}
+                    minLength={6}
                     maxLength={6}
                     autoComplete="off"
                     value={pin}
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    placeholder="Choose a 4–6 digit PIN"
+                    placeholder="Choose a 6-digit PIN"
                     className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/15 focus:bg-white dark:focus:bg-zinc-900"
                   />
                 ) : (
@@ -637,10 +685,11 @@ export function AccountModal({
                     className="text-xs font-medium text-zinc-500 hover:text-[var(--accent-primary)]"
                   >
                     {signupUsePassword
-                      ? "Use a 4–6 digit PIN instead"
+                      ? "Use a 6-digit PIN instead"
                       : "Prefer a password instead?"}
                   </button>
                 </div>
+                <div id="pulse-phone-recaptcha" />
               </>
             )}
 
@@ -662,7 +711,13 @@ export function AccountModal({
               className="pulse-accent-btn flex w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-40"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {mode === "signin" ? "Sign in" : "Create account"}
+              {mode === "signin"
+                ? "Sign in"
+                : phoneNumber.trim() && !phoneVerificationSent
+                  ? "Send verification code"
+                  : phoneNumber.trim()
+                    ? "Verify & create account"
+                    : "Create account"}
             </button>
 
             <p className="text-center text-xs text-zinc-500 pt-1">
@@ -671,6 +726,8 @@ export function AccountModal({
                 type="button"
                 onClick={() => {
                   setMode((prev) => (prev === "signin" ? "signup" : "signin"));
+                  setPhoneVerificationSent(false);
+                  setPhoneVerificationCode("");
                   setError(null);
                   setInfo(null);
                 }}

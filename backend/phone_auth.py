@@ -10,16 +10,10 @@ from fastapi.responses import JSONResponse
 
 PHONE_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-PIN_RE = re.compile(r"^\d{4,6}$")
-MAX_FAILED_ATTEMPTS = 5
-LOCKOUT_MS = 15 * 60 * 1000  # 15 minutes
+PIN_RE = re.compile(r"^\d{6}$")
 
 WEAK_PINS = {
-    "0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999",
-    "00000", "11111", "22222", "33333", "44444", "55555", "66666", "77777", "88888", "99999",
     "000000", "111111", "222222", "333333", "444444", "555555", "666666", "777777", "888888", "999999",
-    "1234", "4321", "0123", "3210", "1212", "1122", "2580", "0852",
-    "12345", "54321", "01234", "43210",
     "123456", "654321", "012345", "543210", "123123", "112233",
 }
 
@@ -66,7 +60,7 @@ def validate_pin(pin: str, check_strength: bool = True) -> str:
             status_code=400,
             detail={
                 "code": "INVALID_PIN",
-                "detail": "PIN must be 4 to 6 digits.",
+                "detail": "PIN must be exactly 6 digits.",
             },
         )
     if check_strength:
@@ -151,22 +145,12 @@ def _mint_custom_token(fb_auth: Any, uid: str) -> str:
     )
 
 
-def _verify_secret_with_lockout(
-    doc_ref: Any,
+def _verify_secret(
     data: Dict[str, Any],
     secret: str,
     hash_field: str = "pinHash",
     kind_label: str = "PIN",
 ) -> Optional[Tuple[int, Dict[str, Any]]]:
-    now_ms = int(time.time() * 1000)
-    locked_until = int(data.get("lockedUntil") or 0)
-    if locked_until > now_ms:
-        mins_left = max(1, (locked_until - now_ms + 59_999) // 60_000)
-        return 429, {
-            "code": "LOCKED_OUT",
-            "detail": f"Too many wrong {kind_label} attempts. Try again in {mins_left} minute(s).",
-        }
-
     stored_hash = str(data.get(hash_field) or "")
     if not stored_hash:
         return 401, {
@@ -178,23 +162,11 @@ def _verify_secret_with_lockout(
         }
 
     if not verify_pin(secret, stored_hash):
-        failed = int(data.get("failedAttempts") or 0) + 1
-        update_fields: Dict[str, Any] = {"failedAttempts": failed}
-        if failed >= MAX_FAILED_ATTEMPTS:
-            update_fields["lockedUntil"] = now_ms + LOCKOUT_MS
-            doc_ref.update(update_fields)
-            return 429, {
-                "code": "LOCKED_OUT",
-                "detail": f"Too many wrong {kind_label} attempts. Account locked for 15 minutes.",
-            }
-        doc_ref.update(update_fields)
         return 401, {
             "code": "WRONG_PIN" if kind_label == "PIN" else "WRONG_PASSWORD",
-            "detail": f"Incorrect {kind_label} ({MAX_FAILED_ATTEMPTS - failed} attempt(s) remaining).",
+            "detail": f"Incorrect {kind_label}.",
         }
 
-    if data.get("failedAttempts") or data.get("lockedUntil"):
-        doc_ref.update({"failedAttempts": 0, "lockedUntil": 0})
     return None
 
 
@@ -285,8 +257,6 @@ def signup_pin_sync(
     now_ms = int(time.time() * 1000)
     account_doc: Dict[str, Any] = {
         "uid": uid,
-        "failedAttempts": 0,
-        "lockedUntil": 0,
         "createdAt": now_ms,
         "updatedAt": now_ms,
     }
@@ -368,15 +338,15 @@ def login_pin_sync(
             }
         data = account_snap.to_dict() or {}
         if secret_raw is not None and pin is not None and not data.get("pinHash") and data.get("passwordHash"):
-            lock_err = _verify_secret_with_lockout(
-                account_ref, data, secret_raw, "passwordHash", "password"
+            lock_err = _verify_secret(
+                data, secret_raw, "passwordHash", "password"
             )
         else:
             lock_err = (
-                _verify_secret_with_lockout(account_ref, data, pin, "pinHash", "PIN")
+                _verify_secret(data, pin, "pinHash", "PIN")
                 if pin is not None
-                else _verify_secret_with_lockout(
-                    account_ref, data, password or "", "passwordHash", "password"
+                else _verify_secret(
+                    data, password or "", "passwordHash", "password"
                 )
             )
         if lock_err is not None:
@@ -397,7 +367,7 @@ def login_pin_sync(
         snap = doc_ref.get()
         if snap.exists:
             data = snap.to_dict() or {}
-            lock_err = _verify_secret_with_lockout(doc_ref, data, pin, "pinHash", "PIN")
+            lock_err = _verify_secret(data, pin, "pinHash", "PIN")
             if lock_err is not None:
                 return lock_err
             target_uid = str(data.get("uid") or uid)
@@ -539,8 +509,6 @@ def link_pin_account_sync(
 
     merged_account: Dict[str, Any] = {
         "uid": uid,
-        "failedAttempts": int(existing_data.get("failedAttempts") or 0),
-        "lockedUntil": int(existing_data.get("lockedUntil") or 0),
         "createdAt": int(existing_data.get("createdAt") or now_ms),
         "updatedAt": now_ms,
     }
@@ -592,3 +560,41 @@ def login_phone_pin_sync(phone_raw: str, pin_raw: str) -> Tuple[int, Dict[str, A
 
 def error_response(status: int, payload: Dict[str, Any]) -> JSONResponse:
     return JSONResponse(status_code=status, content=payload)
+
+
+def get_linked_email_auth_target_sync(email_raw: str) -> Optional[Dict[str, str]]:
+    email = normalize_email(email_raw)
+    fb_auth, db = _get_firebase_clients()
+    if fb_auth is None or db is None:
+        raise RuntimeError("Firebase Admin is not configured")
+
+    snapshot = db.collection("emailLookups").document(email).get()
+    if not snapshot.exists:
+        return None
+
+    data = snapshot.to_dict() or {}
+    uid = str(data.get("uid") or "").strip()
+    phone_digits = re.sub(r"\D", "", str(data.get("phoneNumber") or ""))
+    if not uid or not phone_digits:
+        return None
+
+    profile_snapshot = db.collection("users").document(uid).get()
+    profile = profile_snapshot.to_dict() or {}
+    linked_emails = {
+        str(profile.get(field) or "").strip().lower()
+        for field in ("email", "linkedEmail")
+    }
+    if email not in linked_emails:
+        return None
+
+    return {
+        "uid": uid,
+        "authEmail": f"phone_{phone_digits}@phone.pulse.app",
+    }
+
+
+def create_custom_token_sync(uid: str) -> str:
+    fb_auth, _ = _get_firebase_clients()
+    if fb_auth is None:
+        raise RuntimeError("Firebase Admin is not configured")
+    return _mint_custom_token(fb_auth, uid)

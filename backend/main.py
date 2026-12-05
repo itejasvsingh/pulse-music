@@ -27,7 +27,9 @@ from pydantic import BaseModel
 from ytmusicapi import YTMusic
 
 from phone_auth import (
+    create_custom_token_sync,
     error_response as phone_error_response,
+    get_linked_email_auth_target_sync,
     link_pin_account_sync,
     login_phone_pin_sync,
     login_pin_sync,
@@ -1240,39 +1242,6 @@ async def proxy_audio_stream(
     )
 
 
-class PhonePinRequest(BaseModel):
-    phoneNumber: str
-    pin: str
-
-
-@app.post("/api/auth/phone/signup", dependencies=[Depends(verify_secret)])
-async def auth_phone_signup(payload: PhonePinRequest):
-    try:
-        status, body = await asyncio.to_thread(
-            signup_phone_pin_sync, payload.phoneNumber, payload.pin
-        )
-        if status != 200:
-            return phone_error_response(status, body)
-        return body
-    except HTTPException as exc:
-        if isinstance(exc.detail, dict):
-            return phone_error_response(exc.status_code, exc.detail)
-        raise
-
-
-@app.post("/api/auth/phone/login", dependencies=[Depends(verify_secret)])
-async def auth_phone_login(payload: PhonePinRequest):
-    try:
-        status, body = await asyncio.to_thread(
-            login_phone_pin_sync, payload.phoneNumber, payload.pin
-        )
-        if status != 200:
-            return phone_error_response(status, body)
-        return body
-    except HTTPException as exc:
-        if isinstance(exc.detail, dict):
-            return phone_error_response(exc.status_code, exc.detail)
-        raise
 
 
 class PinSignupRequest(BaseModel):
@@ -1294,6 +1263,74 @@ class PinLinkRequest(BaseModel):
     phoneNumber: Optional[str] = None
     pin: Optional[str] = None
     password: Optional[str] = None
+
+
+class LinkedEmailLoginRequest(BaseModel):
+    email: str
+    password: str
+    apiKey: str
+
+
+@app.post("/api/auth/linked-email/login", dependencies=[Depends(verify_secret)])
+async def auth_linked_email_login(payload: LinkedEmailLoginRequest):
+    try:
+        target = await asyncio.to_thread(
+            get_linked_email_auth_target_sync, payload.email
+        )
+        if not target:
+            return phone_error_response(
+                401,
+                {"code": "INVALID_CREDENTIALS", "detail": "Invalid email or password."},
+            )
+
+        password_candidates = [payload.password]
+        if re.fullmatch(r"\d{6}", payload.password):
+            password_candidates.append(f"pulse_{payload.password}")
+
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            for candidate in password_candidates:
+                response = await client.post(
+                    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword",
+                    params={"key": payload.apiKey},
+                    json={
+                        "email": target["authEmail"],
+                        "password": candidate,
+                        "returnSecureToken": True,
+                    },
+                )
+                if response.status_code == 200:
+                    auth_result = response.json()
+                    if auth_result.get("localId") != target["uid"]:
+                        break
+                    token = await asyncio.to_thread(
+                        create_custom_token_sync, target["uid"]
+                    )
+                    return {"token": token}
+                if response.status_code not in (400, 401):
+                    return phone_error_response(
+                        503,
+                        {
+                            "code": "AUTH_UNAVAILABLE",
+                            "detail": "Email sign-in is temporarily unavailable.",
+                        },
+                    )
+
+        return phone_error_response(
+            401,
+            {"code": "INVALID_CREDENTIALS", "detail": "Invalid email or password."},
+        )
+    except httpx.RequestError:
+        return phone_error_response(
+            503,
+            {
+                "code": "AUTH_UNAVAILABLE",
+                "detail": "Email sign-in is temporarily unavailable.",
+            },
+        )
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
 
 
 @app.post("/api/auth/pin/signup", dependencies=[Depends(verify_secret)])

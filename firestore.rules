@@ -272,10 +272,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Exact-key lookup for linked email -> phoneNumber during unauthenticated sign-in.
-    // Enumeration via list is disabled; writes are restricted to the owning user.
+    // Linked email lookups are read only by the trusted backend via Admin SDK.
+    // Client writes remain restricted to the owning user.
     match /emailLookups/{emailKey} {
-      allow get: if true;
+      allow get: if false;
       allow list: if false;
       allow create: if isAuthenticated() &&
         isValidEmailLookup(request.resource.data) &&
