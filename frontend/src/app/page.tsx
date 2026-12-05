@@ -80,6 +80,7 @@ import {
   resolvePlayableAudio,
 } from "@/lib/offline";
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
+import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -1324,7 +1325,7 @@ export default function PulseApp() {
         const already = await db.syncMeta.get(metaKey).catch(() => undefined);
         if (!already) missingIds.push(id);
       }
-      const likedMetaKey = `spotify_liked_12052026_v2:${activeUid}`;
+      const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
       const likedAlready = await db.syncMeta
         .get(likedMetaKey)
         .catch(() => undefined);
@@ -1384,7 +1385,7 @@ export default function PulseApp() {
           if (likedData?.tracks?.length > 0) {
             resolvedLists.push({
               id: likedData.playlistKey,
-              playlistKey: "spotify_liked_12052026_v2",
+              playlistKey: SPOTIFY_LIKED_SEED_SYNC_KEY,
               title: likedData.title,
               tracks: likedData.tracks,
             });
@@ -1398,7 +1399,7 @@ export default function PulseApp() {
         if (cancelled || pl.tracks.length === 0) continue;
         const metaKey = `${pl.playlistKey}:${activeUid}`;
         const cloudKey =
-          pl.playlistKey === "spotify_liked_12052026_v2"
+          pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
             ? "spotify_liked_12052026"
             : pl.playlistKey;
         await upsertSeededCloudPlaylist(

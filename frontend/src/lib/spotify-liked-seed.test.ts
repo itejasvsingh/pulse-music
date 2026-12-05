@@ -5,6 +5,7 @@ import {
   resolveTrackQueriesToYouTube,
   SPOTIFY_LIKED_PLAYLIST_KEY,
 } from "./spotify-liked-seed.ts";
+import { PRE_RESOLVED_SPOTIFY_LIKED_TRACKS } from "./spotify-liked-seed-tracks.ts";
 import type { Track } from "./types.ts";
 
 test("normalizeLikedTrackQueries trims, filters short/UI strings, and deduplicates case-insensitively", () => {
@@ -66,4 +67,16 @@ test("resolveTrackQueriesToYouTube deduplicates videoIds and skips failed or emp
   assert.equal(tracks.length, 1);
   assert.equal(tracks[0].id, "yt111");
   assert.equal(tracks[0].source, "youtube");
+});
+
+test("PRE_RESOLVED_SPOTIFY_LIKED_TRACKS contains >100 unique YouTube tracks with valid images", () => {
+  assert.ok(PRE_RESOLVED_SPOTIFY_LIKED_TRACKS.length > 100);
+  const ids = new Set<string>();
+  for (const track of PRE_RESOLVED_SPOTIFY_LIKED_TRACKS) {
+    assert.equal(track.source, "youtube");
+    assert.ok(track.id.length > 0);
+    assert.ok(track.image.startsWith("https://"));
+    assert.ok(!ids.has(track.id), `Duplicate track id: ${track.id}`);
+    ids.add(track.id);
+  }
 });
