@@ -57,6 +57,9 @@ export async function GET(request: NextRequest) {
     "User-Agent":
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
   };
+  if (parsed.hostname.toLowerCase().endsWith("saavncdn.com")) {
+    upstreamHeaders["Referer"] = "https://www.jiosaavn.com/";
+  }
   const secret = process.env.PULSE_API_SECRET || "";
   if (backendUrl && secret && parsed.toString().startsWith(backendUrl)) {
     upstreamHeaders["X-Pulse-Secret"] = secret;

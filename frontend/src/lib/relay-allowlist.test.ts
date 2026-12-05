@@ -21,6 +21,10 @@ test("isAllowedRelayTarget allows HTTPS up.railway.app and specific progress hos
     isAllowedRelayTarget(new URL("https://rr1---sn-abc.googlevideo.com/videoplayback")),
     true
   );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://omicron.123tokyo.xyz/get.php?n=Husn")),
+    true
+  );
 });
 
 test("isAllowedRelayTarget rejects non-HTTPS railway URLs, private IPs, and unknown hosts", () => {

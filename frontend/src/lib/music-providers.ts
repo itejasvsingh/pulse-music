@@ -218,7 +218,10 @@ export async function getSaavnStream(
         if (authRes.ok) {
           const authJson = (await authRes.json()) as { auth_url?: string };
           if (authJson?.auth_url) {
-            return authJson.auth_url;
+            return authJson.auth_url.replace(
+              /^https:\/\/web\.saavncdn\.com\//i,
+              "https://aac.saavncdn.com/"
+            );
           }
         }
       }
