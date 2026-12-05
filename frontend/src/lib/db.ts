@@ -16,6 +16,8 @@ export interface PlaylistRecord {
   id?: number;
   name: string;
   createdAt: number;
+  accountUid?: string;
+  cloudPlaylistId?: string;
 }
 
 export interface PlaylistTrackRecord {
@@ -30,6 +32,7 @@ export interface PlaylistTrackRecord {
   duration: number;
   addedAt: number;
   order?: number;
+  accountUid?: string;
 }
 
 export interface OfflineDownloadRecord {
@@ -257,6 +260,67 @@ export async function recordRecentlyPlayed(track: Track): Promise<void> {
 }
 
 export const db = new PulseDatabase();
+
+export async function cacheCloudPlaylistInDexie(
+  accountUid: string,
+  playlist: { id: string; name: string; createdAt: number },
+  tracks: Array<
+    Omit<PlaylistTrackRecord, "playlistId" | "entryId" | "accountUid">
+  >
+): Promise<void> {
+  const mappingKey = `cloud_playlist:${accountUid}:${playlist.id}`;
+  await db.transaction(
+    "rw",
+    db.playlists,
+    db.playlistTracks,
+    db.syncMeta,
+    async () => {
+      const mapping = await db.syncMeta.get(mappingKey);
+      const localIdFromMapping = mapping ? Number(mapping.value) : NaN;
+      const localPlaylist =
+        Number.isSafeInteger(localIdFromMapping) && localIdFromMapping > 0
+          ? await db.playlists.get(localIdFromMapping)
+          : undefined;
+      let localId = localIdFromMapping;
+
+      if (
+        !localPlaylist ||
+        localPlaylist.accountUid !== accountUid ||
+        localPlaylist.cloudPlaylistId !== playlist.id
+      ) {
+        localId = Number(
+          await db.playlists.add({
+            name: playlist.name,
+            createdAt: playlist.createdAt,
+            accountUid,
+            cloudPlaylistId: playlist.id,
+          })
+        );
+      } else {
+        await db.playlists.update(localId, {
+          name: playlist.name,
+          createdAt: playlist.createdAt,
+        });
+      }
+
+      await db.playlistTracks.where("playlistId").equals(localId).delete();
+      if (tracks.length > 0) {
+        await db.playlistTracks.bulkAdd(
+          tracks.map((track) => ({
+            ...track,
+            playlistId: localId,
+            accountUid,
+          }))
+        );
+      }
+      await db.syncMeta.put({
+        key: mappingKey,
+        value: String(localId),
+        updatedAt: Date.now(),
+      });
+    }
+  );
+}
 
 export function toTrack(
   rec: Pick<

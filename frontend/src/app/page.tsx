@@ -45,16 +45,23 @@ import {
   isMatchingPhoneAccount,
   TARGET_SEED_PHONE_DIGITS,
 } from "@/lib/account-seed";
-import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
+import {
+  cacheCloudPlaylistInDexie,
+  db,
+  recordRecentlyPlayed,
+  toTrack,
+} from "@/lib/db";
 import {
   addCloudPlaylistTrack,
   createCloudPlaylist,
   deleteCloudPlaylist,
   formatUserIdentifier,
+  getCloudPlaylistSnapshot,
   getCloudLibrarySnapshot,
   getUserProfile,
   importCloudLibrary,
   mergeLocalLibraryToFirestore,
+  replaceCloudPlaylistTracks,
   removeCloudPlaylistTrack,
   removeSeededPlaylistsForNonTargetAccount,
   renameCloudPlaylist,
@@ -71,7 +78,12 @@ import {
   type CloudPlaylist,
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
+import { searchSaavn } from "@/lib/music-providers";
 import { isExactTrackMatch } from "@/lib/matcher";
+import {
+  canMigrateSaavnPlaylistsForAccount,
+  migratePlaylistsToSaavn,
+} from "@/lib/saavn-playlist-migration";
 import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
@@ -142,6 +154,16 @@ export default function PulseApp() {
   const [cloudDownloads, setCloudDownloads] = useState<CloudDownloadManifest[]>(
     []
   );
+  const [saavnAccountCheck, setSaavnAccountCheck] = useState<{
+    uid: string;
+    allowed: boolean;
+  } | null>(null);
+  const [isMigratingSaavnPlaylists, setIsMigratingSaavnPlaylists] =
+    useState(false);
+  const [saavnMigrationProgress, setSaavnMigrationProgress] = useState<{
+    searched: number;
+    total: number;
+  } | null>(null);
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
@@ -217,6 +239,8 @@ export default function PulseApp() {
     quota: number;
   } | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
+  const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
+  const saavnMigrationRunningRef = useRef(false);
   const ytRetryStageRef = useRef<Record<string, number>>({});
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
@@ -236,12 +260,20 @@ export default function PulseApp() {
     []
   );
   const playlists = useLiveQuery(
-    () => db.playlists.orderBy("createdAt").reverse().toArray(),
+    () =>
+      db.playlists
+        .filter((playlist) => !playlist.accountUid)
+        .sortBy("createdAt")
+        .then((items) => items.reverse()),
     [],
     []
   );
   const allPlaylistTracks = useLiveQuery(
-    () => db.playlistTracks.orderBy("addedAt").reverse().toArray(),
+    () =>
+      db.playlistTracks
+        .filter((track) => !track.accountUid)
+        .sortBy("addedAt")
+        .then((items) => items.reverse()),
     [],
     []
   );
@@ -269,6 +301,11 @@ export default function PulseApp() {
   const activePlaylists = useMemo(
     () => (user ? cloudPlaylists : playlists),
     [user, cloudPlaylists, playlists]
+  );
+  const canMigrateSaavnPlaylists = Boolean(
+    user &&
+      saavnAccountCheck?.uid === user.uid &&
+      saavnAccountCheck.allowed
   );
 
   const likedIdSet = useMemo(() => {
@@ -511,12 +548,35 @@ export default function PulseApp() {
     });
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) return;
+
+    void getUserProfile(user.uid).then((profile) => {
+      if (!cancelled) {
+        setSaavnAccountCheck({
+          uid: user.uid,
+          allowed: canMigrateSaavnPlaylistsForAccount(
+            user,
+            profile?.phoneNumber
+          ),
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   // On sign-in: merge local Dexie library once (persisted in IndexedDB), then listen to Firestore
   useEffect(() => {
     if (!user) return;
     const uid = user.uid;
 
-    mergeLocalLibraryToFirestore(uid)
+    const mergePromise = mergeLocalLibraryToFirestore(uid);
+    cloudMergePromisesRef.current.set(uid, mergePromise);
+    mergePromise
       .then((didMerge) => {
         if (didMerge) {
           showToast("Local library synced to cloud");
@@ -1160,21 +1220,20 @@ export default function PulseApp() {
         setYtEmbedTrack(trackToEmbed);
         setIsPlaying(true);
       };
+      const stage = ytRetryStageRef.current[active.id] ?? 0;
+      if (stage < 1 && activeFallbackUrlRef.current) {
+        ytRetryStageRef.current[active.id] = 1;
+        const fallbackUrl = activeFallbackUrlRef.current;
+        activeFallbackUrlRef.current = null;
+        audio.src = fallbackUrl;
+        void audio.play().catch((error: unknown) => {
+          reportPlayRejection(error, active.id);
+        });
+        return;
+      }
+
       if (active.source === "youtube") {
         evictCachedStreamUrl(active, saavnQualityRef.current);
-        const stage = ytRetryStageRef.current[active.id] ?? 0;
-
-        // 1. If failed on directUrl, retry once using Render /api/relay URL
-        if (stage < 1 && activeFallbackUrlRef.current) {
-          ytRetryStageRef.current[active.id] = 1;
-          const relayUrl = activeFallbackUrlRef.current;
-          activeFallbackUrlRef.current = null;
-          audio.src = relayUrl;
-          void audio.play().catch((error: unknown) => {
-            reportPlayRejection(error, active.id);
-          });
-          return;
-        }
 
         // 2. Otherwise retry once with Render yt-dlp (?provider=render)
         if (stage < 2) {
@@ -1200,8 +1259,13 @@ export default function PulseApp() {
         showToast("Playing in YouTube player: works only while the screen is on.");
         stopForYtEmbed(active);
       } else {
+        evictCachedStreamUrl(active, saavnQualityRef.current);
         setIsPlaying(false);
-        showToast("Audio stream failed to load");
+        showToast(
+          active.source === "saavn"
+            ? "Saavn stream failed. Try playing again to refresh it."
+            : "Audio stream failed to load"
+        );
       }
     };
 
@@ -2038,6 +2102,94 @@ export default function PulseApp() {
     [cloudPlaylistTracks, selectedPlaylistId, selectedPlaylistTracks, showToast, user]
   );
 
+  const handleMigrateSaavnPlaylists = useCallback(async () => {
+    const migrationUser = user;
+    if (
+      !migrationUser ||
+      !canMigrateSaavnPlaylists ||
+      saavnMigrationRunningRef.current
+    ) {
+      return;
+    }
+
+    saavnMigrationRunningRef.current = true;
+    setIsMigratingSaavnPlaylists(true);
+    setSaavnMigrationProgress(null);
+    try {
+      const profile = await getUserProfile(migrationUser.uid);
+      if (
+        !canMigrateSaavnPlaylistsForAccount(
+          migrationUser,
+          profile?.phoneNumber
+        )
+      ) {
+        setSaavnAccountCheck({ uid: migrationUser.uid, allowed: false });
+        throw new Error("This action is only available to the 8130595547 account.");
+      }
+
+      const pendingMerge =
+        cloudMergePromisesRef.current.get(migrationUser.uid);
+      if (pendingMerge) {
+        await pendingMerge;
+      } else {
+        await mergeLocalLibraryToFirestore(migrationUser.uid);
+      }
+
+      const cloudPlaylists = await getCloudPlaylistSnapshot(migrationUser.uid);
+      const migrated = await migratePlaylistsToSaavn(
+        cloudPlaylists,
+        searchSaavn,
+        { onProgress: setSaavnMigrationProgress }
+      );
+      const replacements = migrated.flatMap((playlist) =>
+        playlist.replacements.map(({ oldTrackId, track }) => ({
+          playlistId: playlist.id,
+          oldTrackId,
+          track,
+        }))
+      );
+
+      await replaceCloudPlaylistTracks(migrationUser.uid, replacements);
+      for (const playlist of migrated) {
+        await cacheCloudPlaylistInDexie(
+          migrationUser.uid,
+          {
+            id: playlist.id,
+            name: playlist.name,
+            createdAt: playlist.createdAt,
+          },
+          playlist.tracks.map((track, order) => ({
+            id: track.id,
+            source: track.source,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            image: track.image,
+            duration: track.duration,
+            addedAt: track.addedAt ?? Date.now(),
+            order:
+              typeof track.order === "number" ? track.order : order,
+          }))
+        );
+      }
+
+      const replacedCount = replacements.length;
+      showToast(
+        replacedCount > 0
+          ? `Updated ${replacedCount} playlist ${replacedCount === 1 ? "track" : "tracks"} to Saavn`
+          : "No confident Saavn matches found; playlists were left unchanged"
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Saavn playlist migration failed";
+      showToast(`Saavn update stopped; retry if needed. ${message}`);
+    } finally {
+      saavnMigrationRunningRef.current = false;
+      setIsMigratingSaavnPlaylists(false);
+      setSaavnMigrationProgress(null);
+    }
+  }, [canMigrateSaavnPlaylists, showToast, user]);
+
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
       prev === "off" ? "all" : prev === "all" ? "one" : "off"
@@ -2250,6 +2402,10 @@ export default function PulseApp() {
             activePlaylists={activePlaylists}
             allPlaylistTracks={allPlaylistTracks}
             isSignedIn={Boolean(user)}
+            canMigrateToSaavn={canMigrateSaavnPlaylists}
+            isMigratingToSaavn={isMigratingSaavnPlaylists}
+            migrationProgress={saavnMigrationProgress}
+            onMigrateToSaavn={handleMigrateSaavnPlaylists}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}

@@ -13,6 +13,7 @@ import {
   STREAM_CACHE_MAX_BYTES,
   STREAM_CACHE_MAX_TRACKS,
 } from "./stream-cache";
+import { fetchSaavnAudioWithFallback } from "./saavn-stream";
 import type { DeezerTrack, SaavnQuality, Track } from "./types";
 
 export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
@@ -184,20 +185,6 @@ async function fetchStreamEntryCached(
   track: Track,
   quality: SaavnQuality
 ): Promise<StreamCacheEntry> {
-  if (track.source === "saavn") {
-    const direct =
-      quality === "320kbps"
-        ? track.streamUrl320 || track.streamUrl
-        : track.streamUrl160 || track.streamUrl;
-    if (direct) {
-      return {
-        url: direct,
-        source: "saavn",
-        expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
-      };
-    }
-  }
-
   const key = buildStreamCacheKey(track, quality);
   const cached = getCachedClientStream(key);
   if (cached) return cached;
@@ -226,11 +213,10 @@ async function fetchStreamEntryCached(
     }
 
     const fallbackUrl =
-      data.source === "rapidapi" &&
-      data.directUrl &&
-      data.url &&
-      data.url !== data.directUrl
-        ? data.url
+      data.directUrl && data.url && data.url !== data.directUrl
+        ? data.source === "rapidapi"
+          ? data.url
+          : data.directUrl
         : undefined;
     const ttl =
       data.source === "rapidapi" && data.directUrl
@@ -687,43 +673,44 @@ export async function downloadTrackForOffline(
     audioRes = winner.res;
     cleanupTimeout = winner.cleanup;
   } else {
-    let remoteUrl =
+    const savedStreamUrl =
       quality === "320kbps"
         ? track.streamUrl320 || track.streamUrl
         : track.streamUrl160 || track.streamUrl;
-
-    if (!remoteUrl) {
-      const streamRes = await fetch(
-        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}`,
-        { signal }
-      );
-      if (!streamRes.ok) {
-        const err = await streamRes.json().catch(() => ({}));
-        throw new Error(String(err?.error || "Failed to get download stream"));
-      }
-      const streamJson = (await streamRes.json()) as { url?: string };
+    let remoteUrl: string | undefined;
+    let fallbackUrl: string | undefined;
+    const streamRes = await fetch(
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&mode=download`,
+      { signal }
+    );
+    if (streamRes.ok) {
+      const streamJson = (await streamRes.json()) as {
+        url?: string;
+        directUrl?: string;
+      };
       remoteUrl = streamJson.url;
+      fallbackUrl = streamJson.directUrl;
+    } else if (savedStreamUrl) {
+      remoteUrl = savedStreamUrl;
+    } else {
+      const err = await streamRes.json().catch(() => ({}));
+      throw new Error(
+        String(err?.error || "Failed to get Saavn download stream")
+      );
+    }
+
+    if (!remoteUrl) {
+      remoteUrl = savedStreamUrl;
     }
     if (!remoteUrl) {
-      throw new Error("Empty stream URL");
+      throw new Error("Saavn download stream URL was empty");
     }
-
-    let directOk: Response | null = null;
-    try {
-      const directRes = await fetch(remoteUrl, { signal });
-      if (directRes.ok) directOk = directRes;
-    } catch {
-      // CORS or network error -> fall back to proxy
-    }
-    audioRes =
-      directOk ??
-      (await fetch(`/api/proxy-audio?url=${encodeURIComponent(remoteUrl)}`, {
-        signal,
-      }));
-
-    if (!audioRes.ok) {
-      throw new Error(`Audio download failed (${audioRes.status})`);
-    }
+    audioRes = await fetchSaavnAudioWithFallback(
+      remoteUrl,
+      fallbackUrl || (savedStreamUrl !== remoteUrl ? savedStreamUrl : undefined),
+      fetch,
+      signal
+    );
   }
 
   const contentLength = Number(audioRes.headers.get("content-length")) || 0;

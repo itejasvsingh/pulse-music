@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   clearRapidApiSearchCache,
   extractYouTubeUrlId,
+  getSaavnStream,
   searchYouTube,
   searchYouTubeMusicRapidAPI,
 } from "./music-providers.ts";
@@ -14,6 +15,49 @@ function restoreEnv(key: string, prev: string | undefined): void {
     process.env[key] = prev;
   }
 }
+
+test("getSaavnStream rewrites official Saavn media URLs to the AAC CDN", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("song.getDetails")) {
+        return new Response(
+          JSON.stringify({
+            "saavn-track-id": {
+              encrypted_media_url: "encrypted-media-url",
+              "320kbps": "true",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("song.generateAuthToken")) {
+        return new Response(
+          JSON.stringify({
+            auth_url: "https://web.saavncdn.com/audio/track.m4a",
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected Saavn request: ${url}`);
+    };
+
+    const streamUrl = await getSaavnStream("saavn-track-id", "320kbps");
+
+    assert.equal(
+      streamUrl,
+      "https://aac.saavncdn.com/audio/track.m4a"
+    );
+    assert.equal(requests.length, 2);
+    assert.match(requests[1], /bitrate=320/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("searchYouTubeMusicRapidAPI maps response, decodes HTML, and caches query", async () => {
   const origFetch = globalThis.fetch;

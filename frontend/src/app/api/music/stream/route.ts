@@ -10,6 +10,7 @@ export const maxDuration = 60;
 
 interface CachedStream {
   url: string;
+  directUrl?: string;
   source: string;
   expiresAt: number;
 }
@@ -27,13 +28,19 @@ function getCached(key: string): CachedStream | null {
   return entry;
 }
 
-function setCached(key: string, url: string, source: string) {
+function setCached(
+  key: string,
+  url: string,
+  source: string,
+  directUrl?: string
+) {
   const now = Date.now();
   for (const [k, v] of serverStreamCache) {
     if (now >= v.expiresAt) serverStreamCache.delete(k);
   }
   serverStreamCache.set(key, {
     url,
+    directUrl,
     source,
     expiresAt: now + STREAM_CACHE_TTL_MS,
   });
@@ -127,14 +134,22 @@ export async function GET(request: NextRequest) {
       id,
       source: cached.source,
       url: cached.url,
+      ...(cached.directUrl ? { directUrl: cached.directUrl } : {}),
       cached: true,
     });
   }
 
   try {
-    const url = await getSaavnStream(id, quality);
-    setCached(cacheKey, url, "saavn");
-    return NextResponse.json({ id, source: "saavn", url, cached: false });
+    const directUrl = await getSaavnStream(id, quality);
+    const url = buildVercelRelayUrl(directUrl);
+    setCached(cacheKey, url, "saavn", directUrl);
+    return NextResponse.json({
+      id,
+      source: "saavn",
+      url,
+      directUrl,
+      cached: false,
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Stream extraction failed";

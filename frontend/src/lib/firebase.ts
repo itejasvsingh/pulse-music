@@ -605,6 +605,16 @@ export interface CloudPlaylistTrack extends Track {
   order?: number;
 }
 
+export interface CloudPlaylistSnapshot extends CloudPlaylist {
+  tracks: CloudPlaylistTrack[];
+}
+
+export interface CloudPlaylistTrackReplacement {
+  playlistId: string;
+  oldTrackId: string;
+  track: Track & { addedAt?: number; order?: number };
+}
+
 export interface CloudDownloadManifest extends Track {
   downloadedAt: number;
 }
@@ -635,13 +645,26 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
   const alreadyMerged = await db.syncMeta.get(metaKey);
   if (alreadyMerged) return false;
 
-  const [localLikes, localPlaylists, localPlaylistTracks, localDownloads] =
+  const [localLikes, allLocalPlaylists, allLocalPlaylistTracks, localDownloads] =
     await Promise.all([
       db.likedTracks.toArray(),
       db.playlists.toArray(),
       db.playlistTracks.toArray(),
       db.offlineMeta.toArray(),
     ]);
+  const localPlaylists = allLocalPlaylists.filter(
+    (playlist) => !playlist.accountUid || playlist.accountUid === uid
+  );
+  const localPlaylistIds = new Set(
+    localPlaylists.flatMap((playlist) =>
+      playlist.id == null ? [] : [playlist.id]
+    )
+  );
+  const localPlaylistTracks = allLocalPlaylistTracks.filter(
+    (track) =>
+      localPlaylistIds.has(track.playlistId) &&
+      (!track.accountUid || track.accountUid === uid)
+  );
 
   if (
     localLikes.length === 0 &&
@@ -763,8 +786,16 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
     db.playlistTracks,
     async () => {
       await db.likedTracks.clear();
-      await db.playlists.clear();
-      await db.playlistTracks.clear();
+      const mergedPlaylistIds = localPlaylists.flatMap((playlist) =>
+        playlist.id == null ? [] : [playlist.id]
+      );
+      if (mergedPlaylistIds.length > 0) {
+        await db.playlistTracks
+          .where("playlistId")
+          .anyOf(mergedPlaylistIds)
+          .delete();
+        await db.playlists.bulkDelete(mergedPlaylistIds);
+      }
     }
   );
 
@@ -840,6 +871,102 @@ export function subscribeCloudPlaylistTracks(
       });
     cb(list);
   });
+}
+
+export async function getCloudPlaylistSnapshot(
+  uid: string
+): Promise<CloudPlaylistSnapshot[]> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+
+  const playlistsSnap = await getDocs(
+    collection(fb.firestore, "users", uid, "playlists")
+  );
+  return Promise.all(
+    playlistsSnap.docs.map(async (playlistDoc) => {
+      const data = playlistDoc.data() as { name?: unknown; createdAt?: unknown };
+      const tracksSnap = await getDocs(
+        collection(
+          fb.firestore,
+          "users",
+          uid,
+          "playlists",
+          playlistDoc.id,
+          "tracks"
+        )
+      );
+      const tracks = tracksSnap.docs
+        .map((trackDoc) => {
+          const track = trackDoc.data() as CloudPlaylistTrack;
+          return {
+            ...track,
+            id: trackDoc.id,
+            playlistId: playlistDoc.id,
+          };
+        })
+        .sort((a, b) => {
+          if (typeof a.order === "number" && typeof b.order === "number") {
+            return a.order - b.order;
+          }
+          if (typeof a.order === "number") return -1;
+          if (typeof b.order === "number") return 1;
+          return (b.addedAt || 0) - (a.addedAt || 0);
+        });
+
+      return {
+        id: playlistDoc.id,
+        name: typeof data.name === "string" ? data.name : "Untitled playlist",
+        createdAt:
+          typeof data.createdAt === "number" ? data.createdAt : 0,
+        tracks,
+      };
+    })
+  );
+}
+
+export async function replaceCloudPlaylistTracks(
+  uid: string,
+  replacements: CloudPlaylistTrackReplacement[]
+): Promise<void> {
+  if (replacements.length === 0) return;
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+
+  const replacementIds = new Set<string>();
+  for (const replacement of replacements) {
+    const key = `${replacement.playlistId}:${replacement.track.id}`;
+    if (replacementIds.has(key)) {
+      throw new Error("Duplicate Saavn track replacement in a playlist");
+    }
+    replacementIds.add(key);
+  }
+
+  for (let offset = 0; offset < replacements.length; offset += 225) {
+    const batch = writeBatch(fb.firestore);
+    for (const replacement of replacements.slice(offset, offset + 225)) {
+      const playlistRef = collection(
+        fb.firestore,
+        "users",
+        uid,
+        "playlists",
+        replacement.playlistId,
+        "tracks"
+      );
+      const oldRef = doc(playlistRef, replacement.oldTrackId);
+      const newRef = doc(playlistRef, replacement.track.id);
+      if (replacement.oldTrackId !== replacement.track.id) {
+        batch.delete(oldRef);
+      }
+      batch.set(newRef, {
+        ...trackFields(replacement.track),
+        addedAt: replacement.track.addedAt ?? Date.now(),
+        ...(typeof replacement.track.order === "number"
+          ? { order: replacement.track.order }
+          : {}),
+      });
+    }
+    await batch.commit();
+  }
 }
 
 export function subscribeCloudDownloadsManifest(
