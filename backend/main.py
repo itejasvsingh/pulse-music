@@ -23,7 +23,14 @@ import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
 from ytmusicapi import YTMusic
+
+from phone_auth import (
+    error_response as phone_error_response,
+    login_phone_pin_sync,
+    signup_phone_pin_sync,
+)
 
 CACHE_DIR = Path(os.getenv("PULSE_CACHE_DIR", "/tmp/pulse_cache"))
 CACHE_MAX_BYTES = 250 * 1024 * 1024  # 250 MB LRU cap
@@ -180,7 +187,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in frontend_origin.split(",") if o.strip()],
     allow_credentials=False,
-    allow_methods=["GET", "HEAD", "OPTIONS"],
+    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=[
         "Content-Length",
@@ -1230,6 +1237,41 @@ async def proxy_audio_stream(
     )
 
 
+class PhonePinRequest(BaseModel):
+    phoneNumber: str
+    pin: str
+
+
+@app.post("/api/auth/phone/signup", dependencies=[Depends(verify_secret)])
+async def auth_phone_signup(payload: PhonePinRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            signup_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+@app.post("/api/auth/phone/login", dependencies=[Depends(verify_secret)])
+async def auth_phone_login(payload: PhonePinRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            login_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
 @app.get("/api/radio/{video_id}", dependencies=[Depends(verify_secret)])
 async def get_radio(video_id: str) -> Dict[str, Any]:
     try:
@@ -1459,3 +1501,38 @@ async def relay_audio(
         status_code=upstream.status_code,
         headers=resp_headers,
     )
+
+
+class PhonePinRequest(BaseModel):
+    phoneNumber: str
+    pin: str
+
+
+@app.post("/api/auth/phone/signup", dependencies=[Depends(verify_secret)])
+async def auth_phone_signup(payload: PhonePinRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            signup_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+@app.post("/api/auth/phone/login", dependencies=[Depends(verify_secret)])
+async def auth_phone_login(payload: PhonePinRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            login_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise

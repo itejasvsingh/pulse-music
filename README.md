@@ -37,6 +37,11 @@ npm run dev
    - `RAPIDAPI_YT_PARAM` (optional; query/body param name, `url` default, or `id` if the provider expects raw 11-char video ID)
    - `RAPIDAPI_YT_EXTRA` (optional; extra query string like `format=mp3` or JSON string merged into query/body)
    - `RAPIDAPI_YT_KEY` (optional; per-provider RapidAPI key override, defaults to `RAPIDAPI_KEY`)
+   - `FIREBASE_ADMIN_PROJECT_ID` (optional, on backend; enables Phone Number + PIN login via Firebase Admin custom tokens)
+   - `FIREBASE_ADMIN_CLIENT_EMAIL` (optional, on backend; Firebase Admin service-account email)
+   - `FIREBASE_ADMIN_PRIVATE_KEY` (optional, on backend; Firebase Admin service-account private key)
+
+> **Security Note (Phone + PIN login):** Phone + PIN login trades some strength for SMS-free onboarding (a 4–6 digit PIN has a smaller keyspace than a full password, even with bcrypt hashing and a 5-attempt / 15-minute lockout). Treat Phone + PIN sessions as lower-trust than Email + Password for sensitive account actions.
    - Backup providers `RAPIDAPI_YT_2_*` through `RAPIDAPI_YT_5_*` (automatic failover on HTTP `429` or provider errors):
      - Example backup provider: `RAPIDAPI_YT_2_HOST=youtube-mp3-audio-video-downloader.p.rapidapi.com`, `RAPIDAPI_YT_2_ENDPOINT=/download-mp3`, `RAPIDAPI_YT_2_PARAM=url`, `RAPIDAPI_YT_2_EXTRA=format=mp3` (also supports two-step `progress_url` polling)
 

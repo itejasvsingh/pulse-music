@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 import httpx
 
 import main
+import phone_auth
 
 
 def _sign(video_id: str, mode: str, exp: int) -> str:
@@ -404,6 +405,82 @@ class PulseBackendTests(unittest.TestCase):
                 params={"url": bad_url, "exp": exp, "sig": sig},
             )
             self.assertEqual(res.status_code, 400, f"Expected 400 for {bad_url}")
+
+    def test_phone_pin_hashing_and_weak_pin_rejection(self) -> None:
+        hashed = phone_auth.hash_pin("8492")
+        self.assertTrue(hashed.startswith("$2"))
+        self.assertTrue(phone_auth.verify_pin("8492", hashed))
+        self.assertFalse(phone_auth.verify_pin("9999", hashed))
+
+        with self.assertRaises(main.HTTPException) as ctx:
+            phone_auth.validate_pin("1234", check_strength=True)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_phone_pin_lockout_after_five_failed_attempts(self) -> None:
+        store = {}
+        pin_hash = phone_auth.hash_pin("7391")
+        doc_id, uid = phone_auth.phone_doc_id_and_uid("+919876543210")
+        store[doc_id] = {
+            "phoneNumber": "+919876543210",
+            "pinHash": pin_hash,
+            "uid": uid,
+            "failedAttempts": 0,
+            "lockedUntil": 0,
+        }
+
+        class FakeSnap:
+            def __init__(self, key):
+                self.exists = key in store
+                self._key = key
+
+            def to_dict(self):
+                return dict(store[self._key])
+
+        class FakeDocRef:
+            def __init__(self, key):
+                self._key = key
+
+            def get(self):
+                return FakeSnap(self._key)
+
+            def update(self, fields):
+                store[self._key].update(fields)
+
+        class FakeDB:
+            def collection(self, name):
+                return self
+
+            def document(self, key):
+                return FakeDocRef(key)
+
+        fake_auth = MagicMock()
+        fake_auth.create_custom_token.return_value = b"custom-jwt-token"
+
+        with patch("phone_auth._get_firebase_clients", return_value=(fake_auth, FakeDB())):
+            for i in range(4):
+                res = self.client.post(
+                    "/api/auth/phone/login",
+                    json={"phoneNumber": "+919876543210", "pin": "0000"},
+                    headers=self.headers,
+                )
+                self.assertEqual(res.status_code, 401, f"attempt {i + 1}")
+
+            # 5th wrong attempt triggers 15-minute lockout (429)
+            res5 = self.client.post(
+                "/api/auth/phone/login",
+                json={"phoneNumber": "+919876543210", "pin": "0000"},
+                headers=self.headers,
+            )
+            self.assertEqual(res5.status_code, 429)
+            self.assertEqual(res5.json()["code"], "LOCKED_OUT")
+
+            # Even the correct PIN is blocked during lockout
+            res_locked = self.client.post(
+                "/api/auth/phone/login",
+                json={"phoneNumber": "+919876543210", "pin": "7391"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_locked.status_code, 429)
 
 
 if __name__ == "__main__":
