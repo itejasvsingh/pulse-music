@@ -408,9 +408,10 @@ function getSafeProgressUrl(data: Record<string, unknown>): string | null {
 
 async function pollProgressUrl(
   progressUrl: string,
-  extraHint?: Record<string, string>
+  extraHint?: Record<string, string>,
+  maxPollMs = PROGRESS_POLL_MAX_MS
 ): Promise<RapidApiResolvedAudio> {
-  const deadline = Date.now() + PROGRESS_POLL_MAX_MS;
+  const deadline = Date.now() + maxPollMs;
 
   for (let attempt = 0; attempt < PROGRESS_POLL_MAX_ATTEMPTS; attempt++) {
     if (attempt > 0) {
@@ -472,7 +473,8 @@ async function pollProgressUrl(
 
 async function callSingleProvider(
   provider: RapidApiProviderConfig,
-  videoId: string
+  videoId: string,
+  mode: "stream" | "download" = "stream"
 ): Promise<RapidApiResolvedAudio> {
   const paramValue =
     provider.param === "id"
@@ -481,6 +483,8 @@ async function callSingleProvider(
 
   const baseUrl = buildTargetUrl(provider.host, provider.endpoint);
   const maxAttempts = 2;
+  const requestTimeoutMs = mode === "stream" ? 8_000 : 12_000;
+  const maxPollMs = mode === "stream" ? 3_000 : PROGRESS_POLL_MAX_MS;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const reqHeaders: Record<string, string> = {
@@ -509,7 +513,7 @@ async function callSingleProvider(
       method: provider.method,
       headers: reqHeaders,
       body,
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(requestTimeoutMs),
     });
 
     if (res.status === 429) {
@@ -550,7 +554,7 @@ async function callSingleProvider(
 
     const progressUrl = getSafeProgressUrl(json);
     if (progressUrl) {
-      return await pollProgressUrl(progressUrl, provider.extra);
+      return await pollProgressUrl(progressUrl, provider.extra, maxPollMs);
     }
 
     if (isProcessingResponse(json) && attempt < maxAttempts - 1) {
@@ -573,8 +577,10 @@ async function callSingleProvider(
 }
 
 export async function resolveViaRapidApi(
-  videoId: string
+  videoId: string,
+  options?: { mode?: "stream" | "download" }
 ): Promise<RapidApiResolvedAudio | null> {
+  const mode = options?.mode ?? "stream";
   const providers = getConfiguredProviders();
   if (providers.length === 0) {
     return null;
@@ -602,7 +608,7 @@ export async function resolveViaRapidApi(
       }
 
       try {
-        const result = await callSingleProvider(provider, videoId);
+        const result = await callSingleProvider(provider, videoId, mode);
         setCachedRapidApi(videoId, result);
         return result;
       } catch (err) {

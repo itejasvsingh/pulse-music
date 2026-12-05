@@ -340,7 +340,11 @@ async function cacheStreamInBackground(
     }
     if (!res) return;
 
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.startsWith("text/html") || ct.startsWith("application/json")) return;
+
     const blob = await res.blob();
+    if (blob.size <= 10_000) return;
     await putCachedStreamBlob(trackId, blob, blob.type || "audio/mp4");
   } catch {
     // Best-effort rolling cache; never fail playback
@@ -386,7 +390,10 @@ export async function resolvePlayableAudio(
 
   const entry = await fetchStreamEntryCached(track, quality);
   if (track.source === "youtube" && entry.url) {
-    void cacheStreamInBackground(track.id, entry.url, entry.fallbackUrl);
+    // Defer background caching so it never competes with initial <audio> buffering on mobile
+    setTimeout(() => {
+      void cacheStreamInBackground(track.id, entry.url, entry.fallbackUrl);
+    }, 5_000);
   }
   return {
     url: entry.url,

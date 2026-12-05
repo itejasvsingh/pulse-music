@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
 
     if (provider !== "render" && rapidConfigured) {
       try {
-        const resolved = await resolveViaRapidApi(id);
+        const resolved = await resolveViaRapidApi(id, { mode });
         if (resolved?.url) {
           const finalUrl = buildVercelRelayUrl(resolved.url);
           return NextResponse.json({
