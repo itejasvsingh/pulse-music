@@ -52,6 +52,350 @@ test("resolveViaRapidApi caches resolved URL for 25m and avoids duplicate fetche
   }
 });
 
+test("youtube-download-info-api is prioritized over youtube-mp36 and selects highest-bitrate audio", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  // Intentionally configure youtube-mp36 first and youtube-download-info-api second
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          adaptiveFormats: [
+            {
+              url: "https://cdn.example.com/video-only.mp4",
+              mimeType: 'video/mp4; codecs="avc1"',
+              bitrate: 2500000,
+              hasAudio: false,
+            },
+            {
+              url: "https://cdn.example.com/audio-128.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 128000,
+            },
+            {
+              url: "https://cdn.example.com/audio-256.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 256000,
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("hqVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/audio-256.m4a");
+    assert.equal(first?.mimeType, "audio/mp4");
+    assert.deepEqual(seenHosts, ["youtube-download-info-api.p.rapidapi.com"]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("youtube-download-info-api 429 falls back to youtube-mp36 and respects cooldown", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("fbVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+
+    const second = await resolveViaRapidApi("fbVideo2222");
+    assert.equal(second?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("progress_url finished without download_url falls through to youtube-mp36", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/ajax/download.php";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_2_PARAM = "id";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          id: "job999",
+          progress_url:
+            "https://youtube-api-progress-copy-development.up.railway.app/progress?id=job999",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (parsed.host === "youtube-api-progress-copy-development.up.railway.app") {
+      return new Response(
+        JSON.stringify({ success: 1, progress: 1000, text: "Finished" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-after-poll.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await resolveViaRapidApi("pollErr1111");
+    assert.equal(res?.url, "https://cdn.example.com/mp36-after-poll.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-api-progress-copy-development.up.railway.app",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("youtube-download-info-api is prioritized over youtube-mp36 and selects highest-bitrate audio", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  // Intentionally configure youtube-mp36 first and youtube-download-info-api second
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          adaptiveFormats: [
+            {
+              url: "https://cdn.example.com/video-only.mp4",
+              mimeType: 'video/mp4; codecs="avc1"',
+              bitrate: 2500000,
+              hasAudio: false,
+            },
+            {
+              url: "https://cdn.example.com/audio-128.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 128000,
+            },
+            {
+              url: "https://cdn.example.com/audio-256.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 256000,
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("hqVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/audio-256.m4a");
+    assert.equal(first?.mimeType, "audio/mp4");
+    assert.deepEqual(seenHosts, ["youtube-download-info-api.p.rapidapi.com"]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("youtube-download-info-api 429 falls back to youtube-mp36 and respects cooldown", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("fbVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+
+    const second = await resolveViaRapidApi("fbVideo2222");
+    assert.equal(second?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("progress_url finished without download_url falls through to youtube-mp36", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/ajax/download.php";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_2_PARAM = "id";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          id: "job999",
+          progress_url:
+            "https://youtube-api-progress-copy-development.up.railway.app/progress?id=job999",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (parsed.host === "youtube-api-progress-copy-development.up.railway.app") {
+      return new Response(
+        JSON.stringify({ success: 1, progress: 1000, text: "Finished" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-after-poll.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await resolveViaRapidApi("pollErr1111");
+    assert.equal(res?.url, "https://cdn.example.com/mp36-after-poll.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-api-progress-copy-development.up.railway.app",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
 test("Provider 1 429 fails over to Provider 2 and honors cooldown on next call", async () => {
   clearRapidApiCache();
   clearRapidApiCooldowns();
@@ -99,6 +443,178 @@ test("Provider 1 429 fails over to Provider 2 and honors cooldown on next call",
       "primary.rapidapi.com",
       "backup.rapidapi.com",
       "backup.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("youtube-download-info-api is prioritized over youtube-mp36 and selects highest-bitrate audio", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  // Intentionally configure youtube-mp36 first and youtube-download-info-api second
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          adaptiveFormats: [
+            {
+              url: "https://cdn.example.com/video-only.mp4",
+              mimeType: 'video/mp4; codecs="avc1"',
+              bitrate: 2500000,
+              hasAudio: false,
+            },
+            {
+              url: "https://cdn.example.com/audio-128.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 128000,
+            },
+            {
+              url: "https://cdn.example.com/audio-256.m4a",
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 256000,
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("hqVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/audio-256.m4a");
+    assert.equal(first?.mimeType, "audio/mp4");
+    assert.deepEqual(seenHosts, ["youtube-download-info-api.p.rapidapi.com"]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("youtube-download-info-api 429 falls back to youtube-mp36 and respects cooldown", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/info";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-fallback.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("fbVideo1111");
+    assert.equal(first?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+
+    const second = await resolveViaRapidApi("fbVideo2222");
+    assert.equal(second?.url, "https://cdn.example.com/mp36-fallback.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("progress_url finished without download_url falls through to youtube-mp36", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/ajax/download.php";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_2_PARAM = "id";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          id: "job999",
+          progress_url:
+            "https://youtube-api-progress-copy-development.up.railway.app/progress?id=job999",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (parsed.host === "youtube-api-progress-copy-development.up.railway.app") {
+      return new Response(
+        JSON.stringify({ success: 1, progress: 1000, text: "Finished" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-after-poll.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await resolveViaRapidApi("pollErr1111");
+    assert.equal(res?.url, "https://cdn.example.com/mp36-after-poll.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-api-progress-copy-development.up.railway.app",
+      "youtube-mp36.p.rapidapi.com",
     ]);
   } finally {
     globalThis.fetch = origFetch;
@@ -280,6 +796,63 @@ test("youtube-download-info-api 429 falls back to youtube-mp36 and respects cool
     assert.deepEqual(seenHosts, [
       "youtube-download-info-api.p.rapidapi.com",
       "youtube-mp36.p.rapidapi.com",
+      "youtube-mp36.p.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("progress_url finished without download_url falls through to youtube-mp36", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-download-info-api.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/ajax/download.php";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+
+  process.env.RAPIDAPI_YT_2_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_2_PARAM = "id";
+
+  const seenHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    if (parsed.host === "youtube-download-info-api.p.rapidapi.com") {
+      return new Response(
+        JSON.stringify({
+          id: "job999",
+          progress_url:
+            "https://youtube-api-progress-copy-development.up.railway.app/progress?id=job999",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (parsed.host === "youtube-api-progress-copy-development.up.railway.app") {
+      return new Response(
+        JSON.stringify({ success: 1, progress: 1000, text: "Finished" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ link: "https://cdn.example.com/mp36-after-poll.mp3" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await resolveViaRapidApi("pollErr1111");
+    assert.equal(res?.url, "https://cdn.example.com/mp36-after-poll.mp3");
+    assert.deepEqual(seenHosts, [
+      "youtube-download-info-api.p.rapidapi.com",
+      "youtube-api-progress-copy-development.up.railway.app",
       "youtube-mp36.p.rapidapi.com",
     ]);
   } finally {

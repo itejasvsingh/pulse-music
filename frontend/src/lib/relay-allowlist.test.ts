@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isAllowedRelayTarget } from "./relay-allowlist.ts";
+
+test("isAllowedRelayTarget allows HTTPS up.railway.app and specific progress host", () => {
+  assert.equal(
+    isAllowedRelayTarget(
+      new URL("https://youtube-api-progress-copy-development.up.railway.app/dl/abc")
+    ),
+    true
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://my-audio-worker.up.railway.app/file.m4a")),
+    true
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://aac.saavncdn.com/123/song.mp4")),
+    true
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://rr1---sn-abc.googlevideo.com/videoplayback")),
+    true
+  );
+});
+
+test("isAllowedRelayTarget rejects non-HTTPS railway URLs, private IPs, and unknown hosts", () => {
+  assert.equal(
+    isAllowedRelayTarget(
+      new URL("http://youtube-api-progress-copy-development.up.railway.app/dl/abc")
+    ),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://127.0.0.1/audio.mp3")),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://169.254.169.254/latest/meta-data")),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://192.168.1.10/audio.mp3")),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://evil.example.com/audio.mp3")),
+    false
+  );
+});

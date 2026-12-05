@@ -20,8 +20,9 @@ const RAPIDAPI_CACHE_TTL_MS = 25 * 60 * 1000;
 const RAPIDAPI_CACHE_MAX_ENTRIES = 200;
 const COOLDOWN_429_MS = 60 * 60 * 1000; // 60 minutes
 const COOLDOWN_TRANSIENT_MS = 5 * 60 * 1000; // 5 minutes for 403/502/503/504
-const PROGRESS_POLL_INTERVAL_MS = 1500;
-const PROGRESS_POLL_MAX_ATTEMPTS = 16;
+const PROGRESS_POLL_INTERVAL_MS = 1200;
+const PROGRESS_POLL_MAX_ATTEMPTS = 24;
+const PROGRESS_POLL_MAX_MS = 28_000;
 
 const rapidApiCache = new Map<
   string,
@@ -380,11 +381,19 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
 }
 
 function getSafeProgressUrl(data: Record<string, unknown>): string | null {
+  const nestedData =
+    data.data && typeof data.data === "object"
+      ? (data.data as Record<string, unknown>)
+      : undefined;
   const raw =
     typeof data.progress_url === "string"
       ? data.progress_url
       : typeof data.progressUrl === "string"
       ? data.progressUrl
+      : typeof nestedData?.progress_url === "string"
+      ? nestedData.progress_url
+      : typeof nestedData?.progressUrl === "string"
+      ? nestedData.progressUrl
       : null;
   if (!raw) return null;
   try {
@@ -401,14 +410,21 @@ async function pollProgressUrl(
   progressUrl: string,
   extraHint?: Record<string, string>
 ): Promise<RapidApiResolvedAudio> {
+  const deadline = Date.now() + PROGRESS_POLL_MAX_MS;
+
   for (let attempt = 0; attempt < PROGRESS_POLL_MAX_ATTEMPTS; attempt++) {
     if (attempt > 0) {
-      await new Promise((r) => setTimeout(r, PROGRESS_POLL_INTERVAL_MS));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise((r) =>
+        setTimeout(r, Math.min(PROGRESS_POLL_INTERVAL_MS, remaining))
+      );
     }
+    if (Date.now() >= deadline) break;
 
     const res = await fetch(progressUrl, {
       method: "GET",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       throw new Error(`progress_url HTTP ${res.status}`);
@@ -430,6 +446,7 @@ async function pollProgressUrl(
     const statusStr = String(pollJson.status || "").toLowerCase();
     const textStr = String(pollJson.text || "").toLowerCase();
     const progressNum = Number(pollJson.progress ?? 0);
+    const isSuccessFlag = pollJson.success === true || pollJson.success === 1;
 
     if (
       statusStr === "failed" ||
@@ -442,8 +459,11 @@ async function pollProgressUrl(
       );
     }
 
-    if (Number.isFinite(progressNum) && progressNum >= 1000) {
-      throw new Error("Conversion finished (progress 1000) without download_url");
+    if (
+      (Number.isFinite(progressNum) && progressNum >= 1000) ||
+      (isSuccessFlag && textStr === "finished")
+    ) {
+      throw new Error("Conversion finished without download_url");
     }
   }
 

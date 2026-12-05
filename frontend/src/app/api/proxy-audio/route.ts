@@ -1,66 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Range",
-  "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
-};
-
-const ALLOWED_DOMAIN_SUFFIXES = ["saavncdn.com", "googlevideo.com"];
-
-function isPrivateOrLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host.endsWith(".local")
-  ) {
-    return true;
-  }
-  if (/^127\./.test(host) || /^10\./.test(host) || /^169\.254\./.test(host)) {
-    return true;
-  }
-  if (/^192\.168\./.test(host)) {
-    return true;
-  }
-  const m172 = host.match(/^172\.(\d+)\./);
-  if (m172) {
-    const second = Number(m172[1]);
-    if (second >= 16 && second <= 31) return true;
-  }
-  if (/^(fc|fd|fe80)/i.test(host)) {
-    return true;
-  }
-  return false;
-}
-
-function isAllowedTarget(parsed: URL, backendUrl?: string): boolean {
-  const host = parsed.hostname.toLowerCase();
-
-  if (backendUrl) {
-    try {
-      const backendParsed = new URL(backendUrl);
-      if (
-        parsed.origin === backendParsed.origin &&
-        parsed.pathname.startsWith("/api/audio/")
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore invalid backend URL
-    }
-  }
-
-  if (isPrivateOrLoopbackHost(host)) {
-    return false;
-  }
-
-  return ALLOWED_DOMAIN_SUFFIXES.some(
-    (suffix) => host === suffix || host.endsWith(`.${suffix}`)
-  );
-}
+import {
+  isAllowedRelayTarget,
+  RELAY_CORS_HEADERS as CORS_HEADERS,
+} from "@/lib/relay-allowlist";
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
@@ -95,7 +37,7 @@ export async function GET(request: NextRequest) {
   }
 
   const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "");
-  if (!isAllowedTarget(parsed, backendUrl)) {
+  if (!isAllowedRelayTarget(parsed, backendUrl)) {
     return NextResponse.json(
       { error: "Host not allowed" },
       { status: 403, headers: CORS_HEADERS }
