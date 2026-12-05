@@ -8,6 +8,7 @@ import {
   parsePlaylistUrl,
   pickStrictTrackMatch,
 } from "@/lib/playlist-import";
+import { fetchPublicSpotifyPlaylist } from "@/lib/spotify-public";
 import type { Track } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -193,9 +194,19 @@ export async function POST(request: NextRequest) {
     let sourceTracks: SourceTrackMeta[] = [];
 
     if (parsed.provider === "spotify") {
-      const sp = await fetchSpotifyPlaylist(parsed.id);
-      playlistName = sp.name;
-      sourceTracks = sp.tracks;
+      try {
+        const sp = await fetchSpotifyPlaylist(parsed.id);
+        playlistName = sp.name;
+        sourceTracks = sp.tracks;
+      } catch (spErr) {
+        if (spErr instanceof Error && spErr.message === "SPOTIFY_NOT_CONFIGURED") {
+          const pub = await fetchPublicSpotifyPlaylist(parsed.id);
+          playlistName = pub.title;
+          sourceTracks = pub.tracks;
+        } else {
+          throw spErr;
+        }
+      }
     } else {
       const yt = await getYouTubePlaylistMetadata(parsed.id);
       playlistName = yt.name;

@@ -1008,20 +1008,28 @@ export default function PulseApp() {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const isSilentUnlock = () =>
+      audio.src.startsWith("data:audio/wav") ||
+      audio.currentSrc.startsWith("data:audio/wav");
+
     const onTimeUpdate = () => {
+      if (isSilentUnlock()) return;
       const nowTime = audio.currentTime || 0;
       setCurrentTime(nowTime);
     };
     const onLoadedMetadata = () => {
+      if (isSilentUnlock()) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
       }
     };
     const onPlay = () => {
+      if (isSilentUnlock()) return;
       wasInterruptedRef.current = false;
       setIsPlaying(true);
     };
     const onPlaying = () => {
+      if (isSilentUnlock()) return;
       const active = currentTrackRef.current;
       if (playTapTimeRef.current !== null) {
         const elapsed = performance.now() - playTapTimeRef.current;
@@ -1034,12 +1042,14 @@ export default function PulseApp() {
       }
     };
     const onPause = () => {
+      if (isSilentUnlock()) return;
       if (!userPausedRef.current && !audio.ended) {
         wasInterruptedRef.current = true;
       }
       setIsPlaying(false);
     };
     const onEnded = () => {
+      if (isSilentUnlock()) return;
       wasInterruptedRef.current = false;
       if (sleepTimerRef.current?.mode === "end_of_track") {
         setSleepTimer(null);
@@ -1094,7 +1104,30 @@ export default function PulseApp() {
 
       handleNext();
     };
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+    const onStalled = () => {
+      if (isSilentUnlock() || userPausedRef.current || audio.ended || !audio.src) {
+        return;
+      }
+      clearStallTimer();
+      stallTimer = setTimeout(() => {
+        if (userPausedRef.current || audio.ended || !audio.src || isSilentUnlock()) {
+          return;
+        }
+        if (audio.paused) {
+          audio.play().catch(() => {});
+        }
+      }, 450);
+    };
     const onError = () => {
+      clearStallTimer();
+      if (isSilentUnlock()) return;
       if (!audio.currentSrc && !audio.getAttribute("src")) return;
       const active = currentTrackRef.current;
       if (!active) return;
@@ -1128,7 +1161,6 @@ export default function PulseApp() {
           const relayUrl = activeFallbackUrlRef.current;
           activeFallbackUrlRef.current = null;
           audio.src = relayUrl;
-          audio.load();
           void audio.play().catch((error: unknown) => {
             reportPlayRejection(error, active.id);
           });
@@ -1142,7 +1174,6 @@ export default function PulseApp() {
             (renderUrl) => {
               if (renderUrl && currentTrackRef.current?.id === active.id) {
                 audio.src = renderUrl;
-                audio.load();
                 void audio.play().catch((error: unknown) => {
                   reportPlayRejection(error, active.id);
                   showToast("Playing in YouTube player: works only while the screen is on.");
@@ -1164,17 +1195,6 @@ export default function PulseApp() {
         showToast("Audio stream failed to load");
       }
     };
-    const onStalled = () => {
-      if (process.env.NODE_ENV === "development") {
-        console.warn("[Pulse] Audio stream stalled", {
-          trackId: currentTrackRef.current?.id,
-          source: currentTrackRef.current?.source,
-          currentSrc: audio.currentSrc,
-          networkState: audio.networkState,
-          readyState: audio.readyState,
-        });
-      }
-    };
 
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
@@ -1182,18 +1202,19 @@ export default function PulseApp() {
     audio.addEventListener("playing", onPlaying);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
-    audio.addEventListener("error", onError);
     audio.addEventListener("stalled", onStalled);
+    audio.addEventListener("error", onError);
 
     return () => {
+      clearStallTimer();
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("playing", onPlaying);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
-      audio.removeEventListener("error", onError);
       audio.removeEventListener("stalled", onStalled);
+      audio.removeEventListener("error", onError);
     };
   }, [handleNext, loadAndPlayIndex, reportPlayRejection, showToast]);
 
@@ -1258,6 +1279,101 @@ export default function PulseApp() {
       cancelled = true;
     };
   }, []);
+
+  // Seed featured Spotify playlists (resolved 100% to YouTube tracks) once without duplicates
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    let cancelled = false;
+    const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
+
+    async function seedFeaturedSpotifyPlaylists() {
+      const missingIds: string[] = [];
+      for (const id of defaultIds) {
+        const metaKey = user?.uid
+          ? `spotify_${id}:${user.uid}`
+          : `spotify_${id}`;
+        const already = await db.syncMeta.get(metaKey).catch(() => undefined);
+        if (!already) missingIds.push(id);
+      }
+      if (missingIds.length === 0 || cancelled) return;
+
+      const res = await fetch(
+        `/api/music/import-spotify?ids=${encodeURIComponent(missingIds.join(","))}`
+      );
+      if (!res.ok || cancelled) return;
+      const data = (await res.json()) as {
+        playlists?: Array<{
+          id: string;
+          playlistKey: string;
+          title: string;
+          tracks: Track[];
+        }>;
+      };
+
+      const resolvedLists = data.playlists ?? [];
+      if (resolvedLists.length === 0 || cancelled) return;
+
+      if (user?.uid) {
+        const snap = await getCloudLibrarySnapshot(user.uid).catch(() => null);
+        const existingNames = new Set(
+          (snap?.playlists ?? []).map((p) => p.name.trim().toLowerCase())
+        );
+        for (const pl of resolvedLists) {
+          if (cancelled || pl.tracks.length === 0) continue;
+          const metaKey = `${pl.playlistKey}:${user.uid}`;
+          if (!existingNames.has(pl.title.trim().toLowerCase())) {
+            const newId = await createCloudPlaylist(user.uid, pl.title);
+            for (const track of pl.tracks) {
+              await addCloudPlaylistTrack(user.uid, newId, track);
+            }
+          }
+          await db.syncMeta
+            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
+      } else {
+        const existingLocal = await db.playlists.toArray().catch(() => []);
+        const existingNames = new Set(
+          existingLocal.map((p) => p.name.trim().toLowerCase())
+        );
+        for (const pl of resolvedLists) {
+          if (cancelled || pl.tracks.length === 0) continue;
+          const metaKey = pl.playlistKey;
+          if (!existingNames.has(pl.title.trim().toLowerCase())) {
+            const localId = Number(
+              await db.playlists.add({
+                name: pl.title,
+                createdAt: Date.now(),
+              })
+            );
+            const now = Date.now();
+            await db.playlistTracks.bulkAdd(
+              pl.tracks.map((t, i) => ({
+                playlistId: localId,
+                id: t.id,
+                source: t.source,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                image: t.image,
+                duration: t.duration,
+                addedAt: now + i,
+                order: i,
+              }))
+            );
+          }
+          await db.syncMeta
+            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
+      }
+    }
+
+    void seedFeaturedSpotifyPlaylists().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
 
   // Persist playback session to IndexedDB (debounced)
   useEffect(() => {
@@ -1402,7 +1518,18 @@ export default function PulseApp() {
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
 
-    navigator.mediaSession.setActionHandler("play", () => {
+    const safeSetAction = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported MediaSession actions on older mobile browsers
+      }
+    };
+
+    safeSetAction("play", () => {
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
       if (ytEmbedTrack) {
@@ -1416,7 +1543,7 @@ export default function PulseApp() {
         });
       }
     });
-    navigator.mediaSession.setActionHandler("pause", () => {
+    safeSetAction("pause", () => {
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
       if (ytEmbedTrack) {
@@ -1426,7 +1553,7 @@ export default function PulseApp() {
         audioRef.current?.pause();
       }
     });
-    navigator.mediaSession.setActionHandler("stop", () => {
+    safeSetAction("stop", () => {
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
       if (ytEmbedTrack) {
@@ -1437,13 +1564,13 @@ export default function PulseApp() {
         setIsPlaying(false);
       }
     });
-    navigator.mediaSession.setActionHandler("nexttrack", () => {
+    safeSetAction("nexttrack", () => {
       handleNext();
     });
-    navigator.mediaSession.setActionHandler("previoustrack", () => {
+    safeSetAction("previoustrack", () => {
       handlePrev();
     });
-    navigator.mediaSession.setActionHandler("seekto", (details) => {
+    safeSetAction("seekto", (details) => {
       if (typeof details.seekTime === "number") {
         handleSeek(details.seekTime);
       }
