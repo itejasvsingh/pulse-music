@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { formatDuration } from "@/lib/format";
 import { PULSE_PRESS_CLASS, PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
@@ -43,7 +43,7 @@ interface TrackRowProps {
   onRemove?: (track: Track) => void;
 }
 
-export function TrackRow({
+export const TrackRow = memo(function TrackRow({
   track,
   isActive,
   isPlaying,
@@ -120,14 +120,20 @@ export function TrackRow({
               {track.title}
             </p>
             <span
-              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
                 track.source === "saavn"
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
-                  : "bg-rose-50 text-rose-700 border border-rose-200/80"
+                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
+                  : "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/60"
               }`}
             >
-              {track.source === "saavn" ? "Saavn" : "YT"}
+              {track.source === "saavn" ? "via Saavn" : "via YouTube"}
             </span>
+            {isDownloaded && (
+              <span className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60">
+                <CheckCircle2 className="h-2.5 w-2.5" />
+                Downloaded
+              </span>
+            )}
           </div>
           <p className="truncate text-xs text-zinc-500">
             {isDownloading && downloadStatus
@@ -143,7 +149,7 @@ export function TrackRow({
           type="button"
           onClick={() => onToggleLike(track)}
           aria-label={isLiked ? "Unlike track" : "Like track"}
-          className={`flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 ${PULSE_PRESS_CLASS}`}
+          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
           <motion.span
             animate={isLiked ? { scale: [1, 1.28, 1] } : { scale: 1 }}
@@ -162,7 +168,7 @@ export function TrackRow({
           type="button"
           onClick={() => onAddToPlaylist(track)}
           aria-label="Add to playlist"
-          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
         >
           <ListPlus className="h-4 w-4" />
         </button>
@@ -197,7 +203,7 @@ export function TrackRow({
               ? "Download failed — tap to retry"
               : undefined
           }
-          className="relative flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-zinc-200/60 active:scale-95 disabled:opacity-90"
+          className={`relative flex h-11 w-11 items-center justify-center rounded-full hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-90 ${PULSE_PRESS_CLASS}`}
         >
           {isDownloading ? (
             <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
@@ -216,7 +222,7 @@ export function TrackRow({
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-label="More track options"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+              className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
             >
               <MoreVertical className="h-4 w-4" />
             </button>
@@ -264,7 +270,7 @@ export function TrackRow({
             type="button"
             onClick={onMoveUp}
             aria-label="Move track up"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </button>
@@ -275,7 +281,7 @@ export function TrackRow({
             type="button"
             onClick={onMoveDown}
             aria-label="Move track down"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 active:scale-95"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
           >
             <ArrowDown className="h-3.5 w-3.5" />
           </button>
@@ -286,7 +292,7 @@ export function TrackRow({
             type="button"
             onClick={() => onRemove(track)}
             aria-label="Remove"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -294,4 +300,4 @@ export function TrackRow({
       </div>
     </div>
   );
-}
+});

@@ -258,7 +258,7 @@ export function NowPlayingSheet({
           type="button"
           onClick={onClose}
           aria-label="Collapse player"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
         >
           <ChevronDown className="h-5 w-5" />
         </button>
@@ -267,12 +267,22 @@ export function NowPlayingSheet({
           <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
             Now Playing
           </span>
-          {isOfflinePlayback && (
-            <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-              <WifiOff className="h-3 w-3" />
-              Offline
+          <div className="mt-0.5 flex items-center gap-1">
+            <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
+              {track.source === "saavn" ? "via Saavn" : "via YouTube"}
             </span>
-          )}
+            {isOfflinePlayback ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                <WifiOff className="h-3 w-3" />
+                Offline
+              </span>
+            ) : isDownloaded ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                Downloaded
+              </span>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -282,7 +292,7 @@ export function NowPlayingSheet({
               setActiveView((prev) => (prev === "lyrics" ? "player" : "lyrics"))
             }
             aria-label="Toggle lyrics"
-            className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
               activeView === "lyrics"
                 ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
@@ -297,7 +307,7 @@ export function NowPlayingSheet({
               setActiveView((prev) => (prev === "queue" ? "player" : "queue"))
             }
             aria-label="Toggle queue"
-            className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
               activeView === "queue"
                 ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
