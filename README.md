@@ -37,6 +37,8 @@ npm run dev
    - `RAPIDAPI_YT_PARAM` (optional; query/body param name, `url` default, or `id` if the provider expects raw 11-char video ID)
    - `RAPIDAPI_YT_EXTRA` (optional; extra query string like `format=mp3` or JSON string merged into query/body)
    - `RAPIDAPI_YT_KEY` (optional; per-provider RapidAPI key override, defaults to `RAPIDAPI_KEY`)
+   - `RAPIDAPI3_HOST` (optional; e.g. `youtube-music-api3.p.rapidapi.com`, used only as a YouTube search fallback when Piped fails or returns empty)
+   - `RAPIDAPI3_KEY` (optional; RapidAPI key for `RAPIDAPI3_HOST`, used only as a YouTube search fallback)
    - `SPOTIFY_CLIENT_ID` (optional; enables importing public Spotify playlists by link)
    - `SPOTIFY_CLIENT_SECRET` (optional; required if `SPOTIFY_CLIENT_ID` is set)
    - `FIREBASE_ADMIN_PROJECT_ID` (optional, on backend; enables Phone Number + PIN login via Firebase Admin custom tokens)

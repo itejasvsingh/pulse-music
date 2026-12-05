@@ -319,36 +319,267 @@ function extractPipedVideoId(urlOrId?: string): string | null {
   return null;
 }
 
+const RAPIDAPI3_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const RAPIDAPI3_SEARCH_CACHE_MAX_ENTRIES = 100;
+const rapidApi3SearchCache = new Map<
+  string,
+  { tracks: Track[]; expiresAt: number }
+>();
+
+export function clearRapidApiSearchCache(): void {
+  rapidApi3SearchCache.clear();
+}
+
+function getRapidApi3Config(): { host: string; key: string } | null {
+  const host = process.env.RAPIDAPI3_HOST?.trim() ?? "";
+  const key = process.env.RAPIDAPI3_KEY?.trim() ?? "";
+  if (!host || !key) return null;
+  return { host, key };
+}
+
+function parseDurationSeconds(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.round(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      return Math.round(Number(trimmed));
+    }
+    const parts = trimmed.split(":").map((p) => Number(p));
+    if (parts.length >= 2 && parts.length <= 3 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
+      return parts.reduce((acc, part) => acc * 60 + part, 0);
+    }
+  }
+  return 0;
+}
+
+interface RapidApiYtMusicItem {
+  videoId?: string;
+  id?: string;
+  url?: string;
+  title?: string;
+  name?: string;
+  artist?: string | { name?: string };
+  artists?: Array<string | { name?: string }>;
+  author?: string;
+  uploaderName?: string;
+  album?: string | { name?: string };
+  thumbnail?: string | { url?: string };
+  thumbnails?: Array<string | { url?: string }>;
+  image?: string;
+  duration?: number | string;
+  duration_seconds?: number;
+}
+
+function pickRapidApiImage(item: RapidApiYtMusicItem, videoId: string): string {
+  if (typeof item.thumbnail === "string" && item.thumbnail) return item.thumbnail;
+  if (item.thumbnail && typeof item.thumbnail === "object" && item.thumbnail.url) {
+    return item.thumbnail.url;
+  }
+  if (Array.isArray(item.thumbnails) && item.thumbnails.length > 0) {
+    const last = item.thumbnails[item.thumbnails.length - 1];
+    if (typeof last === "string" && last) return last;
+    if (last && typeof last === "object" && last.url) return last.url;
+  }
+  if (typeof item.image === "string" && item.image) return item.image;
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+}
+
+function pickRapidApiArtist(item: RapidApiYtMusicItem): string {
+  if (Array.isArray(item.artists) && item.artists.length > 0) {
+    const names = item.artists
+      .map((a) => (typeof a === "string" ? a : a?.name))
+      .filter((n): n is string => Boolean(n && n.trim()));
+    if (names.length > 0) return decodeHtml(names.join(", "));
+  }
+  if (typeof item.artist === "string" && item.artist.trim()) {
+    return decodeHtml(item.artist.trim());
+  }
+  if (item.artist && typeof item.artist === "object" && item.artist.name?.trim()) {
+    return decodeHtml(item.artist.name.trim());
+  }
+  if (typeof item.author === "string" && item.author.trim()) {
+    return decodeHtml(item.author.trim());
+  }
+  if (typeof item.uploaderName === "string" && item.uploaderName.trim()) {
+    return decodeHtml(item.uploaderName.trim());
+  }
+  return "YouTube";
+}
+
+function pickRapidApiAlbum(item: RapidApiYtMusicItem): string {
+  if (typeof item.album === "string" && item.album.trim()) {
+    return decodeHtml(item.album.trim());
+  }
+  if (item.album && typeof item.album === "object" && item.album.name?.trim()) {
+    return decodeHtml(item.album.name.trim());
+  }
+  return "YouTube";
+}
+
+function mapRapidApiYtMusicItem(item: RapidApiYtMusicItem): Track | null {
+  const vid =
+    extractPipedVideoId(item.videoId) ??
+    extractPipedVideoId(item.id) ??
+    extractPipedVideoId(item.url);
+  if (!vid) return null;
+
+  return {
+    id: vid,
+    source: "youtube",
+    title: decodeHtml((item.title || item.name || "Untitled").trim()),
+    artist: pickRapidApiArtist(item),
+    album: pickRapidApiAlbum(item),
+    image: pickRapidApiImage(item, vid),
+    duration: parseDurationSeconds(item.duration_seconds ?? item.duration),
+  };
+}
+
+export async function searchYouTubeMusicRapidAPI(
+  query: string,
+  filter: "music_songs" | "videos" = "music_songs"
+): Promise<Track[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const config = getRapidApi3Config();
+  if (!config) return [];
+
+  const cacheKey = `${filter}:${trimmed.toLowerCase()}`;
+  const now = Date.now();
+  const cached = rapidApi3SearchCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return cached.tracks;
+  }
+  if (cached) {
+    rapidApi3SearchCache.delete(cacheKey);
+  }
+
+  const type = filter === "videos" ? "video" : "song";
+  const headers = {
+    Accept: "application/json",
+    "x-rapidapi-host": config.host,
+    "x-rapidapi-key": config.key,
+  };
+
+  let res = await fetch(
+    `https://${config.host}/search?q=${encodeURIComponent(trimmed)}&type=${type}`,
+    {
+      headers,
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    }
+  );
+  if (res.status === 400 || res.status === 422) {
+    res = await fetch(
+      `https://${config.host}/search?query=${encodeURIComponent(trimmed)}&type=${type}`,
+      {
+        headers,
+        signal: AbortSignal.timeout(4000),
+        cache: "no-store",
+      }
+    );
+  }
+  if (!res.ok) {
+    throw new Error(`RapidAPI YouTube Music search failed (${res.status})`);
+  }
+
+  const json = (await res.json()) as
+    | RapidApiYtMusicItem[]
+    | {
+        results?: RapidApiYtMusicItem[];
+        items?: RapidApiYtMusicItem[];
+        songs?: RapidApiYtMusicItem[];
+        tracks?: RapidApiYtMusicItem[];
+        data?: RapidApiYtMusicItem[] | { results?: RapidApiYtMusicItem[]; items?: RapidApiYtMusicItem[] };
+      };
+
+  const rawList: RapidApiYtMusicItem[] = Array.isArray(json)
+    ? json
+    : json.results ??
+      json.items ??
+      json.songs ??
+      json.tracks ??
+      (Array.isArray(json.data)
+        ? json.data
+        : json.data?.results ?? json.data?.items ?? []);
+
+  const tracks = rawList
+    .map(mapRapidApiYtMusicItem)
+    .filter((t): t is Track => t !== null)
+    .slice(0, 20);
+
+  for (const [k, v] of rapidApi3SearchCache) {
+    if (now >= v.expiresAt) rapidApi3SearchCache.delete(k);
+  }
+  if (rapidApi3SearchCache.size >= RAPIDAPI3_SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = rapidApi3SearchCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      rapidApi3SearchCache.delete(oldestKey);
+    }
+  }
+  rapidApi3SearchCache.set(cacheKey, {
+    tracks,
+    expiresAt: now + RAPIDAPI3_SEARCH_CACHE_TTL_MS,
+  });
+
+  return tracks;
+}
+
 export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
 ): Promise<Track[]> {
-  const data = await fetchPipedSearchFallback<{
-    items?: Array<{
-      url?: string;
-      title?: string;
-      uploaderName?: string;
-      thumbnail?: string;
-      duration?: number;
-    }>;
-  }>(`/search?q=${encodeURIComponent(query)}&filter=${filter}`);
+  let pipedError: unknown = null;
+  try {
+    const data = await fetchPipedSearchFallback<{
+      items?: Array<{
+        url?: string;
+        title?: string;
+        uploaderName?: string;
+        thumbnail?: string;
+        duration?: number;
+      }>;
+    }>(`/search?q=${encodeURIComponent(query)}&filter=${filter}`);
 
-  return (data.items ?? [])
-    .map((item): Track | null => {
-      const vid = extractPipedVideoId(item.url);
-      if (!vid) return null;
-      return {
-        id: vid,
-        source: "youtube" as const,
-        title: item.title || "Untitled",
-        artist: item.uploaderName || "YouTube",
-        album: "YouTube",
-        image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-        duration: Number(item.duration) || 0,
-      };
-    })
-    .filter((t): t is Track => t !== null)
-    .slice(0, 20);
+    const pipedTracks = (data.items ?? [])
+      .map((item): Track | null => {
+        const vid = extractPipedVideoId(item.url);
+        if (!vid) return null;
+        return {
+          id: vid,
+          source: "youtube" as const,
+          title: item.title || "Untitled",
+          artist: item.uploaderName || "YouTube",
+          album: "YouTube",
+          image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          duration: Number(item.duration) || 0,
+        };
+      })
+      .filter((t): t is Track => t !== null)
+      .slice(0, 20);
+
+    if (pipedTracks.length > 0) {
+      return pipedTracks;
+    }
+  } catch (err) {
+    pipedError = err;
+  }
+
+  if (getRapidApi3Config()) {
+    try {
+      return await searchYouTubeMusicRapidAPI(query, filter);
+    } catch {
+      return [];
+    }
+  }
+
+  if (pipedError) {
+    throw pipedError;
+  }
+  return [];
 }
 
 export { selectBestPipedAudioStream, type PipedAudioStream };

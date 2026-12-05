@@ -50,10 +50,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (source === "all") {
+      const ytTimeoutMs =
+        process.env.RAPIDAPI3_HOST && process.env.RAPIDAPI3_KEY ? 7500 : 4000;
       const ytWithTimeout = Promise.race([
         searchYouTube(query, ytFilter),
         new Promise<Track[]>((_, reject) =>
-          setTimeout(() => reject(new Error("YouTube search timed out")), 4000)
+          setTimeout(
+            () => reject(new Error("YouTube search timed out")),
+            ytTimeoutMs
+          )
         ),
       ]);
       const [saavnRes, ytRes] = await Promise.allSettled([
