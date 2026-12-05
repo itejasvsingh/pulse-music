@@ -70,7 +70,7 @@ export const TrackRow = memo(function TrackRow({
 
   return (
     <div
-      className={`relative group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
+      className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors ${
         isActive
           ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
           : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
@@ -81,9 +81,9 @@ export const TrackRow = memo(function TrackRow({
         type="button"
         onPointerDown={() => onPointerDown?.(track)}
         onClick={() => onPlay(track)}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left"
       >
-        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 border border-zinc-200/70">
+        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
           {track.image ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -120,7 +120,7 @@ export const TrackRow = memo(function TrackRow({
               {track.title}
             </p>
             <span
-              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
+              className={`hidden sm:inline-flex shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
                 track.source === "saavn"
                   ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
                   : "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/60"
@@ -135,21 +135,24 @@ export const TrackRow = memo(function TrackRow({
               </span>
             )}
           </div>
-          <p className="truncate text-xs text-zinc-500">
+          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
             {isDownloading && downloadStatus
               ? downloadStatus
               : `${track.artist}${track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}`}
+            <span className="sm:hidden text-zinc-400 dark:text-zinc-500">
+              {` · ${track.source === "saavn" ? "Saavn" : "YT"}`}
+            </span>
           </p>
         </div>
       </button>
 
       {/* Action buttons */}
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0 sm:gap-0.5">
         <button
           type="button"
           onClick={() => onToggleLike(track)}
           aria-label={isLiked ? "Unlike track" : "Like track"}
-          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
+          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
           <motion.span
             animate={isLiked ? { scale: [1, 1.28, 1] } : { scale: 1 }}
@@ -168,7 +171,7 @@ export const TrackRow = memo(function TrackRow({
           type="button"
           onClick={() => onAddToPlaylist(track)}
           aria-label="Add to playlist"
-          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
+          className={`hidden sm:flex h-10 w-10 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
         >
           <ListPlus className="h-4 w-4" />
         </button>
@@ -203,67 +206,76 @@ export const TrackRow = memo(function TrackRow({
               ? "Download failed — tap to retry"
               : undefined
           }
-          className={`relative flex h-11 w-11 items-center justify-center rounded-full hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-90 ${PULSE_PRESS_CLASS}`}
+          className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-90 ${PULSE_PRESS_CLASS}`}
         >
           {isDownloading ? (
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-700" />
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-700 dark:text-zinc-300" />
           ) : isDownloaded ? (
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           ) : downloadError ? (
             <RotateCcw className="h-4 w-4 text-rose-500" />
           ) : (
-            <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700" />
+            <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200" />
           )}
         </button>
 
-        {(onPlayNext || onAddToQueue) && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              aria-label="More track options"
-              className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
-            >
-              <MoreVertical className="h-4 w-4" />
-            </button>
-            {menuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-20"
-                  onClick={() => setMenuOpen(false)}
-                />
-                <div className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-lg">
-                  {onPlayNext && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onPlayNext(track);
-                        setMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      <ListStart className="h-3.5 w-3.5" />
-                      Play next
-                    </button>
-                  )}
-                  {onAddToQueue && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddToQueue(track);
-                        setMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      <ListEnd className="h-3.5 w-3.5" />
-                      Add to queue
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
+        <div className={`relative ${onPlayNext || onAddToQueue ? "" : "sm:hidden"}`}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label="More track options"
+            className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
+          >
+            <MoreVertical className="h-4 w-4" />
+          </button>
+          {menuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-20"
+                onClick={() => setMenuOpen(false)}
+              />
+              <div className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddToPlaylist(track);
+                    setMenuOpen(false);
+                  }}
+                  className="flex sm:hidden w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                  Add to playlist
+                </button>
+                {onPlayNext && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlayNext(track);
+                      setMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  >
+                    <ListStart className="h-3.5 w-3.5" />
+                    Play next
+                  </button>
+                )}
+                {onAddToQueue && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddToQueue(track);
+                      setMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  >
+                    <ListEnd className="h-3.5 w-3.5" />
+                    Add to queue
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
 
         {onMoveUp && (
           <button

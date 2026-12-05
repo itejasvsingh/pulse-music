@@ -207,7 +207,7 @@ export function ArtistView({
               <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
                 Albums
               </h3>
-              <div className="flex gap-3 overflow-x-auto pb-2">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-2">
                 {albums.map((alb) => (
                   <button
                     key={alb.id}
@@ -249,7 +249,7 @@ export function ArtistView({
               <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
                 Singles &amp; EPs
               </h3>
-              <div className="flex gap-3 overflow-x-auto pb-2">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-2">
                 {singles.map((alb) => (
                   <button
                     key={alb.id}
@@ -291,7 +291,7 @@ export function ArtistView({
               <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
                 Similar Artists
               </h3>
-              <div className="flex gap-3 overflow-x-auto pb-2">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-2">
                 {relatedArtists.map((rel) => (
                   <button
                     key={rel.id}

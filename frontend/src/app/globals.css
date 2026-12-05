@@ -25,6 +25,16 @@ body {
   color: var(--foreground);
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Clean touch-friendly range slider */

@@ -1306,12 +1306,32 @@ export default function PulseApp() {
     };
   }, []);
 
-  // Resume after iOS audio interruption (phone call, Siri) only if playing before
+  // Resume after iOS audio interruption (phone call, Siri, switching PWAs) only if playing before
   useEffect(() => {
-    const tryResumeAfterInterruption = () => {
-      if (document.visibilityState && document.visibilityState !== "visible") {
-        return;
+    type AudioSessionLike = {
+      type: string;
+      state?: string;
+      addEventListener?: (event: string, listener: () => void) => void;
+      removeEventListener?: (event: string, listener: () => void) => void;
+    };
+    const navWithAudioSession = navigator as Navigator & {
+      audioSession?: AudioSessionLike;
+    };
+
+    const ensurePlaybackAudioSession = () => {
+      try {
+        if (navWithAudioSession.audioSession && navWithAudioSession.audioSession.type !== "playback") {
+          navWithAudioSession.audioSession.type = "playback";
+        }
+      } catch {
+        // Ignore on browsers without AudioSession API
       }
+    };
+
+    ensurePlaybackAudioSession();
+
+    const tryResumeAfterInterruption = () => {
+      ensurePlaybackAudioSession();
       const audio = audioRef.current;
       if (
         audio &&
@@ -1325,16 +1345,35 @@ export default function PulseApp() {
       }
     };
 
-    document.addEventListener("visibilitychange", tryResumeAfterInterruption);
-    window.addEventListener("focus", tryResumeAfterInterruption);
-    window.addEventListener("pageshow", tryResumeAfterInterruption);
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") {
+        return;
+      }
+      tryResumeAfterInterruption();
+    };
+
+    const onAudioSessionStateChange = () => {
+      const state = navWithAudioSession.audioSession?.state;
+      if (!state || state === "active") {
+        tryResumeAfterInterruption();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    window.addEventListener("pageshow", onVisibilityOrFocus);
+    navWithAudioSession.audioSession?.addEventListener?.(
+      "statechange",
+      onAudioSessionStateChange
+    );
     return () => {
-      document.removeEventListener(
-        "visibilitychange",
-        tryResumeAfterInterruption
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      window.removeEventListener("pageshow", onVisibilityOrFocus);
+      navWithAudioSession.audioSession?.removeEventListener?.(
+        "statechange",
+        onAudioSessionStateChange
       );
-      window.removeEventListener("focus", tryResumeAfterInterruption);
-      window.removeEventListener("pageshow", tryResumeAfterInterruption);
     };
   }, []);
 
@@ -1848,7 +1887,7 @@ export default function PulseApp() {
           </div>
           <div className="flex items-center gap-2">
             {isOfflinePlayback && currentTrack && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                 <WifiOff className="h-3.5 w-3.5" />
                 Playing Offline
               </span>
@@ -1859,8 +1898,8 @@ export default function PulseApp() {
               aria-label="Account and cloud sync"
               className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition active:scale-95 ${
                 user
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
+                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
               }`}
             >
               {user ? (

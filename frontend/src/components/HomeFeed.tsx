@@ -207,7 +207,7 @@ export function HomeFeed({
               Clear
             </button>
           </div>
-          <div className="flex gap-3 overflow-x-auto pb-1">
+          <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
             {recentlyPlayed.map((t, idx) => (
               <button
                 key={`${t.id}-${idx}`}
@@ -243,7 +243,7 @@ export function HomeFeed({
 
       {/* Mood & Language Category Pills */}
       {feed.categories.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
           <button
             type="button"
             onClick={() => handleSelectCategory(null)}
@@ -316,7 +316,7 @@ export function HomeFeed({
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Albums
                   </h3>
-                  <div className="flex gap-3 overflow-x-auto pb-1">
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
                     {categoryAlbums.map((alb) => (
                       <button
                         key={alb.id}
@@ -355,7 +355,7 @@ export function HomeFeed({
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Playlists
                   </h3>
-                  <div className="flex gap-3 overflow-x-auto pb-1">
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
                     {categoryPlaylists.map((pl) => (
                       <button
                         key={pl.id}
@@ -419,7 +419,7 @@ export function HomeFeed({
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                 Top Charts &amp; Playlists
               </h2>
-              <div className="flex gap-3 overflow-x-auto pb-1">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
                 {feed.topCharts.map((chart) => (
                   <button
                     key={chart.id}
@@ -461,7 +461,7 @@ export function HomeFeed({
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                 Trending Albums
               </h2>
-              <div className="flex gap-3 overflow-x-auto pb-1">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
                 {feed.trendingAlbums.map((alb) => (
                   <button
                     key={alb.id}
@@ -501,7 +501,7 @@ export function HomeFeed({
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                 Trending Artists
               </h2>
-              <div className="flex gap-3 overflow-x-auto pb-1">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
                 {feed.trendingArtists.map((art) => (
                   <button
                     key={art.id}
