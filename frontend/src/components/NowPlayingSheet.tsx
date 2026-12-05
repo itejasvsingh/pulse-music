@@ -4,12 +4,17 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   ChevronDown,
+  Gauge,
   Heart,
   ListMusic,
+  ListPlus,
   Loader2,
+  Mic2,
+  Moon,
   Music2,
   Pause,
   Play,
+  Radio,
   Repeat,
   Repeat1,
   Shuffle,
@@ -17,9 +22,20 @@ import {
   SkipForward,
   WifiOff,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDuration } from "@/lib/format";
+import {
+  findActiveLyricIndex,
+  parseLrc,
+  type LyricsPayload,
+} from "@/lib/lyrics";
+import { fetchTrackLyrics } from "@/lib/offline";
 import type { RepeatMode, Track } from "@/lib/types";
+
+export type SleepTimerState =
+  | { mode: "minutes"; endsAt: number }
+  | { mode: "end_of_track" }
+  | null;
 
 interface NowPlayingSheetProps {
   open: boolean;
@@ -35,6 +51,9 @@ interface NowPlayingSheetProps {
   downloadProgress?: number;
   queue: Track[];
   queueIndex: number;
+  playbackRate: number;
+  sleepTimer: SleepTimerState;
+  autoPlayRadio: boolean;
   onClose: () => void;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
@@ -44,6 +63,12 @@ interface NowPlayingSheetProps {
   onCycleRepeat: () => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
+  onAddToPlaylist: (track: Track) => void;
+  onCyclePlaybackRate: () => void;
+  onSetSleepTimer: (
+    choice: { mode: "minutes"; minutes: number } | { mode: "end_of_track" } | null
+  ) => void;
+  onToggleAutoPlayRadio: () => void;
   onSelectQueueIndex: (index: number) => void;
 }
 
@@ -61,6 +86,9 @@ export function NowPlayingSheet({
   downloadProgress,
   queue,
   queueIndex,
+  playbackRate,
+  sleepTimer,
+  autoPlayRadio,
   onClose,
   onTogglePlay,
   onSeek,
@@ -70,9 +98,22 @@ export function NowPlayingSheet({
   onCycleRepeat,
   onToggleLike,
   onDownload,
+  onAddToPlaylist,
+  onCyclePlaybackRate,
+  onSetSleepTimer,
+  onToggleAutoPlayRadio,
   onSelectQueueIndex,
 }: NowPlayingSheetProps) {
-  const [showQueue, setShowQueue] = useState(false);
+  const [activeView, setActiveView] = useState<"player" | "queue" | "lyrics">(
+    "player"
+  );
+  const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(0);
+  const [lyricsState, setLyricsState] = useState<{
+    trackId: string;
+    data: LyricsPayload | null;
+  }>({ trackId: "", data: null });
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -83,11 +124,76 @@ export function NowPlayingSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open || !sleepTimer || sleepTimer.mode !== "minutes") return;
+    const initId = setTimeout(() => setNowMs(Date.now()), 0);
+    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => {
+      clearTimeout(initId);
+      clearInterval(id);
+    };
+  }, [open, sleepTimer]);
+
+  const trackId = track?.id ?? "";
+  useEffect(() => {
+    if (!open || activeView !== "lyrics" || !track) return;
+    if (lyricsState.trackId === track.id && lyricsState.data) {
+      return;
+    }
+    let cancelled = false;
+    fetchTrackLyrics(track)
+      .then((data) => {
+        if (!cancelled) {
+          setLyricsState({ trackId: track.id, data });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLyricsState({
+            trackId: track.id,
+            data: { syncedLyrics: null, plainLyrics: null, instrumental: false },
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeView, trackId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const syncedLines = useMemo(() => {
+    const lrc = lyricsState.data?.syncedLyrics;
+    if (!lrc) return [];
+    return parseLrc(lrc);
+  }, [lyricsState.data]);
+
+  const activeLyricIdx = useMemo(
+    () => findActiveLyricIndex(syncedLines, currentTime),
+    [syncedLines, currentTime]
+  );
+
+  useEffect(() => {
+    if (activeView === "lyrics" && activeLyricIdx >= 0 && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [activeView, activeLyricIdx]);
+
   if (!open || !track) return null;
 
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
   const effectiveDuration = duration > 0 ? duration : track.duration || 0;
+
+  const sleepLabel =
+    sleepTimer === null
+      ? "Sleep"
+      : sleepTimer.mode === "end_of_track"
+      ? "End"
+      : nowMs > 0
+      ? `${Math.max(1, Math.ceil((sleepTimer.endsAt - nowMs) / 60_000))}m`
+      : "Timer";
 
   return (
     <div
@@ -112,33 +218,118 @@ export function NowPlayingSheet({
             Now Playing
           </span>
           {isOfflinePlayback && (
-            <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+            <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
               <WifiOff className="h-3 w-3" />
               Offline
             </span>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowQueue((prev) => !prev)}
-          aria-label="Toggle queue"
-          className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
-            showQueue
-              ? "bg-zinc-900 text-white"
-              : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
-          }`}
-        >
-          <ListMusic className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              setActiveView((prev) => (prev === "lyrics" ? "player" : "lyrics"))
+            }
+            aria-label="Toggle lyrics"
+            className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+              activeView === "lyrics"
+                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            }`}
+          >
+            <Mic2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setActiveView((prev) => (prev === "queue" ? "player" : "queue"))
+            }
+            aria-label="Toggle queue"
+            className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 ${
+              activeView === "queue"
+                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            }`}
+          >
+            <ListMusic className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
-      {showQueue ? (
+      {activeView === "lyrics" ? (
+        /* Synced Lyrics View */
+        <div className="flex-1 overflow-y-auto px-6 py-4 max-w-lg mx-auto w-full">
+          <div className="mb-4">
+            <h3 className="truncate text-base font-bold text-zinc-900 dark:text-zinc-100">
+              {track.title}
+            </h3>
+            <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+              {track.artist}
+            </p>
+          </div>
+
+          {lyricsState.trackId !== track.id ? (
+            <div className="flex flex-col items-center justify-center py-20 gap-2 text-zinc-400">
+              <Loader2 className="h-6 w-6 animate-spin" />
+              <span className="text-xs">Loading lyrics...</span>
+            </div>
+          ) : syncedLines.length > 0 ? (
+            <div className="space-y-3 py-6">
+              {syncedLines.map((line, i) => {
+                const isActive = i === activeLyricIdx;
+                return (
+                  <button
+                    key={`${line.time}-${i}`}
+                    ref={isActive ? activeLyricRef : undefined}
+                    type="button"
+                    onClick={() => onSeek(line.time)}
+                    className={`block w-full text-left rounded-xl px-2 py-1 transition-all ${
+                      isActive
+                        ? "text-lg font-bold text-zinc-950 dark:text-white scale-[1.01]"
+                        : "text-base font-medium text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                    }`}
+                  >
+                    {line.text}
+                  </button>
+                );
+              })}
+            </div>
+          ) : lyricsState.data?.plainLyrics ? (
+            <div className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300 py-2">
+              {lyricsState.data.plainLyrics}
+            </div>
+          ) : lyricsState.data?.instrumental ? (
+            <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              Instrumental track
+            </p>
+          ) : (
+            <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              No lyrics found
+            </p>
+          )}
+        </div>
+      ) : activeView === "queue" ? (
         /* Up Next Queue Drawer */
         <div className="flex-1 overflow-y-auto px-5 py-3">
-          <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-400">
-            Up Next ({queue.length})
-          </h3>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
+              Up Next ({queue.length})
+            </h3>
+            <button
+              type="button"
+              onClick={onToggleAutoPlayRadio}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                autoPlayRadio
+                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Auto-Play {autoPlayRadio ? "On" : "Off"}
+            </button>
+          </div>
           {queue.length === 0 ? (
             <p className="py-12 text-center text-sm text-zinc-400">
               Queue is empty.
@@ -154,11 +345,11 @@ export function NowPlayingSheet({
                     onClick={() => onSelectQueueIndex(idx)}
                     className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition ${
                       active
-                        ? "bg-zinc-100 ring-1 ring-zinc-200"
-                        : "hover:bg-zinc-50"
+                        ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
+                        : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
                     }`}
                   >
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
                       {item.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
@@ -175,12 +366,14 @@ export function NowPlayingSheet({
                     <div className="min-w-0 flex-1">
                       <p
                         className={`truncate text-sm font-medium ${
-                          active ? "text-zinc-950" : "text-zinc-800"
+                          active
+                            ? "text-zinc-950 dark:text-white"
+                            : "text-zinc-800 dark:text-zinc-200"
                         }`}
                       >
                         {item.title}
                       </p>
-                      <p className="truncate text-xs text-zinc-500">
+                      <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
                         {item.artist}
                       </p>
                     </div>
@@ -198,7 +391,7 @@ export function NowPlayingSheet({
         <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-2 max-w-lg mx-auto w-full">
           {/* Album Art */}
           <div className="flex flex-1 items-center justify-center py-4">
-            <div className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 shadow-xl ring-1 ring-zinc-200/80">
+            <div className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800">
               {track.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -207,14 +400,14 @@ export function NowPlayingSheet({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-zinc-300">
+                <div className="flex h-full w-full items-center justify-center text-zinc-300 dark:text-zinc-600">
                   <Music2 className="h-20 w-20" />
                 </div>
               )}
             </div>
           </div>
 
-          <div className="space-y-6">
+          <div className="space-y-5">
             {/* Title, Artist & Quick Actions */}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
@@ -232,7 +425,7 @@ export function NowPlayingSheet({
                   onClick={() => onDownload(track)}
                   disabled={isDownloading || isDownloaded}
                   aria-label="Download offline"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-700 transition hover:bg-zinc-200 active:scale-95"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
                 >
                   {isDownloading ? (
                     <Loader2 className="h-5 w-5 animate-spin" />
@@ -247,17 +440,80 @@ export function NowPlayingSheet({
                   type="button"
                   onClick={() => onToggleLike(track)}
                   aria-label="Toggle like"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-zinc-700 transition hover:bg-zinc-200 active:scale-95"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
                 >
                   <Heart
                     className={`h-5 w-5 ${
                       isLiked
                         ? "fill-rose-500 text-rose-500"
-                        : "text-zinc-600"
+                        : "text-zinc-600 dark:text-zinc-300"
                     }`}
                   />
                 </button>
               </div>
+            </div>
+
+            {/* Compact Action Row: Add to Playlist, Speed, Sleep Timer */}
+            <div className="relative flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => onAddToPlaylist(track)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
+              >
+                <ListPlus className="h-3.5 w-3.5" />
+                Playlist
+              </button>
+
+              <button
+                type="button"
+                onClick={onCyclePlaybackRate}
+                aria-label="Cycle playback speed"
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  playbackRate !== 1
+                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                }`}
+              >
+                <Gauge className="h-3.5 w-3.5" />
+                {playbackRate}x
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSleepMenuOpen((prev) => !prev)}
+                aria-label="Sleep timer"
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  sleepTimer !== null
+                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                }`}
+              >
+                <Moon className="h-3.5 w-3.5" />
+                {sleepLabel}
+              </button>
+
+              {sleepMenuOpen && (
+                <div className="absolute right-0 bottom-10 z-20 flex items-center gap-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg">
+                  {[
+                    { label: "Off", val: null },
+                    { label: "15m", val: { mode: "minutes" as const, minutes: 15 } },
+                    { label: "30m", val: { mode: "minutes" as const, minutes: 30 } },
+                    { label: "End of track", val: { mode: "end_of_track" as const } },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer(opt.val);
+                        setSleepMenuOpen(false);
+                      }}
+                      className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Seek Slider */}
@@ -286,8 +542,8 @@ export function NowPlayingSheet({
                 aria-label="Toggle shuffle"
                 className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
                   shuffle
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-400 hover:text-zinc-700"
+                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                 }`}
               >
                 <Shuffle className="h-5 w-5" />
@@ -297,7 +553,7 @@ export function NowPlayingSheet({
                 type="button"
                 onClick={onPrev}
                 aria-label="Previous track"
-                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
               >
                 <SkipBack className="h-7 w-7 fill-current" />
               </button>
@@ -319,7 +575,7 @@ export function NowPlayingSheet({
                 type="button"
                 onClick={onNext}
                 aria-label="Next track"
-                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
               >
                 <SkipForward className="h-7 w-7 fill-current" />
               </button>
@@ -330,8 +586,8 @@ export function NowPlayingSheet({
                 aria-label={`Repeat mode: ${repeatMode}`}
                 className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
                   repeatMode !== "off"
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-400 hover:text-zinc-700"
+                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                 }`}
               >
                 {repeatMode === "one" ? (

@@ -1,5 +1,42 @@
 import { db } from "./db";
+import type { LyricsPayload } from "./lyrics";
 import type { DeezerTrack, SaavnQuality, Track } from "./types";
+
+export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
+  const cached = await db.lyricsCache.get(track.id).catch(() => undefined);
+  if (cached) {
+    return {
+      syncedLyrics: cached.syncedLyrics,
+      plainLyrics: cached.plainLyrics,
+      instrumental: cached.instrumental,
+    };
+  }
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { syncedLyrics: null, plainLyrics: null, instrumental: false };
+  }
+
+  const params = new URLSearchParams({
+    title: track.title,
+    artist: track.artist,
+    duration: String(Math.round(track.duration || 0)),
+  });
+  const res = await fetch(`/api/music/lyrics?${params.toString()}`);
+  if (!res.ok) {
+    return { syncedLyrics: null, plainLyrics: null, instrumental: false };
+  }
+  const data = (await res.json()) as LyricsPayload;
+  await db.lyricsCache
+    .put({
+      trackId: track.id,
+      syncedLyrics: data.syncedLyrics ?? null,
+      plainLyrics: data.plainLyrics ?? null,
+      instrumental: Boolean(data.instrumental),
+      updatedAt: Date.now(),
+    })
+    .catch(() => {});
+  return data;
+}
 
 const inflightDeezerResolve = new Map<string, Promise<Track | null>>();
 

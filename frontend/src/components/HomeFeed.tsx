@@ -105,17 +105,17 @@ export function HomeFeed({
       <div className="space-y-6 animate-pulse">
         <div className="flex gap-2 overflow-hidden">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-8 w-20 shrink-0 rounded-full bg-zinc-100" />
+            <div key={i} className="h-8 w-20 shrink-0 rounded-full bg-zinc-100 dark:bg-zinc-800" />
           ))}
         </div>
         <div className="flex gap-3 overflow-hidden">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-28 w-24 shrink-0 rounded-2xl bg-zinc-100" />
+            <div key={i} className="h-28 w-24 shrink-0 rounded-2xl bg-zinc-100 dark:bg-zinc-800" />
           ))}
         </div>
         <div className="space-y-2">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-14 rounded-2xl bg-zinc-100" />
+            <div key={i} className="h-14 rounded-2xl bg-zinc-100 dark:bg-zinc-900" />
           ))}
         </div>
       </div>
@@ -125,8 +125,8 @@ export function HomeFeed({
   if (!feed) {
     return (
       <div className="py-12 text-center space-y-2">
-        <WifiOff className="mx-auto h-7 w-7 text-zinc-300" />
-        <p className="text-sm font-medium text-zinc-700">
+        <WifiOff className="mx-auto h-7 w-7 text-zinc-300 dark:text-zinc-600" />
+        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
           Home unavailable offline
         </p>
         <p className="text-xs text-zinc-400">
@@ -139,7 +139,7 @@ export function HomeFeed({
   return (
     <div className="space-y-6">
       {offlineFallback && (
-        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
+        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           <span>Offline — showing last cached Home charts.</span>
         </div>
@@ -155,7 +155,7 @@ export function HomeFeed({
             <button
               type="button"
               onClick={onClearRecent}
-              className="text-xs font-semibold text-zinc-500 hover:text-zinc-900"
+              className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
             >
               Clear
             </button>
@@ -168,7 +168,7 @@ export function HomeFeed({
                 onClick={() => onPlayRecent(recentlyPlayed, idx)}
                 className="w-28 shrink-0 space-y-1.5 text-left"
               >
-                <div className="aspect-square overflow-hidden rounded-2xl bg-zinc-100 border border-zinc-200/70">
+                <div className="aspect-square overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
                   {t.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -201,8 +201,8 @@ export function HomeFeed({
             onClick={() => handleSelectGenre(null)}
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
               selectedGenreId === null
-                ? "bg-zinc-900 text-white"
-                : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
             }`}
           >
             All Charts
@@ -214,8 +214,8 @@ export function HomeFeed({
               onClick={() => handleSelectGenre(g.id)}
               className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                 selectedGenreId === g.id
-                  ? "bg-zinc-900 text-white"
-                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
               }`}
             >
               {g.name}
@@ -228,7 +228,7 @@ export function HomeFeed({
       {selectedGenreId ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-zinc-900">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
               {feed.genres.find((g) => g.id === selectedGenreId)?.name || "Genre"}{" "}
               Top Tracks
             </h2>
@@ -237,7 +237,7 @@ export function HomeFeed({
                 <button
                   type="button"
                   onClick={() => onPlayAll(genreTracks, false)}
-                  className="inline-flex items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white"
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900"
                 >
                   <Play className="h-3 w-3 fill-current" />
                   Play all
@@ -245,7 +245,7 @@ export function HomeFeed({
                 <button
                   type="button"
                   onClick={() => onPlayAll(genreTracks, true)}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                 >
                   <Shuffle className="h-3 w-3" />
                   Shuffle
@@ -291,7 +291,7 @@ export function HomeFeed({
                     onClick={() => onSelectArtist(artist.id)}
                     className="w-24 shrink-0 space-y-1.5 text-center group"
                   >
-                    <div className="aspect-square overflow-hidden rounded-full bg-zinc-100 border border-zinc-200/70 transition group-hover:scale-[1.03]">
+                    <div className="aspect-square overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70 transition group-hover:scale-[1.03]">
                       {artist.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
@@ -306,7 +306,7 @@ export function HomeFeed({
                         </div>
                       )}
                     </div>
-                    <p className="truncate text-xs font-medium text-zinc-800">
+                    <p className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
                       {artist.name}
                     </p>
                   </button>
@@ -325,7 +325,7 @@ export function HomeFeed({
                 <button
                   type="button"
                   onClick={() => onPlayAll(feed.indiaChart, false)}
-                  className="text-xs font-semibold text-zinc-600 hover:text-zinc-900"
+                  className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
                 >
                   Play all
                 </button>
@@ -344,7 +344,7 @@ export function HomeFeed({
                         unavail ? "opacity-50" : ""
                       }`}
                     >
-                      <div className="relative aspect-square overflow-hidden rounded-2xl bg-zinc-100 border border-zinc-200/70">
+                      <div className="relative aspect-square overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
                         {t.image ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -364,10 +364,10 @@ export function HomeFeed({
                           </div>
                         )}
                       </div>
-                      <p className="truncate text-xs font-semibold text-zinc-900">
+                      <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                         {t.title}
                       </p>
-                      <p className="truncate text-[11px] text-zinc-500">
+                      <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                         {unavail ? "Not available" : t.artist}
                       </p>
                     </button>
@@ -388,7 +388,7 @@ export function HomeFeed({
                   <button
                     type="button"
                     onClick={() => onPlayAll(feed.globalTop50, false)}
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     Play all
@@ -396,7 +396,7 @@ export function HomeFeed({
                   <button
                     type="button"
                     onClick={() => onPlayAll(feed.globalTop50, true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700"
                   >
                     <Shuffle className="h-3 w-3" />
                     Shuffle
@@ -449,7 +449,7 @@ function DeezerTrackRow({
       className={`flex items-center gap-3 rounded-2xl px-2.5 py-2 transition ${
         isUnavailable
           ? "opacity-50"
-          : "hover:bg-zinc-50 active:bg-zinc-100"
+          : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
       }`}
     >
       <span className="w-5 shrink-0 text-center text-xs font-semibold text-zinc-400 tabular-nums">
@@ -462,7 +462,7 @@ function DeezerTrackRow({
         onClick={onPlay}
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
-        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 border border-zinc-200/70">
+        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
           {track.image ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -478,10 +478,10 @@ function DeezerTrackRow({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-zinc-900">
+          <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
             {track.title}
           </p>
-          <p className="truncate text-xs text-zinc-500">
+          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
             {formatDuration(track.duration)}
           </p>
         </div>
@@ -491,12 +491,12 @@ function DeezerTrackRow({
         <button
           type="button"
           onClick={() => onSelectArtist(track.artistId)}
-          className="max-w-[110px] truncate text-xs font-medium text-zinc-500 hover:text-zinc-900 hover:underline"
+          className="max-w-[110px] truncate text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline"
         >
           {track.artist}
         </button>
       ) : (
-        <span className="max-w-[110px] truncate text-xs text-zinc-500">
+        <span className="max-w-[110px] truncate text-xs text-zinc-500 dark:text-zinc-400">
           {track.artist}
         </span>
       )}
@@ -505,7 +505,7 @@ function DeezerTrackRow({
         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-400" />
       )}
       {isUnavailable && (
-        <span className="shrink-0 rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500">
+        <span className="shrink-0 rounded-md bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
           Not available
         </span>
       )}

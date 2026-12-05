@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
 import { ArtistView } from "@/components/ArtistView";
 import { HomeFeed } from "@/components/HomeFeed";
-import { NowPlayingSheet } from "@/components/NowPlayingSheet";
+import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
 import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
@@ -192,11 +192,33 @@ export default function PulseApp() {
   });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(null);
+  const [autoPlayRadio, setAutoPlayRadio] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const saved = window.localStorage.getItem("pulse_autoplay_radio");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [storageEstimate, setStorageEstimate] = useState<{
+    usage: number;
+    quota: number;
+  } | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
   const ytRetryStageRef = useRef<Record<string, number>>({});
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
   const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
+  const sleepTimerRef = useRef<SleepTimerState>(null);
+  const playbackRateRef = useRef<number>(1);
+  const autoPlayRadioRef = useRef<boolean>(autoPlayRadio);
+  const queueRef = useRef<Track[]>(queue);
+  const queueIndexRef = useRef<number>(queueIndex);
+  const repeatModeRef = useRef<RepeatMode>(repeatMode);
+  const shuffleRef = useRef<boolean>(shuffle);
 
   // Live IndexedDB queries
   const likedRecords = useLiveQuery(
@@ -266,7 +288,49 @@ export default function PulseApp() {
     currentTrackRef.current = currentTrack;
     offlineIdSetRef.current = offlineIdSet;
     saavnQualityRef.current = saavnQuality;
-  }, [currentTrack, offlineIdSet, saavnQuality]);
+    sleepTimerRef.current = sleepTimer;
+    playbackRateRef.current = playbackRate;
+    autoPlayRadioRef.current = autoPlayRadio;
+    queueRef.current = queue;
+    queueIndexRef.current = queueIndex;
+    repeatModeRef.current = repeatMode;
+    shuffleRef.current = shuffle;
+  }, [
+    currentTrack,
+    offlineIdSet,
+    saavnQuality,
+    sleepTimer,
+    playbackRate,
+    autoPlayRadio,
+    queue,
+    queueIndex,
+    repeatMode,
+    shuffle,
+  ]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
+
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.storage ||
+      typeof navigator.storage.estimate !== "function"
+    ) {
+      return;
+    }
+    navigator.storage
+      .estimate()
+      .then((est) => {
+        if (typeof est.usage === "number" && typeof est.quota === "number" && est.quota > 0) {
+          setStorageEstimate({ usage: est.usage, quota: est.quota });
+        }
+      })
+      .catch(() => {});
+  }, [offlineRecords.length]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -502,6 +566,7 @@ export default function PulseApp() {
         ytRetryStageRef.current[track.id] = 0;
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
+        audio.playbackRate = playbackRateRef.current;
         audio.load();
         if (resumeAtSeconds && resumeAtSeconds > 0) {
           const applyResumeSeek = () => {
@@ -694,6 +759,24 @@ export default function PulseApp() {
     );
   }, []);
 
+  useEffect(() => {
+    if (!sleepTimer || sleepTimer.mode !== "minutes") return;
+    const id = setInterval(() => {
+      if (Date.now() >= sleepTimer.endsAt) {
+        if (ytEmbedTrack) {
+          sendYtCommand("pauseVideo");
+        } else {
+          userPausedRef.current = true;
+          audioRef.current?.pause();
+        }
+        setIsPlaying(false);
+        setSleepTimer(null);
+        showToast("Sleep timer paused playback");
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [sleepTimer, ytEmbedTrack, sendYtCommand, showToast]);
+
   const handleTogglePlay = useCallback(async () => {
     if (ytEmbedTrack) {
       if (isPlaying) {
@@ -866,6 +949,57 @@ export default function PulseApp() {
     };
     const onEnded = () => {
       wasInterruptedRef.current = false;
+      if (sleepTimerRef.current?.mode === "end_of_track") {
+        setSleepTimer(null);
+        setIsPlaying(false);
+        showToast("Sleep timer paused playback");
+        return;
+      }
+
+      const curQueue = queueRef.current;
+      const curIdx = queueIndexRef.current;
+      const active = currentTrackRef.current;
+      const isAtEnd =
+        repeatModeRef.current === "off" &&
+        !shuffleRef.current &&
+        curQueue.length > 0 &&
+        curIdx >= curQueue.length - 1;
+
+      if (
+        isAtEnd &&
+        autoPlayRadioRef.current &&
+        active &&
+        !active.id.startsWith("dz:") &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)
+      ) {
+        const params = new URLSearchParams({
+          id: active.id,
+          source: active.source,
+          title: active.title,
+          artist: active.artist,
+        });
+        void fetch(`/api/music/related?${params.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { tracks?: Track[] } | null) => {
+            const existingIds = new Set(curQueue.map((t) => t.id));
+            const newTracks = (data?.tracks ?? []).filter(
+              (t) => t?.id && !existingIds.has(t.id)
+            );
+            if (newTracks.length > 0) {
+              const updated = [...curQueue, ...newTracks];
+              setQueue(updated);
+              setQueueIndex(curQueue.length);
+              void loadAndPlayIndex(updated, curQueue.length);
+            } else {
+              setIsPlaying(false);
+            }
+          })
+          .catch(() => {
+            setIsPlaying(false);
+          });
+        return;
+      }
+
       handleNext();
     };
     const onError = () => {
@@ -942,7 +1076,7 @@ export default function PulseApp() {
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);
     };
-  }, [handleNext, showToast]);
+  }, [handleNext, loadAndPlayIndex, showToast]);
 
   // Preload the next 2 tracks in the queue (resolving Deezer tracks + warming preloadAudioRef)
   useEffect(() => {
@@ -2070,52 +2204,80 @@ export default function PulseApp() {
         {/* DOWNLOADS TAB */}
         {activeTab === "downloads" && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-zinc-200 text-zinc-700">
-                  <HardDrive className="h-5 w-5" />
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200">
+                    <HardDrive className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      Offline Library
+                    </h2>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {offlineRecords.length}{" "}
+                      {offlineRecords.length === 1 ? "track" : "tracks"} ·{" "}
+                      {formatBytes(totalOfflineBytes)} used
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-zinc-900">
-                    Offline Library
-                  </h2>
-                  <p className="text-xs text-zinc-500">
-                    {offlineRecords.length}{" "}
-                    {offlineRecords.length === 1 ? "track" : "tracks"} ·{" "}
-                    {formatBytes(totalOfflineBytes)} used
-                  </p>
-                </div>
+                {offlineRecords.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleClearAllDownloads}
+                      className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700"
+                    >
+                      Clear all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playTrackList(offlineRecords.map(toTrack), 0)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Play All
+                    </button>
+                  </div>
+                )}
               </div>
-              {offlineRecords.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleClearAllDownloads}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100"
-                  >
-                    Clear all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      playTrackList(offlineRecords.map(toTrack), 0)
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Play All
-                  </button>
+
+              {storageEstimate && (
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                    <div
+                      className="h-full rounded-full bg-zinc-800 dark:bg-zinc-200 transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            1,
+                            Math.round(
+                              (storageEstimate.usage / storageEstimate.quota) *
+                                100
+                            )
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {formatBytes(storageEstimate.usage)} /{" "}
+                    {formatBytes(storageEstimate.quota)} browser storage used
+                  </p>
                 </div>
               )}
             </div>
 
             {missingManifestTracks.length > 0 && (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-3.5">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-zinc-900">
+                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                     Cloud downloads available
                   </p>
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {missingManifestTracks.length}{" "}
                     {missingManifestTracks.length === 1 ? "track" : "tracks"}{" "}
                     not on this device yet
@@ -2179,8 +2341,10 @@ export default function PulseApp() {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-bold text-zinc-900">Liked Songs</h2>
-                <p className="text-xs text-zinc-500">
+                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+                  Liked Songs
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {activeLikes.length}{" "}
                   {activeLikes.length === 1 ? "track" : "tracks"}
                 </p>
@@ -2190,7 +2354,7 @@ export default function PulseApp() {
                   <button
                     type="button"
                     onClick={() => handleDownloadBatch(activeLikes)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Download all
@@ -2198,7 +2362,7 @@ export default function PulseApp() {
                   <button
                     type="button"
                     onClick={() => playTrackList(activeLikes, 0)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
                     Play All
@@ -2209,8 +2373,8 @@ export default function PulseApp() {
 
             {activeLikes.length === 0 ? (
               <div className="py-16 text-center space-y-2">
-                <Heart className="mx-auto h-8 w-8 text-zinc-300" />
-                <p className="text-sm font-medium text-zinc-700">
+                <Heart className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-700" />
+                <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
                   No liked tracks yet
                 </p>
                 <p className="text-xs text-zinc-400">
@@ -2253,7 +2417,7 @@ export default function PulseApp() {
                   <button
                     type="button"
                     onClick={() => setSelectedPlaylistId(null)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-200"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
                   >
                     <ArrowLeft className="h-4 w-4" />
                     Playlists
@@ -2263,7 +2427,7 @@ export default function PulseApp() {
                       <button
                         type="button"
                         onClick={() => handleDownloadBatch(selectedPlaylistTracks)}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-100 active:scale-95"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download all
@@ -2271,7 +2435,7 @@ export default function PulseApp() {
                       <button
                         type="button"
                         onClick={() => playTrackList(selectedPlaylistTracks, 0)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
                         Play All
@@ -2389,7 +2553,9 @@ export default function PulseApp() {
               </>
             ) : (
               <>
-                <h2 className="text-lg font-bold text-zinc-900">Playlists</h2>
+                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+                  Playlists
+                </h2>
 
                 <form
                   onSubmit={async (e) => {
@@ -2406,12 +2572,12 @@ export default function PulseApp() {
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="Create a new playlist..."
-                    className="flex-1 rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:bg-white"
+                    className="flex-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 dark:focus:border-zinc-500 focus:bg-white dark:focus:bg-zinc-800"
                   />
                   <button
                     type="submit"
                     disabled={!newPlaylistName.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-2xl bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
                   >
                     <Plus className="h-4 w-4" />
                     New
@@ -2420,8 +2586,8 @@ export default function PulseApp() {
 
                 {activePlaylists.length === 0 ? (
                   <div className="py-16 text-center space-y-2">
-                    <ListMusic className="mx-auto h-8 w-8 text-zinc-300" />
-                    <p className="text-sm font-medium text-zinc-700">
+                    <ListMusic className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-700" />
+                    <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
                       No playlists yet
                     </p>
                     <p className="text-xs text-zinc-400">
@@ -2599,6 +2765,9 @@ export default function PulseApp() {
         }
         queue={queue}
         queueIndex={queueIndex}
+        playbackRate={playbackRate}
+        sleepTimer={sleepTimer}
+        autoPlayRadio={autoPlayRadio}
         onClose={() => setNowPlayingOpen(false)}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
@@ -2608,6 +2777,43 @@ export default function PulseApp() {
         onCycleRepeat={cycleRepeat}
         onToggleLike={handleToggleLike}
         onDownload={handleDownloadTrack}
+        onAddToPlaylist={(t) => {
+          setNowPlayingOpen(false);
+          setPickerTrack(t);
+        }}
+        onCyclePlaybackRate={() => {
+          const rates = [1, 1.25, 1.5, 2, 0.75];
+          setPlaybackRate((prev) => {
+            const idx = rates.indexOf(prev);
+            return rates[(idx + 1) % rates.length];
+          });
+        }}
+        onSetSleepTimer={(choice) => {
+          if (choice === null) {
+            setSleepTimer(null);
+            showToast("Sleep timer off");
+          } else if (choice.mode === "end_of_track") {
+            setSleepTimer({ mode: "end_of_track" });
+            showToast("Will pause after this track");
+          } else {
+            setSleepTimer({
+              mode: "minutes",
+              endsAt: Date.now() + choice.minutes * 60_000,
+            });
+            showToast(`Sleep timer set for ${choice.minutes}m`);
+          }
+        }}
+        onToggleAutoPlayRadio={() => {
+          setAutoPlayRadio((prev) => {
+            const next = !prev;
+            try {
+              window.localStorage.setItem("pulse_autoplay_radio", String(next));
+            } catch {
+              // Ignore storage error
+            }
+            return next;
+          });
+        }}
         onSelectQueueIndex={(idx) => {
           setQueueIndex(idx);
           loadAndPlayIndex(queue, idx);
