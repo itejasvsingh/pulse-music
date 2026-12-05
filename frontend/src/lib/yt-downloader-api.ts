@@ -20,9 +20,9 @@ const RAPIDAPI_CACHE_TTL_MS = 25 * 60 * 1000;
 const RAPIDAPI_CACHE_MAX_ENTRIES = 200;
 const COOLDOWN_429_MS = 60 * 60 * 1000; // 60 minutes
 const COOLDOWN_TRANSIENT_MS = 5 * 60 * 1000; // 5 minutes for 403/502/503/504
-const PROGRESS_POLL_INTERVAL_MS = 700;
-const PROGRESS_POLL_MAX_ATTEMPTS = 16;
-const PROGRESS_POLL_MAX_MS = 11_000;
+const PROGRESS_POLL_INTERVAL_MS = 550;
+const PROGRESS_POLL_MAX_ATTEMPTS = 20;
+const PROGRESS_POLL_MAX_MS = 10_000;
 
 const rapidApiCache = new Map<
   string,
@@ -424,7 +424,7 @@ async function pollProgressUrl(
 
     const res = await fetch(progressUrl, {
       method: "GET",
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(4_500),
     });
     if (!res.ok) {
       throw new Error(`progress_url HTTP ${res.status}`);

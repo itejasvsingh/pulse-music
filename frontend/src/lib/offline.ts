@@ -1,5 +1,10 @@
 import { db } from "./db";
 import type { LyricsPayload } from "./lyrics";
+import {
+  selectStreamCacheEvictions,
+  STREAM_CACHE_MAX_BYTES,
+  STREAM_CACHE_MAX_TRACKS,
+} from "./stream-cache";
 import type { DeezerTrack, SaavnQuality, Track } from "./types";
 
 export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
@@ -272,13 +277,49 @@ export function prefetchStreamUrl(
 /**
  * Offline-first audio resolver: checks IndexedDB before touching the network.
  */
-const STREAM_CACHE_MAX_TRACKS = 50;
-const STREAM_CACHE_MAX_BYTES = 250 * 1024 * 1024; // 250 MB
 const streamCacheInflight = new Set<string>();
+
+export async function getCachedStreamBlob(trackId: string): Promise<Blob | null> {
+  const cachedStream = await db.streamCache.get(trackId).catch(() => undefined);
+  if (!cachedStream?.audioBlob) return null;
+  void db.streamCache
+    .update(trackId, { lastPlayedAt: Date.now() })
+    .catch(() => {});
+  return cachedStream.audioBlob;
+}
+
+export async function putCachedStreamBlob(
+  trackId: string,
+  blob: Blob,
+  mimeType?: string
+): Promise<void> {
+  if (!blob || blob.size < 1024) return;
+  const alreadyOffline = await db.offlineDownloads.get(trackId).catch(() => undefined);
+  if (alreadyOffline?.audioBlob) return;
+
+  await db.streamCache.put({
+    trackId,
+    audioBlob: blob,
+    mimeType: mimeType || blob.type || "audio/mp4",
+    sizeBytes: blob.size,
+    lastPlayedAt: Date.now(),
+  });
+
+  const all = await db.streamCache.orderBy("lastPlayedAt").toArray();
+  const toDelete = selectStreamCacheEvictions(
+    all,
+    STREAM_CACHE_MAX_TRACKS,
+    STREAM_CACHE_MAX_BYTES
+  );
+  if (toDelete.length > 0) {
+    await db.streamCache.bulkDelete(toDelete);
+  }
+}
 
 async function cacheStreamInBackground(
   trackId: string,
-  url: string
+  url: string,
+  fallbackUrl?: string
 ): Promise<void> {
   if (!url || streamCacheInflight.has(trackId)) return;
   streamCacheInflight.add(trackId);
@@ -286,34 +327,21 @@ async function cacheStreamInBackground(
     const existing = await db.streamCache.get(trackId);
     if (existing) return;
 
-    const res = await fetch(url);
-    if (!res.ok) return;
+    let res: Response | null = null;
+    try {
+      const direct = await fetch(url);
+      if (direct.ok) res = direct;
+    } catch {
+      // CORS/network error -> try relay fallback if provided
+    }
+    if (!res && fallbackUrl && fallbackUrl !== url) {
+      const relayed = await fetch(fallbackUrl);
+      if (relayed.ok) res = relayed;
+    }
+    if (!res) return;
+
     const blob = await res.blob();
-    if (!blob || blob.size < 1024) return;
-
-    await db.streamCache.put({
-      trackId,
-      audioBlob: blob,
-      mimeType: blob.type || "audio/mp4",
-      sizeBytes: blob.size,
-      lastPlayedAt: Date.now(),
-    });
-
-    const all = await db.streamCache.orderBy("lastPlayedAt").toArray();
-    let totalBytes = all.reduce((sum, r) => sum + (r.sizeBytes || 0), 0);
-    let count = all.length;
-    const toDelete: string[] = [];
-    for (const item of all) {
-      if (count <= STREAM_CACHE_MAX_TRACKS && totalBytes <= STREAM_CACHE_MAX_BYTES) {
-        break;
-      }
-      toDelete.push(item.trackId);
-      count -= 1;
-      totalBytes -= item.sizeBytes || 0;
-    }
-    if (toDelete.length > 0) {
-      await db.streamCache.bulkDelete(toDelete);
-    }
+    await putCachedStreamBlob(trackId, blob, blob.type || "audio/mp4");
   } catch {
     // Best-effort rolling cache; never fail playback
   } finally {
@@ -343,12 +371,9 @@ export async function resolvePlayableAudio(
     };
   }
 
-  const cachedStream = await db.streamCache.get(track.id);
-  if (cachedStream?.audioBlob) {
-    void db.streamCache
-      .update(track.id, { lastPlayedAt: Date.now() })
-      .catch(() => {});
-    const audioUrl = URL.createObjectURL(cachedStream.audioBlob);
+  const cachedBlob = await getCachedStreamBlob(track.id);
+  if (cachedBlob) {
+    const audioUrl = URL.createObjectURL(cachedBlob);
     return {
       url: audioUrl,
       streamSource: "offline",
@@ -361,7 +386,7 @@ export async function resolvePlayableAudio(
 
   const entry = await fetchStreamEntryCached(track, quality);
   if (track.source === "youtube" && entry.url) {
-    void cacheStreamInBackground(track.id, entry.url);
+    void cacheStreamInBackground(track.id, entry.url, entry.fallbackUrl);
   }
   return {
     url: entry.url,
@@ -400,7 +425,14 @@ export async function downloadTrackForOffline(
   await ensurePersistentStorage();
   onProgress?.(2);
 
-  let audioRes: Response;
+  const existingOffline = await db.offlineDownloads.get(track.id).catch(() => undefined);
+  if (existingOffline?.audioBlob) {
+    onProgress?.(100);
+    return { usedSaavnFallback: false };
+  }
+
+  const existingCachedStream = await getCachedStreamBlob(track.id);
+  let audioRes!: Response;
   let cleanupTimeout: (() => void) | null = null;
   let fallbackMimeType: string | undefined;
   const dlStart = performance.now();
@@ -409,6 +441,11 @@ export async function downloadTrackForOffline(
 
   let audioBlob: Blob;
   try {
+    if (existingCachedStream && existingCachedStream.size > 10_000) {
+      onProgress?.(90);
+      onStatus?.("Saving offline...");
+      audioBlob = existingCachedStream;
+    } else {
     if (track.source === "youtube") {
       onStatus?.("Preparing download...");
     console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
@@ -690,6 +727,7 @@ export async function downloadTrackForOffline(
     }
     onProgress?.(98);
     onStatus?.("Saving offline...");
+    }
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError" && signal && !signal.aborted) {
       const msg = "Download transfer timed out after 45s";

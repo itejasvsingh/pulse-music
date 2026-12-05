@@ -61,6 +61,7 @@ export async function GET(request: NextRequest) {
     const upstream = await fetch(parsed.toString(), {
       headers: upstreamHeaders,
       cache: "no-store",
+      signal: AbortSignal.timeout(25_000),
     });
 
     const responseHeaders = new Headers(RELAY_CORS_HEADERS);
