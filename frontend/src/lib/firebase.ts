@@ -20,6 +20,7 @@ import {
   getDoc,
   getDocs,
   initializeFirestore,
+  limit,
   onSnapshot,
   orderBy,
   persistentLocalCache,
@@ -27,6 +28,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
@@ -99,9 +101,21 @@ export async function signOutUser(): Promise<void> {
 }
 
 export async function resetPasswordEmail(email: string): Promise<void> {
+  return sendAccountPasswordReset(email);
+}
+
+export async function sendAccountPasswordReset(email: string): Promise<void> {
   const fb = ensureFirebase();
   if (!fb) throw new Error("Firebase is not configured");
-  await sendPasswordResetEmail(fb.auth, email);
+  const trimmedEmail = email.trim().toLowerCase();
+  if (!trimmedEmail || !trimmedEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.");
+  }
+  try {
+    await sendPasswordResetEmail(fb.auth, trimmedEmail);
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
 }
 
 export function extractPhoneFromSyntheticEmail(
@@ -141,6 +155,19 @@ async function upsertUserProfile(
   if (fields.linkedEmail) payload.linkedEmail = fields.linkedEmail;
   if (fields.phoneNumber) payload.phoneNumber = fields.phoneNumber;
   await setDoc(doc(fb.firestore, "users", uid), payload, { merge: true });
+  const lookupEmail = (fields.linkedEmail || fields.email)?.trim().toLowerCase();
+  const lookupPhone = fields.phoneNumber?.trim().replace(/\D/g, "");
+  if (lookupEmail && lookupPhone) {
+    await setDoc(
+      doc(fb.firestore, "emailLookups", lookupEmail),
+      {
+        uid,
+        phoneNumber: lookupPhone,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
 }
 
 export async function getUserProfile(
@@ -177,10 +204,7 @@ function toFirebaseAuthEmail(identifier: string): string {
 
 function toFirebaseAuthPassword(secret: string): string {
   const trimmed = secret.trim();
-  if (trimmed.length < 6 || /^\d{4,6}$/.test(trimmed)) {
-    return `pulse_${trimmed}`;
-  }
-  return secret;
+  return trimmed.length < 6 ? `pulse_${trimmed}` : trimmed;
 }
 
 export async function signInPhonePin(
@@ -254,32 +278,93 @@ export async function signInPinAccount(params: {
   if (!fb) throw new Error("Firebase is not configured");
 
   const rawSecret = params.password || params.pin || params.secret || "";
-  const email = toFirebaseAuthEmail(params.identifier);
+  const trimmedIdentifier = params.identifier.trim();
+  const isEmailInput = trimmedIdentifier.includes("@");
+  const email = toFirebaseAuthEmail(trimmedIdentifier);
   const password = toFirebaseAuthPassword(rawSecret);
+
+  const findPhoneForLinkedEmail = async (
+    targetEmail: string
+  ): Promise<string | null> => {
+    try {
+      const lookupSnap = await getDoc(
+        doc(fb.firestore, "emailLookups", targetEmail)
+      );
+      if (lookupSnap.exists()) {
+        const phone = (lookupSnap.data() as { phoneNumber?: unknown }).phoneNumber;
+        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
+          return phone.replace(/\D/g, "");
+        }
+      }
+    } catch {
+      // Fall through to users query
+    }
+
+    try {
+      const usersRef = collection(fb.firestore, "users");
+      const linkedSnap = await getDocs(
+        query(usersRef, where("linkedEmail", "==", targetEmail), limit(1))
+      );
+      if (!linkedSnap.empty) {
+        const phone = (linkedSnap.docs[0].data() as { phoneNumber?: unknown })
+          .phoneNumber;
+        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
+          return phone.replace(/\D/g, "");
+        }
+      }
+
+      const emailSnap = await getDocs(
+        query(usersRef, where("email", "==", targetEmail), limit(1))
+      );
+      if (!emailSnap.empty) {
+        const phone = (emailSnap.docs[0].data() as { phoneNumber?: unknown })
+          .phoneNumber;
+        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
+          return phone.replace(/\D/g, "");
+        }
+      }
+    } catch {
+      // Ignore query errors; original auth error will be surfaced
+    }
+    return null;
+  };
 
   let user: User;
   try {
     const cred = await signInWithEmailAndPassword(fb.auth, email, password);
     user = cred.user;
   } catch (err) {
-    // Fallback for legacy Firebase Email+Password accounts if rawSecret wasn't padded
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code: unknown }).code)
+        : "";
+
     if (
-      params.identifier.includes("@") &&
-      password !== rawSecret &&
-      rawSecret.length >= 6
+      isEmailInput &&
+      (code === "auth/invalid-credential" || code === "auth/user-not-found")
     ) {
-      const cred = await signInWithEmailAndPassword(fb.auth, email, rawSecret);
-      user = cred.user;
+      const linkedPhone = await findPhoneForLinkedEmail(
+        trimmedIdentifier.toLowerCase()
+      );
+      if (linkedPhone) {
+        const cred = await signInWithEmailAndPassword(
+          fb.auth,
+          toFirebaseAuthEmail(linkedPhone),
+          password
+        );
+        user = cred.user;
+      } else {
+        throw err;
+      }
     } else {
       throw err;
     }
   }
 
   const syntheticPhone = extractPhoneFromSyntheticEmail(user.email);
-  const phoneDigits =
-    !params.identifier.includes("@")
-      ? params.identifier.trim().replace(/\D/g, "")
-      : syntheticPhone || "";
+  const phoneDigits = !isEmailInput
+    ? trimmedIdentifier.replace(/\D/g, "")
+    : syntheticPhone || "";
   if (phoneDigits) {
     void upsertUserProfile(user.uid, { phoneNumber: phoneDigits }).catch(() => {});
   } else if (user.email && !syntheticPhone) {
@@ -337,18 +422,13 @@ export async function linkEmailToCurrentUser(
         const updateMeta = getErrMeta(updateErr);
         console.error("[Pulse Auth] updateEmail fallback failed:", updateMeta);
         if (updateMeta.code === "auth/operation-not-allowed") {
-          await setDoc(
-            doc(fb.firestore, "users", user.uid),
-            {
-              linkedEmail: trimmedEmail,
-              email: trimmedEmail,
-              ...(existingSyntheticPhone
-                ? { phoneNumber: existingSyntheticPhone }
-                : {}),
-              updatedAt: Date.now(),
-            },
-            { merge: true }
-          );
+          await upsertUserProfile(user.uid, {
+            email: trimmedEmail,
+            linkedEmail: trimmedEmail,
+            ...(existingSyntheticPhone
+              ? { phoneNumber: existingSyntheticPhone }
+              : {}),
+          });
           return {
             uid: user.uid,
             email: trimmedEmail,
@@ -358,18 +438,13 @@ export async function linkEmailToCurrentUser(
         throw updateErr;
       }
     } else if (meta.code === "auth/operation-not-allowed") {
-      await setDoc(
-        doc(fb.firestore, "users", user.uid),
-        {
-          linkedEmail: trimmedEmail,
-          email: trimmedEmail,
-          ...(existingSyntheticPhone
-            ? { phoneNumber: existingSyntheticPhone }
-            : {}),
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
+      await upsertUserProfile(user.uid, {
+        email: trimmedEmail,
+        linkedEmail: trimmedEmail,
+        ...(existingSyntheticPhone
+          ? { phoneNumber: existingSyntheticPhone }
+          : {}),
+      });
       return {
         uid: user.uid,
         email: trimmedEmail,

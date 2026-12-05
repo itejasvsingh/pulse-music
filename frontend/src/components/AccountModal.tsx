@@ -18,7 +18,7 @@ import {
   isFirebaseConfigured,
   linkAccountCredentials,
   linkEmailToCurrentUser,
-  resetPasswordEmail,
+  sendAccountPasswordReset,
   signInPinAccount,
   signOutUser,
   signUpPinAccount,
@@ -197,18 +197,20 @@ export function AccountModal({
     }
   };
 
-  const handleForgotPassword = async () => {
-    const trimmed = identifier.trim();
+  const handleForgotPassword = async (targetEmail?: string) => {
+    const trimmed = (targetEmail ?? identifier).trim();
     if (!trimmed || !trimmed.includes("@")) {
-      setError("Enter your email address above first.");
+      setError("Enter a valid email address first.");
       return;
     }
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      await resetPasswordEmail(trimmed);
-      setInfo(`Password reset email sent to ${trimmed}. Check your inbox.`);
+      await sendAccountPasswordReset(trimmed);
+      setInfo(
+        `Reset email sent to ${trimmed}. Check your inbox — note that Firebase email resets set a password (6+ characters), whereas 4–6 digit PINs can be updated directly in Account settings.`
+      );
     } catch (err) {
       console.error("[AccountModal] Auth error:", err);
       setError(friendlyAuthError(err));
@@ -498,6 +500,16 @@ export function AccountModal({
                     {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     Save changes
                   </button>
+                  {displayEmail && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleForgotPassword(displayEmail)}
+                      className="w-full text-center text-[11px] font-medium text-zinc-500 hover:text-[var(--accent-primary)] pt-1"
+                    >
+                      Send password / PIN reset email to {displayEmail}
+                    </button>
+                  )}
                 </form>
               )}
             </div>
@@ -563,10 +575,10 @@ export function AccountModal({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={handleForgotPassword}
+                      onClick={() => void handleForgotPassword()}
                       className="text-xs font-medium text-zinc-500 hover:text-[var(--accent-primary)]"
                     >
-                      Forgot password?
+                      Forgot PIN or password?
                     </button>
                   </div>
                 )}
