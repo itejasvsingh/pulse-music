@@ -815,6 +815,10 @@ export default function PulseApp() {
       const active = currentTrackRef.current;
       if (!active) return;
       if (active.source === "youtube") {
+        const code = audio.error?.code;
+        showToast(
+          `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
+        );
         audio.pause();
         setYtEmbedTrack(active);
         setIsPlaying(true);

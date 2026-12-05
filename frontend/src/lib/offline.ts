@@ -185,22 +185,26 @@ export async function downloadTrackForOffline(
 
   let audioRes: Response;
   let cleanupTimeout: (() => void) | null = null;
+  const dlStart = performance.now();
+  const elapsedMs = () => Math.round(performance.now() - dlStart);
+  let lastLoggedPct = -25;
 
   if (track.source === "youtube") {
     onStatus?.("Preparing on server...");
+    console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
     const signRes = await fetch(
       `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1`,
       { signal }
     );
     if (!signRes.ok) {
       const err = await signRes.json().catch(() => ({}));
-      throw new Error(
-        String(
-          err?.error ||
-            err?.detail ||
-            `Failed to sign YouTube download (HTTP ${signRes.status})`
-        )
+      const msg = String(
+        err?.error ||
+          err?.detail ||
+          `Failed to sign YouTube download (HTTP ${signRes.status})`
       );
+      console.error(`[Pulse Download] stage=error phase=signing ms=${elapsedMs()} ${msg}`);
+      throw new Error(msg);
     }
     const signJson = (await signRes.json()) as { url?: string };
     if (!signJson.url) {
@@ -208,7 +212,11 @@ export async function downloadTrackForOffline(
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90_000);
+    let timedOutPhase: "headers" | "transfer" | null = null;
+    let timeoutId = setTimeout(() => {
+      timedOutPhase = "headers";
+      controller.abort();
+    }, 25_000);
     const onParentAbort = () => controller.abort();
     signal?.addEventListener("abort", onParentAbort, { once: true });
     cleanupTimeout = () => {
@@ -220,15 +228,64 @@ export async function downloadTrackForOffline(
       audioRes = await fetch(signJson.url, { signal: controller.signal });
     } catch (err) {
       cleanupTimeout();
-      throw err;
+      if (timedOutPhase === "headers") {
+        const msg = "Download timed out after 25s";
+        console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
+        throw new Error(msg);
+      }
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      const msg =
+        err instanceof TypeError
+          ? `Network/CORS error reaching download server (${err.message})`
+          : err instanceof Error
+          ? err.message
+          : "Network error reaching download server";
+      console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
+      throw new Error(msg);
     }
+
+    // Headers arrived: switch from 25s header timeout to 45s transfer timeout
+    clearTimeout(timeoutId);
+    timeoutId = setTimeout(() => {
+      timedOutPhase = "transfer";
+      controller.abort();
+    }, 45_000);
+    cleanupTimeout = () => {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener("abort", onParentAbort);
+    };
+
+    console.log(
+      `[Pulse Download] stage=headers id=${track.id} status=${audioRes.status} ms=${elapsedMs()} source=${audioRes.headers.get("x-pulse-source") || "unknown"}`
+    );
 
     if (!audioRes.ok) {
       cleanupTimeout();
       const errBody = await audioRes.json().catch(() => null);
       const detail =
         errBody?.detail || errBody?.error || audioRes.statusText || "Download failed";
-      throw new Error(`YouTube download failed (HTTP ${audioRes.status}): ${detail}`);
+      let attemptsSummary = "";
+      if (Array.isArray(errBody?.attempts) && errBody.attempts.length > 0) {
+        attemptsSummary = errBody.attempts
+          .slice(0, 3)
+          .map((a: unknown) => {
+            if (typeof a === "string") return a;
+            if (a && typeof a === "object") {
+              const rec = a as { tier?: string; error?: string };
+              return `${rec.tier ?? "tier"}: ${rec.error ?? "failed"}`;
+            }
+            return "";
+          })
+          .filter(Boolean)
+          .join("; ");
+      }
+      const msg = attemptsSummary
+        ? `YouTube blocked server (${audioRes.status}): ${attemptsSummary}`
+        : `YouTube download failed (${audioRes.status}): ${detail}`;
+      console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
+      throw new Error(msg);
     }
   } else {
     let remoteUrl =
@@ -296,6 +353,10 @@ export async function downloadTrackForOffline(
           onProgress?.(pct);
           if (track.source === "youtube") {
             onStatus?.(`Downloading ${pct}%`);
+            if (pct - lastLoggedPct >= 25) {
+              lastLoggedPct = pct;
+              console.log(`[Pulse Download] stage=progress id=${track.id} pct=${pct}% ms=${elapsedMs()}`);
+            }
           }
         }
       }
@@ -313,6 +374,13 @@ export async function downloadTrackForOffline(
         throw new Error("Incomplete download — please retry");
       }
     }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError" && signal && !signal.aborted) {
+      const msg = "Download transfer timed out after 45s";
+      console.error(`[Pulse Download] stage=error phase=transfer ms=${elapsedMs()} ${msg}`);
+      throw new Error(msg);
+    }
+    throw err;
   } finally {
     cleanupTimeout?.();
     onStatus?.("");
@@ -320,6 +388,9 @@ export async function downloadTrackForOffline(
 
   if (audioBlob.size <= 10_000) {
     throw new Error("Downloaded audio was too small or empty");
+  }
+  if (track.source === "youtube") {
+    console.log(`[Pulse Download] stage=saved id=${track.id} bytes=${audioBlob.size} ms=${elapsedMs()}`);
   }
 
   let artworkBlob: Blob | null = null;

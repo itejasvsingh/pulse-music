@@ -1,4 +1,4 @@
-const CACHE_NAME = "pulse-shell-v3";
+const CACHE_NAME = "pulse-shell-v4";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
@@ -44,10 +44,10 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+  // Never intercept cross-origin requests, API calls, or Range requests
   if (url.origin !== self.location.origin) return;
-
-  // Never intercept API calls or audio proxy streams
   if (url.pathname.startsWith("/api/")) return;
+  if (request.headers.has("range")) return;
 
   // Navigation requests: network first, fallback to cached app shell "/"
   if (request.mode === "navigate") {

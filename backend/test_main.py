@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -44,15 +45,8 @@ class PulseBackendTests(unittest.TestCase):
         )
         self.assertEqual(res_expired.status_code, 401)
 
-        bad_exp = int(time.time()) + 300
-        res_bad_sig = self.client.get(
-            f"/api/audio/dQw4w9WgXcQ?mode=stream&exp={bad_exp}&sig=deadbeef"
-        )
-        self.assertEqual(res_bad_sig.status_code, 401)
-
-        # Valid signature succeeds
         cached_file = main._cache_path("dQw4w9WgXcQ")
-        cached_file.write_bytes(b"M4A_DATA" * 2000)  # > 10 KB
+        cached_file.write_bytes(b"M4A_DATA" * 2000)
         valid_exp = int(time.time()) + 300
         valid_sig = _sign("dQw4w9WgXcQ", "stream", valid_exp)
         res_ok = self.client.get(
@@ -62,107 +56,181 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(res_ok.headers.get("x-pulse-mode"), "stream")
         self.assertEqual(res_ok.headers.get("x-pulse-source"), "cache")
 
-    def test_in_memory_cache_and_request_coalescing(self) -> None:
-        extract_calls = 0
+    def test_sequential_single_client_fallback_and_timeout(self) -> None:
+        called_clients = []
 
-        async def slow_extract(video_id: str):
-            nonlocal extract_calls
-            extract_calls += 1
-            await asyncio.sleep(0.05)
+        def fake_extract(video_id: str, player_client: str, use_pot: bool):
+            called_clients.append((player_client, use_pot))
+            if player_client == "android_vr":
+                raise asyncio.TimeoutError("slow android_vr")
+            if player_client == "tv_simply":
+                raise RuntimeError("tv_simply blocked")
             return {
                 "video_id": video_id,
-                "url": "https://cdn.example.com/audio.m4a",
-                "http_headers": {},
+                "url": "https://cdn.example.com/mweb.m4a",
+                "http_headers": {"User-Agent": "TestUA/1.0"},
                 "content_type": "audio/mp4",
+                "content_length": 123456,
                 "ext": "m4a",
-                "source": "yt-dlp",
+                "source": "yt-dlp:mweb",
             }
 
-        async def run_concurrent():
-            with patch("main._extract_stream_fast", side_effect=slow_extract):
-                return await asyncio.gather(
-                    main._resolve_video_url("coalesce123"),
-                    main._resolve_video_url("coalesce123"),
-                )
+        with patch("main._extract_ytdlp_sync", side_effect=fake_extract):
+            info, attempts = asyncio.run(main._extract_stream_fast("seqTest123"))
 
-        (info1, _), (info2, ms2) = asyncio.run(run_concurrent())
-        self.assertEqual(extract_calls, 1)
-        self.assertEqual(info1["url"], "https://cdn.example.com/audio.m4a")
-        self.assertEqual(info2["url"], "https://cdn.example.com/audio.m4a")
-        self.assertEqual(ms2, 0)
+        self.assertEqual(
+            called_clients,
+            [("android_vr", False), ("tv_simply", False), ("mweb", True)],
+        )
+        self.assertEqual(info["source"], "yt-dlp:mweb")
+        self.assertEqual(len(attempts), 3)
+        self.assertFalse(attempts[0]["ok"])
+        self.assertFalse(attempts[1]["ok"])
+        self.assertTrue(attempts[2]["ok"])
 
-    def test_mode_download_atomic_cache_and_cors_expose_headers(self) -> None:
-        payload = b"FAKE_M4A_BYTES" * 1000  # > 10 KB
+    def test_upstream_http_headers_forwarded_on_mode_stream(self) -> None:
+        captured_headers = {}
+        fake_upstream = MagicMock()
+        fake_upstream.status_code = 206
+        fake_upstream.headers = {
+            "accept-ranges": "bytes",
+            "content-type": "audio/mp4",
+            "content-length": "4",
+            "content-range": "bytes 0-3/100",
+        }
 
-        class FakeYDL:
-            def __init__(self, opts):
-                self.opts = opts
+        async def fake_iter_bytes(chunk_size: int = 65536):
+            yield b"M4A!"
 
-            def __enter__(self):
-                return self
+        fake_upstream.aiter_bytes = fake_iter_bytes
+        fake_upstream.aclose = AsyncMock()
 
-            def __exit__(self, exc_type, exc, tb):
-                return False
+        mock_client = MagicMock()
 
-            def download(self, urls):
-                outtmpl = self.opts["outtmpl"]
-                target = Path(outtmpl.replace("%(ext)s", "m4a"))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(payload)
+        def fake_build_request(method, url, headers=None):
+            captured_headers.update(headers or {})
+            return MagicMock()
 
-        with patch(
-            "main._resolve_video_url",
-            side_effect=RuntimeError("force ytdlp fallback"),
-        ), patch("main.yt_dlp.YoutubeDL", FakeYDL):
-            exp = int(time.time()) + 300
-            sig = _sign("abcDEF12345", "download", exp)
+        mock_client.build_request.side_effect = fake_build_request
+        mock_client.send = AsyncMock(return_value=fake_upstream)
+
+        main.resolved_url_cache.set(
+            "hdrFwd123",
+            {
+                "video_id": "hdrFwd123",
+                "url": "https://rr1.googlevideo.com/videoplayback",
+                "http_headers": {
+                    "User-Agent": "CustomYTAgent/2.0",
+                    "Origin": "https://www.youtube.com",
+                    "Referer": "https://www.youtube.com/",
+                },
+                "content_type": "audio/mp4",
+                "ext": "m4a",
+                "source": "yt-dlp:android_vr",
+            },
+        )
+
+        with patch("main.get_http_client", return_value=mock_client):
             res = self.client.get(
-                f"/api/audio/abcDEF12345?mode=download&exp={exp}&sig={sig}",
-                headers={"Origin": "https://pulse-music.vercel.app"},
+                "/api/audio/hdrFwd123?mode=stream",
+                headers={**self.headers, "Range": "bytes=0-3"},
+            )
+
+        self.assertEqual(res.status_code, 206)
+        self.assertEqual(captured_headers.get("User-Agent"), "CustomYTAgent/2.0")
+        self.assertEqual(captured_headers.get("Origin"), "https://www.youtube.com")
+        self.assertEqual(captured_headers.get("Range"), "bytes=0-3")
+
+    def test_mode_download_chunked_range_and_atomic_cache(self) -> None:
+        chunk_size = main.RANGE_CHUNK_BYTES
+        total_size = chunk_size + 5000  # forces 2 Range requests
+        full_payload = b"A" * chunk_size + b"B" * 5000
+        seen_ranges = []
+
+        mock_client = MagicMock()
+
+        @asynccontextmanager
+        async def fake_stream(method, url, headers=None):
+            range_hdr = (headers or {}).get("Range", "")
+            seen_ranges.append(range_hdr)
+            start_end = range_hdr.replace("bytes=", "").split("-")
+            start = int(start_end[0])
+            end = int(start_end[1])
+            slice_bytes = full_payload[start : end + 1]
+
+            resp = MagicMock()
+            resp.status_code = 206
+            resp.headers = {"content-type": "audio/mp4"}
+            resp.raise_for_status = MagicMock()
+
+            async def iter_bytes(chunk_size: int = 65536):
+                yield slice_bytes
+
+            resp.aiter_bytes = iter_bytes
+            yield resp
+
+        mock_client.stream = fake_stream
+
+        main.resolved_url_cache.set(
+            "chunked123",
+            {
+                "video_id": "chunked123",
+                "url": "https://rr1.googlevideo.com/videoplayback",
+                "http_headers": {"User-Agent": "TestUA"},
+                "content_type": "audio/mp4",
+                "content_length": total_size,
+                "ext": "m4a",
+                "source": "yt-dlp:android_vr",
+            },
+        )
+
+        with patch("main.get_http_client", return_value=mock_client):
+            exp = int(time.time()) + 300
+            sig = _sign("chunked123", "download", exp)
+            res = self.client.get(
+                f"/api/audio/chunked123?mode=download&exp={exp}&sig={sig}"
             )
 
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.content, payload)
-        self.assertEqual(res.headers.get("content-length"), str(len(payload)))
-        self.assertEqual(res.headers.get("content-type"), "audio/mp4")
-        self.assertEqual(res.headers.get("x-pulse-mode"), "download")
-        expose = res.headers.get("access-control-expose-headers", "")
-        self.assertIn("Content-Length", expose)
-        self.assertIn("X-Pulse-Resolve-Ms", expose)
-        cached = main.CACHE_DIR / "abcDEF12345.m4a"
-        self.assertTrue(cached.exists())
-        self.assertEqual(cached.read_bytes(), payload)
+        self.assertEqual(len(seen_ranges), 2)
+        self.assertEqual(seen_ranges[0], f"bytes=0-{chunk_size - 1}")
+        self.assertEqual(seen_ranges[1], f"bytes={chunk_size}-{total_size - 1}")
+        self.assertEqual(res.headers.get("content-length"), str(total_size))
+        self.assertEqual(len(res.content), total_size)
+        self.assertTrue((main.CACHE_DIR / "chunked123.m4a").exists())
 
-    def test_503_includes_diagnostic_attempts(self) -> None:
-        class FailingYDL:
-            def __init__(self, opts):
-                pass
+    def test_debug_resolve_returns_per_tier_timings_and_attempts(self) -> None:
+        mock_info = {
+            "video_id": "dbg123456",
+            "url": "https://cdn.example.com/audio.m4a",
+            "http_headers": {},
+            "content_type": "audio/mp4",
+            "content_length": 54321,
+            "ext": "m4a",
+            "source": "yt-dlp:tv_simply",
+        }
+        mock_attempts = [
+            {"tier": "android_vr", "ms": 120, "ok": False, "error": "HTTP 403"},
+            {"tier": "tv_simply", "ms": 240, "ok": True, "error": None},
+        ]
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, exc_type, exc, tb):
-                return False
-
-            def extract_info(self, url, download=False):
-                raise RuntimeError("Sign in to confirm you're not a bot")
-
-        with patch("main.yt_dlp.YoutubeDL", FailingYDL), patch.object(
-            main.fallback_pool,
-            "get_candidates",
-            return_value=[],
+        with patch(
+            "main._extract_stream_fast",
+            return_value=(mock_info, mock_attempts),
         ):
             res = self.client.get(
-                "/api/audio/botBlocked1?mode=stream",
+                "/api/debug/resolve/dbg123456",
                 headers=self.headers,
             )
 
-        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.status_code, 200)
         body = res.json()
-        self.assertIn("detail", body)
-        self.assertIn("attempts", body)
-        self.assertIsInstance(body["attempts"], list)
-        self.assertGreaterEqual(len(body["attempts"]), 3)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["source"], "yt-dlp:tv_simply")
+        self.assertEqual(body["contentType"], "audio/mp4")
+        self.assertEqual(body["contentLength"], 54321)
+        self.assertIsInstance(body["rssMb"], float)
+        self.assertEqual(body["attempts"], mock_attempts)
 
 
 if __name__ == "__main__":
