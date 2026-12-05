@@ -19,6 +19,7 @@ interface RapidApiProviderConfig {
 const RAPIDAPI_CACHE_TTL_MS = 25 * 60 * 1000;
 const RAPIDAPI_CACHE_MAX_ENTRIES = 200;
 const COOLDOWN_429_MS = 60 * 60 * 1000; // 60 minutes
+const COOLDOWN_TRANSIENT_MS = 5 * 60 * 1000; // 5 minutes for 403/502/503/504
 const PROGRESS_POLL_INTERVAL_MS = 1500;
 const PROGRESS_POLL_MAX_ATTEMPTS = 16;
 
@@ -367,6 +368,17 @@ async function callSingleProvider(
     }
 
     if (!res.ok) {
+      if (
+        res.status === 403 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504
+      ) {
+        providerCooldownUntil.set(
+          provider.host,
+          Date.now() + COOLDOWN_TRANSIENT_MS
+        );
+      }
       const errText = await res.text().catch(() => "");
       throw new Error(
         `HTTP ${res.status}: ${errText.slice(0, 120) || res.statusText}`

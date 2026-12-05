@@ -452,13 +452,17 @@ export default function PulseApp() {
         playTapTimeRef.current = performance.now();
       }
       setIsLoadingTrack(true);
-      setCurrentTime(0);
+      setCurrentTime(
+        resumeAtSeconds && resumeAtSeconds > 0 ? resumeAtSeconds : 0
+      );
       setDuration(track.duration || 0);
 
       if (cleanupRef.current) {
         cleanupRef.current();
         cleanupRef.current = null;
       }
+
+      let resumeCleanup: (() => void) | null = null;
 
       try {
         setYtEmbedTrack(null);
@@ -500,14 +504,43 @@ export default function PulseApp() {
         audio.src = resolved.url;
         audio.load();
         if (resumeAtSeconds && resumeAtSeconds > 0) {
-          audio.currentTime = resumeAtSeconds;
+          const applyResumeSeek = () => {
+            if (reqId !== playReqSeqRef.current) return;
+            const dur = audio.duration;
+            const target =
+              Number.isFinite(dur) && dur > 0
+                ? Math.min(resumeAtSeconds, dur)
+                : resumeAtSeconds;
+            audio.currentTime = target;
+          };
+          if (audio.readyState >= 1) {
+            applyResumeSeek();
+          } else {
+            const onLoaded = () => {
+              resumeCleanup?.();
+              applyResumeSeek();
+            };
+            const onErr = () => {
+              resumeCleanup?.();
+            };
+            resumeCleanup = () => {
+              audio.removeEventListener("loadedmetadata", onLoaded);
+              audio.removeEventListener("error", onErr);
+              resumeCleanup = null;
+            };
+            audio.addEventListener("loadedmetadata", onLoaded, { once: true });
+            audio.addEventListener("error", onErr, { once: true });
+          }
         }
         await audio.play();
-        if (reqId === playReqSeqRef.current) {
-          setIsPlaying(true);
-          recordRecentlyPlayed(track).catch(() => {});
+        if (reqId !== playReqSeqRef.current) {
+          resumeCleanup?.();
+          return;
         }
+        setIsPlaying(true);
+        recordRecentlyPlayed(track).catch(() => {});
       } catch (err) {
+        resumeCleanup?.();
         if (reqId !== playReqSeqRef.current) return;
         setResolvingDeezerId(null);
         if (track.source === "youtube" && !track.id.startsWith("dz:")) {
@@ -751,6 +784,11 @@ export default function PulseApp() {
       }
       const audio = audioRef.current;
       if (!audio) return;
+      if (!audio.src) {
+        restoredResumePosRef.current = time;
+        setCurrentTime(time);
+        return;
+      }
       audio.currentTime = time;
       setCurrentTime(time);
     },
@@ -1140,8 +1178,10 @@ export default function PulseApp() {
       if (ytEmbedTrack) {
         sendYtCommand("playVideo");
         setIsPlaying(true);
+      } else if (!audioRef.current?.src) {
+        void handleTogglePlay();
       } else {
-        audioRef.current?.play().catch(() => {});
+        audioRef.current.play().catch(() => {});
       }
     });
     navigator.mediaSession.setActionHandler("pause", () => {
@@ -1173,6 +1213,7 @@ export default function PulseApp() {
     handleNext,
     handlePrev,
     handleSeek,
+    handleTogglePlay,
   ]);
 
   useEffect(() => {
