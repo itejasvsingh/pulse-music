@@ -2,6 +2,8 @@
 
 import { motion } from "framer-motion";
 import { Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
+import { useState } from "react";
+import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { PULSE_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
 
@@ -26,6 +28,9 @@ export function MiniPlayerBar({
   onTogglePlay,
   onNext,
 }: MiniPlayerBarProps) {
+  const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
+  const artworkSrc = useOfflineArtworkUrl(track.id, track.image);
+  const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
   const effectiveDuration = duration > 0 ? duration : track.duration || 0;
   const progressPct =
     effectiveDuration > 0
@@ -61,11 +66,12 @@ export function MiniPlayerBar({
               transition={PULSE_SPRING}
               className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 ring-1 ring-black/5 dark:ring-white/10"
             >
-              {track.image ? (
+              {showArtwork ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={track.image}
+                  src={artworkSrc}
                   alt={track.title}
+                  onError={() => setImgErrorSrc(artworkSrc)}
                   className="h-full w-full object-cover"
                 />
               ) : (

@@ -1,3 +1,9 @@
+import {
+  fetchArtworkBlobWithFallback,
+  getCachedOfflineArtworkObjectUrl,
+  revokeOfflineArtworkUrl,
+  setCachedOfflineArtworkObjectUrl,
+} from "./artwork-cache";
 import { db } from "./db";
 import type { LyricsPayload } from "./lyrics";
 import {
@@ -341,6 +347,21 @@ export async function putCachedStreamBlob(
   }
 }
 
+export { revokeOfflineArtworkUrl };
+
+export async function getOfflineArtworkUrl(
+  trackId: string,
+  fallbackUrl = ""
+): Promise<string> {
+  const cached = getCachedOfflineArtworkObjectUrl(trackId);
+  if (cached) return cached;
+  const offline = await getOfflineDownload(trackId);
+  if (offline?.artworkBlob) {
+    return setCachedOfflineArtworkObjectUrl(trackId, offline.artworkBlob);
+  }
+  return fallbackUrl;
+}
+
 export async function resolvePlayableAudio(
   track: Track,
   quality: SaavnQuality = "160kbps"
@@ -349,7 +370,7 @@ export async function resolvePlayableAudio(
   if (offline?.audioBlob) {
     const audioUrl = URL.createObjectURL(offline.audioBlob);
     const artworkUrl = offline.artworkBlob
-      ? URL.createObjectURL(offline.artworkBlob)
+      ? setCachedOfflineArtworkObjectUrl(track.id, offline.artworkBlob)
       : undefined;
     return {
       url: audioUrl,
@@ -358,7 +379,6 @@ export async function resolvePlayableAudio(
       artworkUrl,
       cleanup: () => {
         URL.revokeObjectURL(audioUrl);
-        if (artworkUrl) URL.revokeObjectURL(artworkUrl);
       },
     };
   }
@@ -761,14 +781,12 @@ export async function downloadTrackForOffline(
   }
 
   let artworkBlob: Blob | null = null;
+  let artworkMimeType: string | undefined;
   if (track.image) {
-    try {
-      const artRes = await fetch(track.image, { signal });
-      if (artRes.ok) {
-        artworkBlob = await artRes.blob();
-      }
-    } catch {
-      // Artwork caching is best-effort
+    const fetchedArt = await fetchArtworkBlobWithFallback(track.image, signal);
+    if (fetchedArt) {
+      artworkBlob = fetchedArt.blob;
+      artworkMimeType = fetchedArt.mimeType;
     }
   }
 
@@ -786,6 +804,7 @@ export async function downloadTrackForOffline(
         duration: track.duration,
         audioBlob,
         artworkBlob,
+        ...(artworkMimeType ? { artworkMimeType } : {}),
         sizeBytes,
         downloadedAt,
       });

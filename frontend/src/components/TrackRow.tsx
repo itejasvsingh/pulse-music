@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { memo, useState } from "react";
+import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { formatDuration } from "@/lib/format";
 import { PULSE_PRESS_CLASS, PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
@@ -64,6 +65,9 @@ export const TrackRow = memo(function TrackRow({
   onRemove,
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
+  const artworkSrc = useOfflineArtworkUrl(track.id, track.image, isDownloaded);
+  const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
 
@@ -83,11 +87,12 @@ export const TrackRow = memo(function TrackRow({
         className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left"
       >
         <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
-          {track.image ? (
+          {showArtwork ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={track.image}
+              src={artworkSrc}
               alt={track.title}
+              onError={() => setImgErrorSrc(artworkSrc)}
               className="h-full w-full object-cover"
               loading="lazy"
             />

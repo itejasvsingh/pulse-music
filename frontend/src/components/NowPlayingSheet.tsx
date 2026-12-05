@@ -25,6 +25,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
 import { formatDuration } from "@/lib/format";
 import { PULSE_SPRING } from "@/lib/motion";
@@ -116,6 +117,13 @@ export function NowPlayingSheet({
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   const [artworkColor, setArtworkColor] = useState<string | null>(null);
+  const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
+  const artworkSrc = useOfflineArtworkUrl(
+    track?.id,
+    track?.image,
+    isDownloaded || isOfflinePlayback
+  );
+  const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [lyricsState, setLyricsState] = useState<{
@@ -517,11 +525,12 @@ export function NowPlayingSheet({
               transition={PULSE_SPRING}
               className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800"
             >
-              {track.image ? (
+              {showArtwork ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={track.image}
+                  src={artworkSrc}
                   alt={track.title}
+                  onError={() => setImgErrorSrc(artworkSrc)}
                   className="h-full w-full object-cover"
                 />
               ) : (

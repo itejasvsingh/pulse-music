@@ -42,6 +42,7 @@ export interface OfflineDownloadRecord {
   duration: number;
   audioBlob: Blob;
   artworkBlob: Blob | null;
+  artworkMimeType?: string;
   sizeBytes: number;
   downloadedAt: number;
 }

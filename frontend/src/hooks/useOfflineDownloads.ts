@@ -8,7 +8,10 @@ import {
   deleteCloudDownloadManifest,
   upsertCloudDownloadManifest,
 } from "@/lib/firebase";
-import { downloadTrackForOffline } from "@/lib/offline";
+import {
+  downloadTrackForOffline,
+  revokeOfflineArtworkUrl,
+} from "@/lib/offline";
 import type { SaavnQuality, Track } from "@/lib/types";
 
 interface UseOfflineDownloadsOptions {
@@ -222,6 +225,9 @@ export function useOfflineDownloads({
 
   const handleClearAllDownloads = useCallback(async () => {
     const existing = await db.offlineMeta.toArray();
+    for (const r of existing) {
+      revokeOfflineArtworkUrl(r.id);
+    }
     await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
       await db.offlineDownloads.clear();
       await db.offlineMeta.clear();
@@ -269,6 +275,7 @@ export function useOfflineDownloads({
 
   const handleDeleteOffline = useCallback(
     async (track: Track) => {
+      revokeOfflineArtworkUrl(track.id);
       await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
         await db.offlineDownloads.delete(track.id);
         await db.offlineMeta.delete(track.id);

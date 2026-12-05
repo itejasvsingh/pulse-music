@@ -68,6 +68,7 @@ import { isExactTrackMatch } from "@/lib/matcher";
 import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
+  getOfflineArtworkUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
@@ -1484,26 +1485,42 @@ export default function PulseApp() {
       return;
     }
 
-    const artwork: MediaImage[] = currentTrack.image
-      ? [
-          {
-            src: currentTrack.image,
-            sizes: currentTrack.source === "youtube" ? "480x360" : "500x500",
-          },
-          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-        ]
-      : [
-          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-        ];
+    let cancelled = false;
+    const active = currentTrack;
+    const applyMetadata = (artSrc: string) => {
+      if (cancelled) return;
+      const artwork: MediaImage[] = artSrc
+        ? [
+            {
+              src: artSrc,
+              sizes: active.source === "youtube" ? "480x360" : "500x500",
+            },
+            { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+            { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+          ]
+        : [
+            { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+            { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+          ];
 
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      album: currentTrack.album || "Pulse",
-      artwork,
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: active.title,
+        artist: active.artist,
+        album: active.album || "Pulse",
+        artwork,
+      });
+    };
+
+    applyMetadata(active.image);
+    void getOfflineArtworkUrl(active.id, active.image).then((localOrFallback) => {
+      if (!cancelled && localOrFallback && localOrFallback !== active.image) {
+        applyMetadata(localOrFallback);
+      }
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTrack]);
 
   useEffect(() => {
