@@ -443,7 +443,8 @@ export async function deleteCloudPlaylist(
 export async function addCloudPlaylistTrack(
   uid: string,
   playlistId: string,
-  track: Track
+  track: Track,
+  order?: number
 ): Promise<boolean> {
   const fb = ensureFirebase();
   if (!fb) return false;
@@ -457,7 +458,11 @@ export async function addCloudPlaylistTrack(
     track.id
   );
   // Atomic setDoc (works offline; track.id is doc id so duplicates are impossible)
-  await setDoc(ref, { ...trackFields(track), addedAt: Date.now() });
+  await setDoc(ref, {
+    ...trackFields(track),
+    addedAt: Date.now(),
+    ...(typeof order === "number" ? { order } : {}),
+  });
   return true;
 }
 

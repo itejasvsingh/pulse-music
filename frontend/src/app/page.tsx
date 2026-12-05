@@ -12,6 +12,7 @@ import {
   Download,
   HardDrive,
   Heart,
+  Link2,
   ListMusic,
   Loader2,
   Music2,
@@ -30,6 +31,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
 import { ArtistView } from "@/components/ArtistView";
 import { HomeFeed } from "@/components/HomeFeed";
+import { ImportPlaylistModal } from "@/components/ImportPlaylistModal";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
@@ -109,6 +111,7 @@ export default function PulseApp() {
     null
   );
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
+  const [importPlaylistOpen, setImportPlaylistOpen] = useState(false);
 
   // Firebase Auth & Cloud state
   const [user, setUser] = useState<User | null>(null);
@@ -2716,6 +2719,14 @@ export default function PulseApp() {
                     <Plus className="h-4 w-4" />
                     New
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportPlaylistOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2.5 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700"
+                  >
+                    <Link2 className="h-4 w-4" />
+                    Import
+                  </button>
                 </form>
 
                 {activePlaylists.length === 0 ? (
@@ -2961,6 +2972,38 @@ export default function PulseApp() {
         onClose={() => setPickerTrack(null)}
         onSelectPlaylist={handleAddTrackToPlaylist}
         onCreatePlaylist={handleCreatePlaylist}
+      />
+
+      {/* Import Playlist Modal */}
+      <ImportPlaylistModal
+        open={importPlaylistOpen}
+        onClose={() => setImportPlaylistOpen(false)}
+        onSavePlaylist={async (playlistName, tracks) => {
+          const playlistId = await handleCreatePlaylist(playlistName);
+          if (user && typeof playlistId === "string") {
+            for (let i = 0; i < tracks.length; i++) {
+              await addCloudPlaylistTrack(user.uid, playlistId, tracks[i], i);
+            }
+          } else if (typeof playlistId === "number") {
+            const now = Date.now();
+            for (let i = 0; i < tracks.length; i++) {
+              const t = tracks[i];
+              await db.playlistTracks.add({
+                playlistId,
+                id: t.id,
+                source: t.source,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                image: t.image,
+                duration: t.duration,
+                addedAt: now + i,
+                order: i,
+              });
+            }
+          }
+          showToast(`Imported "${playlistName}"`);
+        }}
       />
 
       {/* Account & Cloud Sync Modal */}
