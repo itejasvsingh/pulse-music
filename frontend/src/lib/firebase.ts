@@ -143,6 +143,21 @@ export async function signUpPhonePin(
   return callPhonePinEndpoint("/api/auth/phone/signup", phoneNumber, pin);
 }
 
+function toFirebaseAuthEmail(identifier: string): string {
+  const trimmed = identifier.trim();
+  if (trimmed.includes("@")) return trimmed.toLowerCase();
+  const digits = trimmed.replace(/\D/g, "");
+  return `phone_${digits}@phone.pulse.app`;
+}
+
+function toFirebaseAuthPassword(secret: string): string {
+  const trimmed = secret.trim();
+  if (/^\d{4,6}$/.test(trimmed)) {
+    return `pulse_${trimmed}`;
+  }
+  return secret;
+}
+
 export async function signUpPinAccount(params: {
   email?: string;
   phoneNumber?: string;
@@ -162,6 +177,21 @@ export async function signUpPinAccount(params: {
     code?: string;
     detail?: string;
   };
+  if (
+    !res.ok &&
+    (res.status === 501 ||
+      res.status === 503 ||
+      data.code === "PHONE_AUTH_UNCONFIGURED")
+  ) {
+    const primaryIdentifier = params.email?.trim() || params.phoneNumber?.trim() || "";
+    const rawSecret = params.pin?.trim() || params.password || "";
+    const cred = await createUserWithEmailAndPassword(
+      fb.auth,
+      toFirebaseAuthEmail(primaryIdentifier),
+      toFirebaseAuthPassword(rawSecret)
+    );
+    return cred.user;
+  }
   if (!res.ok || !data.token) {
     const err = new Error(data.detail || "Account creation failed.") as Error & {
       code?: string;
@@ -192,15 +222,29 @@ export async function signInPinAccount(params: {
     code?: string;
     detail?: string;
   };
-  const fallbackPassword = params.password || params.secret;
+  const fallbackSecret = params.password || params.pin || params.secret || "";
+  if (
+    !res.ok &&
+    (res.status === 501 ||
+      res.status === 503 ||
+      data.code === "PHONE_AUTH_UNCONFIGURED") &&
+    fallbackSecret
+  ) {
+    const cred = await signInWithEmailAndPassword(
+      fb.auth,
+      toFirebaseAuthEmail(params.identifier),
+      toFirebaseAuthPassword(fallbackSecret)
+    );
+    return cred.user;
+  }
   if (
     !res.ok &&
     data.code === "UNKNOWN_ACCOUNT" &&
-    fallbackPassword &&
+    fallbackSecret &&
     params.identifier.includes("@")
   ) {
     // Fallback for legacy Firebase Email+Password accounts
-    return signInEmail(params.identifier.trim(), fallbackPassword);
+    return signInEmail(params.identifier.trim(), fallbackSecret);
   }
   if (!res.ok || !data.token) {
     const err = new Error(data.detail || "Sign in failed.") as Error & {

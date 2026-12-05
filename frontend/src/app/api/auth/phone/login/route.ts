@@ -1,44 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loginPinAccountServer } from "@/lib/pin-auth-server";
 
 export async function POST(request: NextRequest) {
-  const backendUrl = process.env.YTDLP_BACKEND_URL?.trim().replace(/\/+$/, "");
-  const secret = process.env.PULSE_API_SECRET?.trim() ?? "";
-  if (!backendUrl || !secret) {
-    return NextResponse.json(
-      {
-        code: "PHONE_AUTH_UNCONFIGURED",
-        detail: "Phone + PIN login requires YTDLP_BACKEND_URL and PULSE_API_SECRET.",
-      },
-      { status: 503 }
-    );
-  }
-
-  let body: unknown;
+  let body: Record<string, unknown>;
   try {
-    body = await request.json();
+    body = (await request.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ detail: "Invalid JSON body" }, { status: 400 });
   }
-
-  try {
-    const res = await fetch(`${backendUrl}/api/auth/phone/login`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-pulse-secret": secret,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const data = await res.json().catch(() => ({}));
-    return NextResponse.json(data, { status: res.status });
-  } catch (err) {
-    return NextResponse.json(
-      {
-        code: "NETWORK_ERROR",
-        detail: err instanceof Error ? err.message : "Backend unreachable",
-      },
-      { status: 502 }
-    );
-  }
+  const phoneNumber = typeof body.phoneNumber === "string" ? body.phoneNumber : "";
+  const res = await loginPinAccountServer({
+    identifier: phoneNumber,
+    pin: typeof body.pin === "string" ? body.pin : null,
+  });
+  return NextResponse.json(res.body, { status: res.status });
 }

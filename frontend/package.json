@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.32",
+    "bcryptjs": "^3.0.3",
     "dexie": "^4.4.7",
     "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "framer-motion": "^15.0.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
@@ -22,6 +24,7 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
