@@ -57,6 +57,7 @@ export function AccountModal({
   onImportLibrary,
   onClose,
 }: AccountModalProps) {
+  const [modalTab, setModalTab] = useState<"account" | "settings">("account");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [signupUsePassword, setSignupUsePassword] = useState(false);
   const [identifier, setIdentifier] = useState("");
@@ -194,10 +195,10 @@ export function AccountModal({
         role="dialog"
         aria-modal="true"
         aria-label="Account"
-        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 p-5 shadow-2xl border border-zinc-200 dark:border-zinc-800 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 p-5 shadow-2xl border border-zinc-200 dark:border-zinc-800 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             {user ? (
               <Cloud className="h-5 w-5 text-emerald-600" />
@@ -205,7 +206,7 @@ export function AccountModal({
               <CloudOff className="h-5 w-5 text-zinc-400" />
             )}
             <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              {user ? "Cloud Sync Active" : "Account & Cloud Sync"}
+              {user ? "Account & Settings" : "Account & Settings"}
             </h3>
           </div>
           <button
@@ -218,7 +219,33 @@ export function AccountModal({
           </button>
         </div>
 
-        {!isFirebaseConfigured ? (
+        <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full mb-4">
+          <button
+            type="button"
+            onClick={() => setModalTab("account")}
+            className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+              modalTab === "account"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                : "text-zinc-500"
+            }`}
+          >
+            Account
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalTab("settings")}
+            className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+              modalTab === "settings"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                : "text-zinc-500"
+            }`}
+          >
+            Settings
+          </button>
+        </div>
+
+        {modalTab === "account" && (
+          !isFirebaseConfigured ? (
           <p className="text-sm text-zinc-500">
             Firebase is not configured in environment variables. The app is
             running in local-only mode.
@@ -520,164 +547,181 @@ export function AccountModal({
               </button>
             </p>
           </form>
+        )
         )}
 
-        {/* Theme Setting */}
-        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-              Appearance
-            </p>
-            <p className="text-[11px] text-zinc-400">
-              Theme preference
-            </p>
-          </div>
-          <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1">
-            {(["system", "light", "dark"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onChangeThemeMode(m)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
-                  themeMode === m
-                    ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500 dark:text-zinc-400"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Audio Quality */}
-        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-              Saavn Audio Quality
-            </p>
-            <p className="text-[11px] text-zinc-400">
-              160kbps starts faster on mobile
-            </p>
-          </div>
-          <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1">
-            {(["160kbps", "320kbps"] as const).map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => onChangeSaavnQuality(q)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  saavnQuality === q
-                    ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500 dark:text-zinc-400"
-                }`}
-              >
-                {q === "160kbps" ? "160k" : "320k"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Offline Library & Bulk Download */}
-        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                Offline Library
-              </p>
-              <p className="text-[11px] text-zinc-400">
-                {offlineCount} {offlineCount === 1 ? "track" : "tracks"} ·{" "}
-                {formatBytes(offlineBytes)} used
-              </p>
+        {modalTab === "settings" && (
+          <div className="space-y-4">
+            {/* Theme Setting */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5">
+              <div>
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Appearance
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  Theme preference
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl bg-zinc-200/70 dark:bg-zinc-800 p-1">
+                {(["system", "light", "dark"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onChangeThemeMode(m)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
+                      themeMode === m
+                        ? "pulse-accent-btn shadow-xs"
+                        : "text-zinc-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
             </div>
-            {bulkProgress ? (
-              <button
-                type="button"
-                onClick={onCancelBulkDownload}
-                className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
-              >
-                Cancel
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onDownloadAllLibrary}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download all
-              </button>
-            )}
-          </div>
-          {bulkProgress && (
-            <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-              Downloading {bulkProgress.completed + bulkProgress.failed}/
-              {bulkProgress.total}
-              {bulkProgress.currentTrack
-                ? ` — ${bulkProgress.currentTrack.title}`
-                : ""}
-            </p>
-          )}
-        </div>
 
-        {/* Export / Import Library */}
-        <div className="mt-4 pt-4 border-t border-zinc-100 space-y-2">
-          <p className="text-xs font-semibold text-zinc-800">Library Backup</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setError(null);
-                try {
-                  await onExportLibrary();
-                  setInfo("Exported pulse-library.json");
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : "Export failed");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export JSON
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => fileInputRef.current?.click()}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Import JSON
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                setBusy(true);
-                setError(null);
-                setInfo(null);
-                try {
-                  const summary = await onImportLibrary(file);
-                  setInfo(summary);
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : "Import failed");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
+            {/* Audio Quality */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5">
+              <div>
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Saavn Audio Quality
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  160kbps starts faster on mobile
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl bg-zinc-200/70 dark:bg-zinc-800 p-1">
+                {(["160kbps", "320kbps"] as const).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => onChangeSaavnQuality(q)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      saavnQuality === q
+                        ? "pulse-accent-btn shadow-xs"
+                        : "text-zinc-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    {q === "160kbps" ? "160k" : "320k"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Offline Library & Bulk Download */}
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Offline Library
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {offlineCount} {offlineCount === 1 ? "track" : "tracks"} ·{" "}
+                    {formatBytes(offlineBytes)} used
+                  </p>
+                </div>
+                {bulkProgress ? (
+                  <button
+                    type="button"
+                    onClick={onCancelBulkDownload}
+                    className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onDownloadAllLibrary}
+                    className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download all
+                  </button>
+                )}
+              </div>
+              {bulkProgress && (
+                <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Downloading {bulkProgress.completed + bulkProgress.failed}/
+                  {bulkProgress.total}
+                  {bulkProgress.currentTrack
+                    ? ` — ${bulkProgress.currentTrack.title}`
+                    : ""}
+                </p>
+              )}
+            </div>
+
+            {/* Export / Import Library */}
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5 space-y-2">
+              <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Library Backup
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      await onExportLibrary();
+                      setInfo("Exported pulse-library.json");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Export failed");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export JSON
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Import JSON
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setBusy(true);
+                    setError(null);
+                    setInfo(null);
+                    try {
+                      const summary = await onImportLibrary(file);
+                      setInfo(summary);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Import failed");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                />
+              </div>
+              {error && (
+                <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {error}
+                </p>
+              )}
+              {info && (
+                <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                  {info}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
