@@ -298,11 +298,14 @@ const PIPED_FALLBACK_INSTANCES = [
   "https://pipedapi.moomoo.me",
 ];
 
-async function fetchPipedSearchFallback<T>(path: string): Promise<T> {
+async function fetchPipedSearchFallback<T>(
+  path: string,
+  timeoutMs = 4000
+): Promise<T> {
   const attempts = PIPED_FALLBACK_INSTANCES.map(async (base) => {
     const res = await fetch(`${base}${path}`, {
       headers: { Accept: "application/json", "User-Agent": "PulsePWA/1.0" },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`${base} returned ${res.status}`);
@@ -532,54 +535,48 @@ export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
 ): Promise<Track[]> {
-  let pipedError: unknown = null;
-  try {
-    const data = await fetchPipedSearchFallback<{
-      items?: Array<{
-        url?: string;
-        title?: string;
-        uploaderName?: string;
-        thumbnail?: string;
-        duration?: number;
-      }>;
-    }>(`/search?q=${encodeURIComponent(query)}&filter=${filter}`);
+  const hasRapidApi3 = Boolean(getRapidApi3Config());
 
-    const pipedTracks = (data.items ?? [])
-      .map((item): Track | null => {
-        const vid = extractPipedVideoId(item.url);
-        if (!vid) return null;
-        return {
-          id: vid,
-          source: "youtube" as const,
-          title: item.title || "Untitled",
-          artist: item.uploaderName || "YouTube",
-          album: "YouTube",
-          image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-          duration: Number(item.duration) || 0,
-        };
-      })
-      .filter((t): t is Track => t !== null)
-      .slice(0, 20);
-
-    if (pipedTracks.length > 0) {
-      return pipedTracks;
-    }
-  } catch (err) {
-    pipedError = err;
-  }
-
-  if (getRapidApi3Config()) {
+  if (hasRapidApi3) {
     try {
-      return await searchYouTubeMusicRapidAPI(query, filter);
+      const rapidTracks = await searchYouTubeMusicRapidAPI(query, filter);
+      if (rapidTracks.length > 0) {
+        return rapidTracks;
+      }
     } catch {
-      return [];
+      // Fall back to Piped when RapidAPI fails or times out
     }
   }
 
-  if (pipedError) {
-    throw pipedError;
-  }
-  return [];
+  const data = await fetchPipedSearchFallback<{
+    items?: Array<{
+      url?: string;
+      title?: string;
+      uploaderName?: string;
+      thumbnail?: string;
+      duration?: number;
+    }>;
+  }>(
+    `/search?q=${encodeURIComponent(query)}&filter=${filter}`,
+    hasRapidApi3 ? 2500 : 4000
+  );
+
+  return (data.items ?? [])
+    .map((item): Track | null => {
+      const vid = extractPipedVideoId(item.url);
+      if (!vid) return null;
+      return {
+        id: vid,
+        source: "youtube" as const,
+        title: item.title || "Untitled",
+        artist: item.uploaderName || "YouTube",
+        album: "YouTube",
+        image: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+        duration: Number(item.duration) || 0,
+      };
+    })
+    .filter((t): t is Track => t !== null)
+    .slice(0, 20);
 }
 
 export { selectBestPipedAudioStream, type PipedAudioStream };

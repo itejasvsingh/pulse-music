@@ -83,7 +83,7 @@ test("searchYouTubeMusicRapidAPI maps response, decodes HTML, and caches query",
   }
 });
 
-test("searchYouTube only falls back to RapidAPI when Piped fails or returns empty and env vars are set", async () => {
+test("searchYouTube tries RapidAPI first when configured, falling back to Piped only on failure/empty", async () => {
   const origFetch = globalThis.fetch;
   const origHost = process.env.RAPIDAPI3_HOST;
   const origKey = process.env.RAPIDAPI3_KEY;
@@ -91,38 +91,12 @@ test("searchYouTube only falls back to RapidAPI when Piped fails or returns empt
   clearRapidApiSearchCache();
 
   try {
-    // 1. Piped succeeds -> RapidAPI is NOT called even when configured
+    // 1. RapidAPI configured and succeeds -> Piped is NOT called
     process.env.RAPIDAPI3_HOST = "youtube-music-api3.p.rapidapi.com";
     process.env.RAPIDAPI3_KEY = "test-rapidapi3-key";
+    let pipedCalled = false;
     let rapidCalled = false;
 
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-        return new Response(JSON.stringify({ results: [] }), { status: 200 });
-      }
-      return new Response(
-        JSON.stringify({
-          items: [
-            {
-              url: "/watch?v=abc12345678",
-              title: "Piped Song",
-              uploaderName: "Piped Artist",
-              duration: 180,
-            },
-          ],
-        }),
-        { status: 200 }
-      );
-    };
-
-    const pipedResult = await searchYouTube("piped song");
-    assert.equal(rapidCalled, false);
-    assert.equal(pipedResult.length, 1);
-    assert.equal(pipedResult[0].id, "abc12345678");
-
-    // 2. Piped fails and RapidAPI is configured -> falls back to RapidAPI
     globalThis.fetch = async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("youtube-music-api3.p.rapidapi.com")) {
@@ -132,8 +106,8 @@ test("searchYouTube only falls back to RapidAPI when Piped fails or returns empt
             results: [
               {
                 videoId: "xyz98765432",
-                title: "Fallback Song",
-                artist: "Fallback Artist",
+                title: "RapidAPI Primary Song",
+                artist: "RapidAPI Artist",
                 duration_seconds: 200,
               },
             ],
@@ -141,27 +115,82 @@ test("searchYouTube only falls back to RapidAPI when Piped fails or returns empt
           { status: 200 }
         );
       }
-      return new Response(null, { status: 503 });
-    };
-
-    const fallbackResult = await searchYouTube("fallback query");
-    assert.equal(rapidCalled, true);
-    assert.equal(fallbackResult.length, 1);
-    assert.equal(fallbackResult[0].id, "xyz98765432");
-    assert.equal(fallbackResult[0].source, "youtube");
-
-    // 3. Piped returns empty and RapidAPI throws -> returns [] cleanly
-    clearRapidApiSearchCache();
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        return new Response(null, { status: 500 });
-      }
+      pipedCalled = true;
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     };
 
-    const emptyOnError = await searchYouTube("failing fallback");
-    assert.deepEqual(emptyOnError, []);
+    const primaryResult = await searchYouTube("primary song");
+    assert.equal(rapidCalled, true);
+    assert.equal(pipedCalled, false);
+    assert.equal(primaryResult.length, 1);
+    assert.equal(primaryResult[0].id, "xyz98765432");
+    assert.equal(primaryResult[0].source, "youtube");
+
+    // 2. RapidAPI fails -> falls back to Piped
+    clearRapidApiSearchCache();
+    pipedCalled = false;
+    rapidCalled = false;
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        rapidCalled = true;
+        return new Response(null, { status: 500 });
+      }
+      pipedCalled = true;
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              url: "/watch?v=abc12345678",
+              title: "Piped Fallback Song",
+              uploaderName: "Piped Artist",
+              duration: 180,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const fallbackOnError = await searchYouTube("rapid fail query");
+    assert.equal(rapidCalled, true);
+    assert.equal(pipedCalled, true);
+    assert.equal(fallbackOnError.length, 1);
+    assert.equal(fallbackOnError[0].id, "abc12345678");
+
+    // 3. RapidAPI returns empty -> falls back to Piped
+    clearRapidApiSearchCache();
+    pipedCalled = false;
+    rapidCalled = false;
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        rapidCalled = true;
+        return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      }
+      pipedCalled = true;
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              url: "/watch?v=def12345678",
+              title: "Piped Empty Fallback",
+              uploaderName: "Piped Artist",
+              duration: 190,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const fallbackOnEmpty = await searchYouTube("rapid empty query");
+    assert.equal(rapidCalled, true);
+    assert.equal(pipedCalled, true);
+    assert.equal(fallbackOnEmpty.length, 1);
+    assert.equal(fallbackOnEmpty[0].id, "def12345678");
 
     // 4. Env vars unset -> skips RapidAPI and preserves Piped error behavior
     delete process.env.RAPIDAPI3_HOST;

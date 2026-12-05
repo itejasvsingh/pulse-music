@@ -50,8 +50,9 @@ export async function GET(request: NextRequest) {
     }
 
     if (source === "all") {
+      // RapidAPI (primary when configured) gets the longer budget; Piped fallback stays short
       const ytTimeoutMs =
-        process.env.RAPIDAPI3_HOST && process.env.RAPIDAPI3_KEY ? 7500 : 4000;
+        process.env.RAPIDAPI3_HOST && process.env.RAPIDAPI3_KEY ? 7000 : 4000;
       const ytWithTimeout = Promise.race([
         searchYouTube(query, ytFilter),
         new Promise<Track[]>((_, reject) =>
