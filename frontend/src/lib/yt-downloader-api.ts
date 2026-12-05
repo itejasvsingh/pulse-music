@@ -133,9 +133,9 @@ function getConfiguredProviders(): RapidApiProviderConfig[] {
   return providers.sort((a, b) => {
     const rank = (host: string): number => {
       const h = host.toLowerCase();
-      if (h.includes("youtube-download-info-api")) return 0;
-      if (h.includes("youtube-mp36")) return 2;
-      return 1;
+      if (h.includes("youtube-mp36")) return 0;
+      if (h.includes("youtube-download-info-api")) return 1;
+      return 2;
     };
     return rank(a.host) - rank(b.host);
   });
