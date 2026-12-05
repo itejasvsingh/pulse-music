@@ -19,6 +19,8 @@ import {
   signOutUser,
   signUpEmail,
 } from "@/lib/firebase";
+import type { BulkDownloadProgress } from "@/lib/bulkDownload";
+import { formatBytes } from "@/lib/format";
 import type { SaavnQuality, ThemeMode } from "@/lib/types";
 
 interface AccountModalProps {
@@ -28,6 +30,11 @@ interface AccountModalProps {
   onChangeThemeMode: (mode: ThemeMode) => void;
   saavnQuality: SaavnQuality;
   onChangeSaavnQuality: (q: SaavnQuality) => void;
+  offlineCount: number;
+  offlineBytes: number;
+  bulkProgress: BulkDownloadProgress | null;
+  onDownloadAllLibrary: () => void;
+  onCancelBulkDownload: () => void;
   onExportLibrary: () => Promise<void>;
   onImportLibrary: (file: File) => Promise<string>;
   onClose: () => void;
@@ -40,6 +47,11 @@ export function AccountModal({
   onChangeThemeMode,
   saavnQuality,
   onChangeSaavnQuality,
+  offlineCount,
+  offlineBytes,
+  bulkProgress,
+  onDownloadAllLibrary,
+  onCancelBulkDownload,
   onExportLibrary,
   onImportLibrary,
   onClose,
@@ -323,6 +335,49 @@ export function AccountModal({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Offline Library & Bulk Download */}
+        <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Offline Library
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                {offlineCount} {offlineCount === 1 ? "track" : "tracks"} ·{" "}
+                {formatBytes(offlineBytes)} used
+              </p>
+            </div>
+            {bulkProgress ? (
+              <button
+                type="button"
+                onClick={onCancelBulkDownload}
+                className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
+              >
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onDownloadAllLibrary}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download all
+              </button>
+            )}
+          </div>
+          {bulkProgress && (
+            <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+              Downloading {bulkProgress.completed + bulkProgress.failed}/
+              {bulkProgress.total}
+              {bulkProgress.currentTrack
+                ? ` — ${bulkProgress.currentTrack.title}`
+                : ""}
+            </p>
+          )}
         </div>
 
         {/* Export / Import Library */}
