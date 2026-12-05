@@ -242,7 +242,10 @@ class PulseBackendTests(unittest.TestCase):
             hashlib.sha256,
         ).hexdigest()
 
+        seen_user_agents = []
+
         def handler(request: httpx.Request) -> httpx.Response:
+            seen_user_agents.append(request.headers.get("user-agent", ""))
             return httpx.Response(
                 200,
                 content=b"MP3BYTES",
@@ -273,9 +276,95 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(res.content, b"MP3BYTES")
         self.assertEqual(res.headers.get("content-type"), "audio/mpeg")
         self.assertEqual(res.headers.get("x-pulse-source"), "rapidapi-relay")
+        self.assertEqual(len(seen_user_agents), 1)
+        self.assertIn("iPhone", seen_user_agents[0])
+        self.assertNotIn("python-httpx", seen_user_agents[0].lower())
         expose = res.headers.get("access-control-expose-headers", "")
         self.assertIn("Content-Length", expose)
         self.assertIn("X-Pulse-Source", expose)
+
+    def test_relay_retries_on_502_and_succeeds(self) -> None:
+        target_url = "https://cdn.example.com/retry.mp3"
+        exp = int(time.time()) + 300
+        sig = hmac.new(
+            os.environ["PULSE_API_SECRET"].encode("utf-8"),
+            f"relay:{target_url}:{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        attempts = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(502, text="<html>Bad Gateway</html>")
+            return httpx.Response(
+                200,
+                content=b"OK_AUDIO",
+                headers={"content-type": "audio/mpeg", "content-length": "8"},
+            )
+
+        real_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            follow_redirects=True,
+        )
+
+        with patch(
+            "main.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 0))],
+        ), patch("main.get_http_client", return_value=real_client), patch(
+            "main.asyncio.sleep", new_callable=AsyncMock
+        ):
+            res = self.client.get(
+                "/api/relay",
+                params={"url": target_url, "exp": exp, "sig": sig},
+            )
+            asyncio.run(real_client.aclose())
+
+        self.assertEqual(attempts, 2)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.content, b"OK_AUDIO")
+
+    def test_relay_includes_hostname_when_all_502_retries_fail(self) -> None:
+        target_url = "https://worker123.cdn-example.net/song.mp3"
+        exp = int(time.time()) + 300
+        sig = hmac.new(
+            os.environ["PULSE_API_SECRET"].encode("utf-8"),
+            f"relay:{target_url}:{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        attempts = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(502, text="<html><body>Cloudflare Bad Gateway</body></html>")
+
+        real_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            follow_redirects=True,
+        )
+
+        with patch(
+            "main.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 0))],
+        ), patch("main.get_http_client", return_value=real_client), patch(
+            "main.asyncio.sleep", new_callable=AsyncMock
+        ):
+            res = self.client.get(
+                "/api/relay",
+                params={"url": target_url, "exp": exp, "sig": sig},
+            )
+            asyncio.run(real_client.aclose())
+
+        self.assertEqual(attempts, 3)
+        self.assertEqual(res.status_code, 502)
+        detail = res.json()["detail"]
+        self.assertIn("worker123.cdn-example.net", detail)
+        self.assertIn("HTTP 502", detail)
+        self.assertIn("Cloudflare Bad Gateway", detail)
 
     def test_relay_rejects_invalid_and_expired_signatures(self) -> None:
         target_url = "https://cdn.example.com/track.mp3"

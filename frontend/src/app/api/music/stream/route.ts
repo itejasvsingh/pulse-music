@@ -84,7 +84,11 @@ export async function GET(request: NextRequest) {
     const rapidConfigured = isRapidApiConfigured();
     let rapidWarning: string | undefined;
 
-    if ((mode === "download" || provider === "rapidapi") && rapidConfigured) {
+    if (
+      provider !== "render" &&
+      (mode === "download" || provider === "rapidapi") &&
+      rapidConfigured
+    ) {
       try {
         const resolved = await resolveViaRapidApi(id);
         if (resolved?.url) {

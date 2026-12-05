@@ -227,75 +227,10 @@ export async function downloadTrackForOffline(
       console.error(`[Pulse Download] stage=error phase=signing ms=${elapsedMs()} ${msg}`);
       throw new Error(msg);
     }
-    const signJson = (await signRes.json()) as {
-      url?: string;
-      source?: string;
-      mimeType?: string;
-      warning?: string;
-    };
-    if (signJson.warning) {
-      console.warn(`[Pulse Download] rapidapi fallback warning: ${signJson.warning}`);
-    }
-    fallbackMimeType = signJson.mimeType;
-    if (!signJson.url) {
-      throw new Error("Signed YouTube download URL was empty");
-    }
-
-    const controller = new AbortController();
-    let timedOutPhase: "headers" | "transfer" | null = null;
-    let timeoutId = setTimeout(() => {
-      timedOutPhase = "headers";
-      controller.abort();
-    }, 25_000);
-    const onParentAbort = () => controller.abort();
-    signal?.addEventListener("abort", onParentAbort, { once: true });
-    cleanupTimeout = () => {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener("abort", onParentAbort);
-    };
-
-    try {
-      audioRes = await fetch(signJson.url, { signal: controller.signal });
-    } catch (err) {
-      cleanupTimeout();
-      if (timedOutPhase === "headers") {
-        const msg = "Download timed out after 25s";
-        console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
-        throw new Error(msg);
-      }
-      if (err instanceof DOMException && err.name === "AbortError") {
-        throw err;
-      }
-      const msg =
-        err instanceof TypeError
-          ? `Network/CORS error reaching download server (${err.message})`
-          : err instanceof Error
-          ? err.message
-          : "Network error reaching download server";
-      console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
-      throw new Error(msg);
-    }
-
-    // Headers arrived: switch from 25s header timeout to 45s transfer timeout
-    clearTimeout(timeoutId);
-    timeoutId = setTimeout(() => {
-      timedOutPhase = "transfer";
-      controller.abort();
-    }, 45_000);
-    cleanupTimeout = () => {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener("abort", onParentAbort);
-    };
-
-    console.log(
-      `[Pulse Download] stage=headers id=${track.id} status=${audioRes.status} ms=${elapsedMs()} source=${audioRes.headers.get("x-pulse-source") || "unknown"}`
-    );
-
-    if (!audioRes.ok) {
-      cleanupTimeout();
-      const errBody = await audioRes.json().catch(() => null);
+    const formatHttpError = async (res: Response, label: string): Promise<string> => {
+      const errBody = await res.json().catch(() => null);
       const detail =
-        errBody?.detail || errBody?.error || audioRes.statusText || "Download failed";
+        errBody?.detail || errBody?.error || res.statusText || "Download failed";
       let attemptsSummary = "";
       if (Array.isArray(errBody?.attempts) && errBody.attempts.length > 0) {
         attemptsSummary = errBody.attempts
@@ -311,12 +246,151 @@ export async function downloadTrackForOffline(
           .filter(Boolean)
           .join("; ");
       }
-      const msg = attemptsSummary
-        ? `YouTube blocked server (${audioRes.status}): ${attemptsSummary}`
-        : `YouTube download failed (${audioRes.status}): ${detail}`;
-      console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${msg}`);
-      throw new Error(msg);
+      return attemptsSummary
+        ? `${label} (${res.status}): ${attemptsSummary}`
+        : `${label} (${res.status}): ${detail}`;
+    };
+
+    const tryFetchAudio = async (
+      targetUrl: string,
+      headerTimeoutMs: number,
+      label: string
+    ): Promise<{ res: Response; cleanup: () => void } | { error: string }> => {
+      const controller = new AbortController();
+      let timedOutPhase: "headers" | "transfer" | null = null;
+      let timeoutId = setTimeout(() => {
+        timedOutPhase = "headers";
+        controller.abort();
+      }, headerTimeoutMs);
+      const onParentAbort = () => controller.abort();
+      signal?.addEventListener("abort", onParentAbort, { once: true });
+      const cleanup = () => {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", onParentAbort);
+      };
+
+      let res: Response;
+      try {
+        res = await fetch(targetUrl, { signal: controller.signal });
+      } catch (err) {
+        cleanup();
+        if (timedOutPhase === "headers") {
+          return { error: `${label} timed out after ${Math.round(headerTimeoutMs / 1000)}s` };
+        }
+        if (err instanceof DOMException && err.name === "AbortError") {
+          throw err;
+        }
+        const errMsg =
+          err instanceof TypeError
+            ? `${label} network/CORS error (${err.message})`
+            : err instanceof Error
+            ? `${label}: ${err.message}`
+            : `${label} network error`;
+        return { error: errMsg };
+      }
+
+      if (!res.ok) {
+        const msg = await formatHttpError(res, label);
+        cleanup();
+        return { error: msg };
+      }
+
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (ct.startsWith("text/html") || ct.startsWith("application/json")) {
+        cleanup();
+        return { error: `${label} returned non-audio content-type: ${ct}` };
+      }
+
+      // Headers valid: switch to 45s transfer timeout
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        timedOutPhase = "transfer";
+        controller.abort();
+      }, 45_000);
+      const transferCleanup = () => {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", onParentAbort);
+      };
+      console.log(
+        `[Pulse Download] stage=headers id=${track.id} via=${label} status=${res.status} ms=${elapsedMs()} source=${res.headers.get("x-pulse-source") || "direct"}`
+      );
+      return { res, cleanup: transferCleanup };
+    };
+
+    const signJson = (await signRes.json()) as {
+      url?: string;
+      directUrl?: string;
+      source?: string;
+      mimeType?: string;
+      warning?: string;
+    };
+    if (signJson.warning) {
+      console.warn(`[Pulse Download] rapidapi fallback warning: ${signJson.warning}`);
     }
+    fallbackMimeType = signJson.mimeType;
+    if (!signJson.url) {
+      throw new Error("Signed YouTube download URL was empty");
+    }
+
+    const errors: string[] = [];
+    let winner: { res: Response; cleanup: () => void } | null = null;
+
+    // 1. If RapidAPI returned directUrl, try direct iPhone fetch first (15s header timeout)
+    if (signJson.source === "rapidapi" && signJson.directUrl) {
+      const directAttempt = await tryFetchAudio(
+        signJson.directUrl,
+        15_000,
+        "Direct CDN"
+      );
+      if ("res" in directAttempt) {
+        winner = directAttempt;
+      } else {
+        errors.push(directAttempt.error);
+        console.warn(`[Pulse Download] direct CDN failed, trying Render relay: ${directAttempt.error}`);
+      }
+    }
+
+    // 2. Try primary signed Render URL (relay or /api/audio)
+    if (!winner) {
+      const relayLabel = signJson.source === "rapidapi" ? "Render relay" : "Render";
+      const primaryAttempt = await tryFetchAudio(signJson.url, 25_000, relayLabel);
+      if ("res" in primaryAttempt) {
+        winner = primaryAttempt;
+      } else {
+        errors.push(primaryAttempt.error);
+      }
+    }
+
+    // 3. If RapidAPI relay failed, make one fallback attempt via Render yt-dlp (?provider=render)
+    if (!winner && signJson.source === "rapidapi") {
+      console.warn(`[Pulse Download] Render relay failed, falling back to Render yt-dlp`);
+      const renderSignRes = await fetch(
+        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1&provider=render`,
+        { signal }
+      );
+      if (renderSignRes.ok) {
+        const renderJson = (await renderSignRes.json()) as { url?: string };
+        if (renderJson.url) {
+          const renderAttempt = await tryFetchAudio(renderJson.url, 25_000, "Render yt-dlp");
+          if ("res" in renderAttempt) {
+            winner = renderAttempt;
+          } else {
+            errors.push(renderAttempt.error);
+          }
+        }
+      } else {
+        errors.push(`Render signing failed (HTTP ${renderSignRes.status})`);
+      }
+    }
+
+    if (!winner) {
+      const combined = errors.join(" | ") || "YouTube download failed";
+      console.error(`[Pulse Download] stage=error phase=headers ms=${elapsedMs()} ${combined}`);
+      throw new Error(combined);
+    }
+
+    audioRes = winner.res;
+    cleanupTimeout = winner.cleanup;
   } else {
     let remoteUrl =
       quality === "320kbps"

@@ -1317,6 +1317,26 @@ def _decode_b64_headers(b64headers: Optional[str]) -> Dict[str, str]:
         return {}
 
 
+DEFAULT_RELAY_HEADERS: Dict[str, str] = {
+    "User-Agent": (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 "
+        "Mobile/15E148 Safari/604.1"
+    ),
+    "Accept": "*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def _sanitize_error_snippet(raw_bytes: bytes, limit: int = 120) -> str:
+    if not raw_bytes:
+        return ""
+    text = raw_bytes.decode("utf-8", errors="replace")
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
 @app.get("/api/relay")
 async def relay_audio(
     request: Request,
@@ -1328,40 +1348,87 @@ async def relay_audio(
     verify_relay_auth(url=url, exp=exp, sig=sig, b64headers=b64headers)
     await asyncio.to_thread(_validate_relay_url_sync, url)
 
-    upstream_headers = _decode_b64_headers(b64headers)
+    upstream_headers: Dict[str, str] = dict(DEFAULT_RELAY_HEADERS)
+    extra_headers = _decode_b64_headers(b64headers)
+    existing_lower = {k.lower(): k for k in upstream_headers}
+    for k, v in extra_headers.items():
+        if k.lower() in existing_lower:
+            del upstream_headers[existing_lower[k.lower()]]
+        upstream_headers[k] = v
+
     range_header = request.headers.get("range")
     if range_header:
         upstream_headers["Range"] = range_header
 
+    hostname = urlparse(url).hostname or "unknown"
     client = get_http_client()
-    req = client.build_request(
-        "GET",
-        url,
-        headers=upstream_headers,
-        timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
-    )
-    try:
-        upstream = await client.send(req, stream=True)
-    except Exception as exc:
+    retry_delays = (1.5, 2.5)
+    upstream = None
+    last_status = 502
+    last_snippet = ""
+    attempts_made = 0
+
+    for attempt in range(len(retry_delays) + 1):
+        attempts_made = attempt + 1
+        req = client.build_request(
+            "GET",
+            url,
+            headers=upstream_headers,
+            timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
+        )
+        try:
+            upstream = await client.send(req, stream=True)
+        except Exception as exc:
+            if attempt < len(retry_delays):
+                await asyncio.sleep(retry_delays[attempt])
+                continue
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "detail": (
+                        f"Relay upstream ({hostname}) fetch failed after "
+                        f"{attempts_made} attempt(s): {exc}"
+                    )
+                },
+            )
+
+        if upstream.status_code in (200, 206):
+            break
+
+        last_status = upstream.status_code
+        try:
+            body_bytes = await upstream.aread()
+            last_snippet = _sanitize_error_snippet(body_bytes[:1024])
+        except Exception:
+            last_snippet = ""
+        finally:
+            await upstream.aclose()
+            upstream = None
+
+        if last_status in (502, 503, 504) and attempt < len(retry_delays):
+            await asyncio.sleep(retry_delays[attempt])
+            continue
+
+        suffix = f": {last_snippet}" if last_snippet else ""
         return JSONResponse(
             status_code=502,
-            content={"detail": f"Relay upstream fetch failed: {exc}"},
+            content={
+                "detail": (
+                    f"Relay upstream ({hostname}) returned HTTP {last_status} "
+                    f"after {attempts_made} attempt(s){suffix}"
+                )
+            },
         )
 
-    if upstream.status_code not in (200, 206):
-        status = upstream.status_code
-        await upstream.aclose()
-        return JSONResponse(
-            status_code=502,
-            content={"detail": f"Relay upstream returned HTTP {status}"},
-        )
-
+    assert upstream is not None
     raw_ct = (upstream.headers.get("content-type") or "").split(";")[0].strip().lower()
     if raw_ct.startswith("text/html") or raw_ct.startswith("application/json"):
         await upstream.aclose()
         return JSONResponse(
             status_code=502,
-            content={"detail": f"Relay upstream returned non-audio content-type: {raw_ct}"},
+            content={
+                "detail": f"Relay upstream ({hostname}) returned non-audio content-type: {raw_ct}"
+            },
         )
 
     if not raw_ct or raw_ct == "application/octet-stream":
