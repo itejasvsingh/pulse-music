@@ -129,7 +129,15 @@ function getConfiguredProviders(): RapidApiProviderConfig[] {
     });
   }
 
-  return providers;
+  return providers.sort((a, b) => {
+    const rank = (host: string): number => {
+      const h = host.toLowerCase();
+      if (h.includes("youtube-download-info-api")) return 0;
+      if (h.includes("youtube-mp36")) return 2;
+      return 1;
+    };
+    return rank(a.host) - rank(b.host);
+  });
 }
 
 export function isRapidApiConfigured(): boolean {
@@ -156,6 +164,123 @@ function sanitizeHeaders(raw: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function parseBitrateValue(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 2000 ? raw * 1000 : raw;
+  }
+  if (typeof raw === "string") {
+    const num = Number.parseFloat(raw.replace(/[^\d.]/g, ""));
+    if (Number.isFinite(num) && num > 0) {
+      return raw.toLowerCase().includes("k") || num < 2000 ? num * 1000 : num;
+    }
+  }
+  return 0;
+}
+
+function pickBestAudioFormat(
+  containers: Array<Record<string, unknown> | undefined>
+): RapidApiResolvedAudio | null {
+  const arrayKeys = [
+    "audioFormats",
+    "audio_formats",
+    "audios",
+    "audio",
+    "adaptiveFormats",
+    "adaptive_formats",
+    "formats",
+    "streams",
+    "links",
+  ];
+
+  let best: { score: number; audio: RapidApiResolvedAudio } | null = null;
+
+  for (const container of containers) {
+    if (!container) continue;
+    for (const key of arrayKeys) {
+      const list = container[key];
+      if (!Array.isArray(list)) continue;
+
+      for (const entry of list) {
+        if (!entry || typeof entry !== "object") continue;
+        const item = entry as Record<string, unknown>;
+        const rawUrl =
+          item.url ?? item.download_url ?? item.downloadUrl ?? item.link ?? item.src;
+        if (typeof rawUrl !== "string" || !rawUrl.startsWith("http")) continue;
+
+        const mimeRaw =
+          (typeof item.mimeType === "string" && item.mimeType) ||
+          (typeof item.mime_type === "string" && item.mime_type) ||
+          (typeof item.type === "string" && item.type) ||
+          "";
+        const mimeLower = mimeRaw.toLowerCase();
+        const extLower = String(item.ext ?? item.format ?? "").toLowerCase();
+
+        const isVideoMime = mimeLower.startsWith("video/");
+        const hasAudioFlag = item.hasAudio === true || item.audioOnly === true;
+        const explicitNoAudio = item.hasAudio === false || item.audioQuality === null;
+        const isAudioOnly =
+          mimeLower.startsWith("audio/") ||
+          item.audioOnly === true ||
+          extLower === "m4a" ||
+          extLower === "mp3" ||
+          extLower === "aac" ||
+          extLower === "opus" ||
+          extLower === "webm" ||
+          (key.toLowerCase().includes("audio") && !isVideoMime);
+
+        // Skip video-only streams
+        if (isVideoMime && (explicitNoAudio || (!hasAudioFlag && !item.audioBitrate))) {
+          continue;
+        }
+        // Only allow muxed video if it explicitly has audio and no audio-only exists
+        if (isVideoMime && !isAudioOnly) {
+          continue;
+        }
+
+        const bitrate = Math.max(
+          parseBitrateValue(item.audioBitrate),
+          parseBitrateValue(item.bitrate),
+          parseBitrateValue(item.averageBitrate),
+          parseBitrateValue(item.abr),
+          parseBitrateValue(item.kbps),
+          parseBitrateValue(item.qualityLabel),
+          parseBitrateValue(item.quality)
+        );
+
+        let score = bitrate;
+        if (isAudioOnly) score += 10_000_000;
+        // Prefer iOS-native m4a/mp3 over webm/opus at comparable bitrates
+        if (
+          mimeLower.includes("mp4") ||
+          mimeLower.includes("mpeg") ||
+          extLower === "m4a" ||
+          extLower === "mp3"
+        ) {
+          score += 50_000;
+        }
+
+        const mimeType =
+          (mimeRaw ? mimeRaw.split(";")[0]?.trim() : undefined) ||
+          (extLower === "m4a" || rawUrl.toLowerCase().includes(".m4a")
+            ? "audio/mp4"
+            : extLower === "mp3" || rawUrl.toLowerCase().includes(".mp3")
+            ? "audio/mpeg"
+            : undefined);
+
+        const headers = sanitizeHeaders(item.headers);
+        if (!best || score > best.score) {
+          best = {
+            score,
+            audio: { url: rawUrl, headers, mimeType },
+          };
+        }
+      }
+    }
+  }
+
+  return best ? best.audio : null;
+}
+
 function extractUrlAndHeaders(
   data: Record<string, unknown>,
   extraHint?: Record<string, string>
@@ -172,6 +297,11 @@ function extractUrlAndHeaders(
     data.result && typeof data.result === "object"
       ? (data.result as Record<string, unknown>)
       : undefined;
+
+  const bestAudio = pickBestAudioFormat([data, nestedData, nestedResult]);
+  if (bestAudio) {
+    return bestAudio;
+  }
 
   const candidates = [
     data.download_url,
