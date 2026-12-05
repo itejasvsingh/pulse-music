@@ -26,6 +26,7 @@ interface TrackRowProps {
   isLiked: boolean;
   isDownloaded: boolean;
   downloadProgress?: number; // 0..100 when downloading
+  downloadStatus?: string;
   downloadError?: boolean;
   onPlay: (track: Track) => void;
   onPointerDown?: (track: Track) => void;
@@ -47,6 +48,7 @@ export function TrackRow({
   isLiked,
   isDownloaded,
   downloadProgress,
+  downloadStatus,
   downloadError,
   onPlay,
   onPointerDown,
@@ -126,8 +128,9 @@ export function TrackRow({
             </span>
           </div>
           <p className="truncate text-xs text-zinc-500">
-            {track.artist}
-            {track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}
+            {isDownloading && downloadStatus
+              ? downloadStatus
+              : `${track.artist}${track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}`}
           </p>
         </div>
       </button>
@@ -170,14 +173,18 @@ export function TrackRow({
             isDownloaded
               ? "Saved offline"
               : isDownloading
-              ? `Downloading ${downloadProgress ?? 0}%, tap to cancel`
+              ? downloadStatus
+                ? `${downloadStatus}, tap to cancel`
+                : `Downloading ${downloadProgress ?? 0}%, tap to cancel`
               : downloadError
               ? "Retry download"
               : "Download offline"
           }
           title={
             isDownloading
-              ? `${downloadProgress ?? 0}% (tap to cancel)`
+              ? downloadStatus
+                ? `${downloadStatus} (tap to cancel)`
+                : `${downloadProgress ?? 0}% (tap to cancel)`
               : downloadError
               ? "Download failed — tap to retry"
               : undefined

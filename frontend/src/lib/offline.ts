@@ -86,12 +86,20 @@ async function fetchStreamUrlCached(
   if (existing) return existing;
 
   const promise = (async () => {
-    const res = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`
-    );
+    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&mode=stream`;
+    const res = await fetch(streamEndpoint);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error || "Failed to fetch stream URL");
+    }
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.startsWith("audio/") || contentType.startsWith("application/octet-stream")) {
+      await res.body?.cancel().catch(() => {});
+      clientStreamCache.set(key, {
+        url: streamEndpoint,
+        expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
+      });
+      return streamEndpoint;
     }
     const data = (await res.json()) as { url: string };
     if (!data.url) {
@@ -176,7 +184,8 @@ export async function downloadTrackForOffline(
   track: Track,
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
-  quality: SaavnQuality = "160kbps"
+  quality: SaavnQuality = "160kbps",
+  onStatus?: (status: string) => void
 ): Promise<{ usedSaavnFallback: boolean }> {
   await ensurePersistentStorage();
   onProgress?.(2);
@@ -188,10 +197,14 @@ export async function downloadTrackForOffline(
         : track.streamUrl160 || track.streamUrl
       : undefined;
   let resolvedSource: string | undefined = track.source;
+  let directAudioRes: Response | null = null;
 
   if (!remoteUrl) {
+    if (track.source === "youtube") {
+      onStatus?.("Preparing on server...");
+    }
     const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}&duration=${Math.round(track.duration || 0)}&mode=download`,
       { signal }
     );
     if (!streamRes.ok) {
@@ -201,14 +214,22 @@ export async function downloadTrackForOffline(
       const err = await streamRes.json().catch(() => ({}));
       throw new Error(String(err?.error || "Failed to get download stream"));
     }
-    const streamJson = (await streamRes.json()) as {
-      url: string;
-      source?: string;
-    };
-    remoteUrl = streamJson.url;
-    resolvedSource = streamJson.source;
+    const respType = streamRes.headers.get("content-type") || "";
+    if (respType.startsWith("audio/") || respType.startsWith("application/octet-stream")) {
+      onStatus?.("");
+      directAudioRes = streamRes;
+      resolvedSource = streamRes.headers.get("x-pulse-source") || "backend";
+    } else {
+      onStatus?.("");
+      const streamJson = (await streamRes.json()) as {
+        url: string;
+        source?: string;
+      };
+      remoteUrl = streamJson.url;
+      resolvedSource = streamJson.source;
+    }
   }
-  if (!remoteUrl) {
+  if (!directAudioRes && !remoteUrl) {
     throw new Error(
       track.source === "youtube"
         ? "No downloadable version found. Try the Saavn source."
@@ -239,10 +260,12 @@ export async function downloadTrackForOffline(
   let usedSaavnFallback =
     track.source === "youtube" && resolvedSource === "saavn-fallback";
 
-  let audioRes = await fetchViaCdnOrProxy(
-    remoteUrl,
-    track.source === "saavn" || resolvedSource === "saavn-fallback"
-  );
+  let audioRes =
+    directAudioRes ??
+    (await fetchViaCdnOrProxy(
+      remoteUrl!,
+      track.source === "saavn" || resolvedSource === "saavn-fallback"
+    ));
 
   // If Piped/googlevideo URL failed (403/IP-bound), ask stream route for strict Saavn match
   if (

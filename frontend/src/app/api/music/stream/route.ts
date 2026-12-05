@@ -46,9 +46,56 @@ export async function GET(request: NextRequest) {
   const artist = searchParams.get("artist")?.trim() ?? "";
   const duration = Number(searchParams.get("duration")) || 0;
   const preferSaavnFallback = searchParams.get("preferSaavnFallback") === "1";
+  const mode = searchParams.get("mode") === "download" ? "download" : "stream";
 
   if (!id) {
     return NextResponse.json({ error: "Missing 'id'" }, { status: 400 });
+  }
+
+  // Direct middleman proxy to Render /api/audio/{id}?mode=stream|download
+  const backendUrl = process.env.YTDLP_BACKEND_URL?.trim().replace(/\/+$/, "");
+  if (source === "youtube" && !preferSaavnFallback && backendUrl) {
+    try {
+      const secret = process.env.PULSE_API_SECRET?.trim() ?? "";
+      const headers: Record<string, string> = {};
+      if (secret) headers["x-pulse-secret"] = secret;
+      const range = request.headers.get("range");
+      if (range) headers["range"] = range;
+
+      const target = `${backendUrl}/api/audio/${encodeURIComponent(id)}?mode=${mode}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`;
+      const upstream = await fetch(target, {
+        headers,
+        signal: AbortSignal.timeout(55_000),
+      });
+
+      if ((upstream.ok || upstream.status === 206) && upstream.body) {
+        const respHeaders = new Headers();
+        for (const h of [
+          "content-type",
+          "content-length",
+          "content-range",
+          "accept-ranges",
+          "content-disposition",
+          "x-pulse-source",
+          "x-pulse-mode",
+        ]) {
+          const val = upstream.headers.get(h);
+          if (val) respHeaders.set(h, val);
+        }
+        if (!respHeaders.has("content-type")) {
+          respHeaders.set("content-type", "audio/mp4");
+        }
+        if (!respHeaders.has("accept-ranges")) {
+          respHeaders.set("accept-ranges", "bytes");
+        }
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: respHeaders,
+        });
+      }
+    } catch {
+      // Fall through to Piped / strict Saavn fallback below
+    }
   }
 
   const cacheKey = `${source}:${id}:${

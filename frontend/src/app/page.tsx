@@ -121,6 +121,9 @@ export default function PulseApp() {
   const [downloadProgress, setDownloadProgress] = useState<
     Record<string, number>
   >({});
+  const [downloadStatus, setDownloadStatus] = useState<Record<string, string>>(
+    {}
+  );
   const [downloadErrors, setDownloadErrors] = useState<Record<string, boolean>>(
     {}
   );
@@ -1153,7 +1156,17 @@ export default function PulseApp() {
           setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
         },
         controller.signal,
-        saavnQuality
+        saavnQuality,
+        (status) => {
+          setDownloadStatus((prev) => {
+            if (!status) {
+              const copy = { ...prev };
+              delete copy[next.id];
+              return copy;
+            }
+            return { ...prev, [next.id]: status };
+          });
+        }
       )
         .then(async (result) => {
           if (user) {
@@ -1185,6 +1198,11 @@ export default function PulseApp() {
           );
         })
         .finally(() => {
+          setDownloadStatus((prev) => {
+            const copy = { ...prev };
+            delete copy[next.id];
+            return copy;
+          });
           downloadControllersRef.current.delete(next.id);
           activeDownloadsRef.current -= 1;
           pumpDownloadQueueRef.current();
@@ -1913,6 +1931,7 @@ export default function PulseApp() {
                     isLiked={likedIdSet.has(track.id)}
                     isDownloaded={offlineIdSet.has(track.id)}
                     downloadProgress={downloadProgress[track.id]}
+                    downloadStatus={downloadStatus[track.id]}
                     downloadError={downloadErrors[track.id]}
                     onPlay={playTrackWithRadio}
                     onPointerDown={(t) => {
@@ -2094,6 +2113,7 @@ export default function PulseApp() {
                     isLiked={true}
                     isDownloaded={offlineIdSet.has(track.id)}
                     downloadProgress={downloadProgress[track.id]}
+                    downloadStatus={downloadStatus[track.id]}
                     downloadError={downloadErrors[track.id]}
                     onPlay={() => playTrackList(activeLikes, idx)}
                     onPlayNext={handlePlayNext}
@@ -2210,6 +2230,7 @@ export default function PulseApp() {
                         isLiked={likedIdSet.has(track.id)}
                         isDownloaded={offlineIdSet.has(track.id)}
                         downloadProgress={downloadProgress[track.id]}
+                        downloadStatus={downloadStatus[track.id]}
                         downloadError={downloadErrors[track.id]}
                         onPlay={() =>
                           playTrackList(selectedPlaylistTracks, idx)
