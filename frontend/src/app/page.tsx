@@ -26,6 +26,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
 import { ArtistView } from "@/components/ArtistView";
@@ -2106,9 +2107,13 @@ export default function PulseApp() {
       <header className="sticky top-0 z-30 border-b border-zinc-100 dark:border-zinc-800 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900">
-              <div className="h-3 w-3 rounded-full border-2 border-current" />
-            </div>
+            <Image
+              src="/icon-192.png"
+              alt="Pulse"
+              width={32}
+              height={32}
+              className="h-8 w-8 rounded-xl object-cover"
+            />
             <span className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
               Pulse
             </span>
