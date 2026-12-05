@@ -322,8 +322,16 @@ def login_pin_sync(
     identifier_raw: str,
     pin_raw: Optional[str] = None,
     password_raw: Optional[str] = None,
+    secret_raw: Optional[str] = None,
 ) -> Tuple[int, Dict[str, Any]]:
     kind, normalized = normalize_identifier(identifier_raw)
+    if secret_raw is not None and not pin_raw and not password_raw:
+        trimmed_secret = secret_raw.strip()
+        if PIN_RE.match(trimmed_secret):
+            pin_raw = trimmed_secret
+        else:
+            password_raw = secret_raw
+
     has_pin = bool(pin_raw and pin_raw.strip())
     has_password = bool(password_raw and len(password_raw) > 0)
     if not has_pin and not has_password:
@@ -359,13 +367,18 @@ def login_pin_sync(
                 "detail": "No account found for this email or phone number.",
             }
         data = account_snap.to_dict() or {}
-        lock_err = (
-            _verify_secret_with_lockout(account_ref, data, pin, "pinHash", "PIN")
-            if pin is not None
-            else _verify_secret_with_lockout(
-                account_ref, data, password or "", "passwordHash", "password"
+        if secret_raw is not None and pin is not None and not data.get("pinHash") and data.get("passwordHash"):
+            lock_err = _verify_secret_with_lockout(
+                account_ref, data, secret_raw, "passwordHash", "password"
             )
-        )
+        else:
+            lock_err = (
+                _verify_secret_with_lockout(account_ref, data, pin, "pinHash", "PIN")
+                if pin is not None
+                else _verify_secret_with_lockout(
+                    account_ref, data, password or "", "passwordHash", "password"
+                )
+            )
         if lock_err is not None:
             return lock_err
 

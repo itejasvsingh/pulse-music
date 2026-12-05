@@ -58,12 +58,15 @@ export function AccountModal({
   onClose,
 }: AccountModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [credentialType, setCredentialType] = useState<"pin" | "password">("pin");
+  const [signupUsePassword, setSignupUsePassword] = useState(false);
   const [identifier, setIdentifier] = useState("");
+  const [secret, setSecret] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [pin, setPin] = useState("");
+  const [securityOpen, setSecurityOpen] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");
   const [linkPhone, setLinkPhone] = useState("");
   const [securityType, setSecurityType] = useState<"pin" | "password">("pin");
@@ -87,14 +90,17 @@ export function AccountModal({
 
   if (!open) return null;
 
-  const isCredentialValid =
-    credentialType === "pin"
-      ? /^\d{4,6}$/.test(pin.trim())
-      : password.length >= 6;
+  const isSigninValid =
+    Boolean(identifier.trim()) &&
+    (/^\d{4,6}$/.test(secret.trim()) || secret.length >= 6);
+  const isSignupCredentialValid = signupUsePassword
+    ? password.length >= 6
+    : /^\d{4,6}$/.test(pin.trim());
   const isFormValid =
     mode === "signin"
-      ? Boolean(identifier.trim()) && isCredentialValid
-      : (Boolean(email.trim()) || Boolean(phoneNumber.trim())) && isCredentialValid;
+      ? isSigninValid
+      : (Boolean(email.trim()) || Boolean(phoneNumber.trim())) &&
+        isSignupCredentialValid;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,15 +112,16 @@ export function AccountModal({
       if (mode === "signin") {
         await signInPinAccount({
           identifier: identifier.trim(),
-          ...(credentialType === "pin" ? { pin: pin.trim() } : { password }),
+          secret,
         });
       } else {
         await signUpPinAccount({
           ...(email.trim() ? { email: email.trim() } : {}),
           ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
-          ...(credentialType === "pin" ? { pin: pin.trim() } : { password }),
+          ...(signupUsePassword ? { password } : { pin: pin.trim() }),
         });
       }
+      setSecret("");
       setPassword("");
       setPin("");
       onClose();
@@ -236,113 +243,115 @@ export function AccountModal({
               </p>
             </div>
 
-            <form
-              onSubmit={handleUpdateAccountSecurity}
-              className="rounded-2xl border border-zinc-200 dark:border-zinc-700 p-3.5 space-y-2.5"
-            >
-              <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                Link email / mobile &amp; switch PIN or password
-              </p>
-
-              {!(linkedEmailOverride || user.email) && (
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={linkEmail}
-                  onChange={(e) => setLinkEmail(e.target.value)}
-                  placeholder="Link email address"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
-                />
-              )}
-
-              {!(linkedPhoneOverride || user.phoneNumber) && (
-                <input
-                  type="tel"
-                  autoComplete="tel"
-                  value={linkPhone}
-                  onChange={(e) => setLinkPhone(e.target.value)}
-                  placeholder="Link mobile (e.g. +919876543210)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
-                />
-              )}
-
-              <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-0.5 w-full">
-                <button
-                  type="button"
-                  onClick={() => setSecurityType("pin")}
-                  className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition ${
-                    securityType === "pin"
-                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                      : "text-zinc-500"
-                  }`}
-                >
-                  Set / change PIN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSecurityType("password")}
-                  className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition ${
-                    securityType === "password"
-                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                      : "text-zinc-500"
-                  }`}
-                >
-                  Set / change Password
-                </button>
-              </div>
-
-              {securityType === "pin" ? (
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]{4,6}"
-                  maxLength={6}
-                  autoComplete="off"
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="New 4–6 digit PIN (optional)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
-                />
-              ) : (
-                <input
-                  type="password"
-                  minLength={6}
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="New password (min 6 chars, optional)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
-                />
-              )}
-
-              {error && (
-                <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                  {error}
-                </p>
-              )}
-
-              {info && (
-                <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                  {info}
-                </p>
-              )}
-
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 overflow-hidden">
               <button
-                type="submit"
-                disabled={
-                  busy ||
-                  (!linkEmail.trim() &&
-                    !linkPhone.trim() &&
-                    (securityType === "pin"
-                      ? !/^\d{4,6}$/.test(newPin.trim())
-                      : newPassword.length < 6))
-                }
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
+                type="button"
+                onClick={() => setSecurityOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100/70 dark:hover:bg-zinc-800"
               >
-                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Save account updates
+                <span>Link email / mobile or change PIN</span>
+                <span className="text-[11px] font-medium text-[var(--accent-primary)]">
+                  {securityOpen ? "Hide" : "Edit"}
+                </span>
               </button>
-            </form>
+
+              {securityOpen && (
+                <form
+                  onSubmit={handleUpdateAccountSecurity}
+                  className="border-t border-zinc-200 dark:border-zinc-700 p-3.5 space-y-2.5 bg-white dark:bg-zinc-900"
+                >
+                  {!(linkedEmailOverride || user.email) && (
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      value={linkEmail}
+                      onChange={(e) => setLinkEmail(e.target.value)}
+                      placeholder="Link email address"
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-pink-500/50"
+                    />
+                  )}
+
+                  {!(linkedPhoneOverride || user.phoneNumber) && (
+                    <input
+                      type="tel"
+                      autoComplete="tel"
+                      value={linkPhone}
+                      onChange={(e) => setLinkPhone(e.target.value)}
+                      placeholder="Link mobile (e.g. +919876543210)"
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-pink-500/50"
+                    />
+                  )}
+
+                  {securityType === "pin" ? (
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      pattern="[0-9]{4,6}"
+                      maxLength={6}
+                      autoComplete="off"
+                      value={newPin}
+                      onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="New 4–6 digit PIN (optional)"
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-pink-500/50"
+                    />
+                  ) : (
+                    <input
+                      type="password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New password (min 6 chars, optional)"
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-pink-500/50"
+                    />
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSecurityType((prev) =>
+                          prev === "pin" ? "password" : "pin"
+                        )
+                      }
+                      className="text-[11px] font-medium text-zinc-500 hover:text-[var(--accent-primary)]"
+                    >
+                      {securityType === "pin"
+                        ? "Set/change password instead"
+                        : "Set/change 4–6 digit PIN instead"}
+                    </button>
+                  </div>
+
+                  {error && (
+                    <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                      {error}
+                    </p>
+                  )}
+
+                  {info && (
+                    <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                      {info}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      (!linkEmail.trim() &&
+                        !linkPhone.trim() &&
+                        (securityType === "pin"
+                          ? !/^\d{4,6}$/.test(newPin.trim())
+                          : newPassword.length < 6))
+                    }
+                    className="pulse-accent-btn flex w-full items-center justify-center gap-2 rounded-xl py-2 text-xs font-semibold transition disabled:opacity-40"
+                  >
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Save changes
+                  </button>
+                </form>
+              )}
+            </div>
 
             <button
               type="button"
@@ -367,53 +376,53 @@ export function AccountModal({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <p className="text-xs text-zinc-500">
-              Sign in with email or mobile using a PIN or password. You can link
-              both and switch between PIN and password anytime.
+              {mode === "signin"
+                ? "Sign in with your email or mobile number and your PIN or password."
+                : "Create an account with email, mobile, or both — a 4–6 digit PIN is all you need."}
             </p>
 
-            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signin");
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  mode === "signin"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signup");
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  mode === "signup"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Create account
-              </button>
-            </div>
-
             {mode === "signin" ? (
-              <input
-                type="text"
-                required
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="Email or mobile (e.g. +919876543210)"
-                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-              />
+              <>
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="Email or mobile (e.g. +919876543210)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
+                />
+                <div className="relative">
+                  <input
+                    type={showSecret ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                    placeholder="PIN (4–6 digits) or password"
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 pr-14 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSecret((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  >
+                    {showSecret ? "Hide" : "Show"}
+                  </button>
+                </div>
+                {identifier.includes("@") && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleForgotPassword}
+                      className="text-xs font-medium text-zinc-500 hover:text-[var(--accent-primary)]"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 <input
@@ -422,91 +431,56 @@ export function AccountModal({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Email address (optional if mobile entered)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
                 />
                 <input
                   type="tel"
                   autoComplete="tel"
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="Mobile with country code (e.g. +919876543210)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                  placeholder="Mobile (e.g. +919876543210)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
                 />
-              </>
-            )}
-
-            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
-              <button
-                type="button"
-                onClick={() => {
-                  setCredentialType("pin");
-                  setError(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  credentialType === "pin"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Use PIN
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCredentialType("password");
-                  setError(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  credentialType === "password"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Use Password
-              </button>
-            </div>
-
-            {credentialType === "pin" ? (
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]{4,6}"
-                required
-                minLength={4}
-                maxLength={6}
-                autoComplete="off"
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="4–6 digit PIN"
-                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-              />
-            ) : (
-              <>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={
-                    mode === "signin" ? "current-password" : "new-password"
-                  }
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password (min 6 characters)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-                />
-
-                {mode === "signin" && identifier.includes("@") && (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleForgotPassword}
-                      className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
+                {!signupUsePassword ? (
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]{4,6}"
+                    required
+                    minLength={4}
+                    maxLength={6}
+                    autoComplete="off"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="Choose a 4–6 digit PIN"
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
+                  />
+                ) : (
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Choose a password (min 6 characters)"
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
+                  />
                 )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupUsePassword((prev) => !prev);
+                      setError(null);
+                    }}
+                    className="text-xs font-medium text-zinc-500 hover:text-[var(--accent-primary)]"
+                  >
+                    {signupUsePassword
+                      ? "Use a 4–6 digit PIN instead"
+                      : "Prefer a password instead?"}
+                  </button>
+                </div>
               </>
             )}
 
@@ -525,11 +499,26 @@ export function AccountModal({
             <button
               type="submit"
               disabled={busy || !isFormValid}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 dark:bg-zinc-100 py-2.5 text-sm font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
+              className="pulse-accent-btn flex w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-40"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {mode === "signin" ? "Sign in" : "Create account"}
             </button>
+
+            <p className="text-center text-xs text-zinc-500 pt-1">
+              {mode === "signin" ? "New to Pulse? " : "Already have an account? "}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode((prev) => (prev === "signin" ? "signup" : "signin"));
+                  setError(null);
+                  setInfo(null);
+                }}
+                className="font-semibold text-[var(--accent-primary)] hover:underline"
+              >
+                {mode === "signin" ? "Create account" : "Sign in"}
+              </button>
+            </p>
           </form>
         )}
 

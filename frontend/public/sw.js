@@ -1,4 +1,4 @@
-const CACHE_NAME = "pulse-shell-v9";
+const CACHE_NAME = "pulse-shell-v10";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",

@@ -177,6 +177,7 @@ export async function signInPinAccount(params: {
   identifier: string;
   pin?: string;
   password?: string;
+  secret?: string;
 }): Promise<User> {
   const fb = ensureFirebase();
   if (!fb) throw new Error("Firebase is not configured");
@@ -191,14 +192,15 @@ export async function signInPinAccount(params: {
     code?: string;
     detail?: string;
   };
+  const fallbackPassword = params.password || params.secret;
   if (
     !res.ok &&
     data.code === "UNKNOWN_ACCOUNT" &&
-    params.password &&
+    fallbackPassword &&
     params.identifier.includes("@")
   ) {
     // Fallback for legacy Firebase Email+Password accounts
-    return signInEmail(params.identifier.trim(), params.password);
+    return signInEmail(params.identifier.trim(), fallbackPassword);
   }
   if (!res.ok || !data.token) {
     const err = new Error(data.detail || "Sign in failed.") as Error & {

@@ -1286,6 +1286,7 @@ class PinLoginRequest(BaseModel):
     identifier: str
     pin: Optional[str] = None
     password: Optional[str] = None
+    secret: Optional[str] = None
 
 
 class PinLinkRequest(BaseModel):
@@ -1314,7 +1315,7 @@ async def auth_pin_signup(payload: PinSignupRequest):
 async def auth_pin_login(payload: PinLoginRequest):
     try:
         status, body = await asyncio.to_thread(
-            login_pin_sync, payload.identifier, payload.pin, payload.password
+            login_pin_sync, payload.identifier, payload.pin, payload.password, payload.secret
         )
         if status != 200:
             return phone_error_response(status, body)
