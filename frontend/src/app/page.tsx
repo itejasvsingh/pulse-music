@@ -36,6 +36,10 @@ import { ImportPlaylistModal } from "@/components/ImportPlaylistModal";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { TrackRow } from "@/components/TrackRow";
+import {
+  runBulkDownload,
+  type BulkDownloadProgress,
+} from "@/lib/bulkDownload";
 import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
@@ -137,6 +141,10 @@ export default function PulseApp() {
   const [downloadErrors, setDownloadErrors] = useState<Record<string, boolean>>(
     {}
   );
+  const [bulkProgress, setBulkProgress] = useState<BulkDownloadProgress | null>(
+    null
+  );
+  const bulkControllerRef = useRef<AbortController | null>(null);
   const downloadQueueRef = useRef<Track[]>([]);
   const activeDownloadsRef = useRef<number>(0);
   const downloadControllersRef = useRef<Map<string, AbortController>>(
@@ -1682,26 +1690,65 @@ export default function PulseApp() {
     [offlineIdSet, pumpDownloadQueue]
   );
 
+  const handleCancelBulkDownload = useCallback(() => {
+    bulkControllerRef.current?.abort();
+  }, []);
+
   const handleDownloadBatch = useCallback(
-    (tracks: Track[]) => {
-      const pending = tracks.filter(
-        (t) =>
-          !offlineIdSet.has(t.id) &&
-          !downloadControllersRef.current.has(t.id) &&
-          !downloadQueueRef.current.some((q) => q.id === t.id)
-      );
-      if (pending.length === 0) {
-        showToast("All tracks are already downloaded");
+    async (tracks: Track[]) => {
+      if (bulkControllerRef.current) {
+        showToast("A bulk download is already running");
         return;
       }
-      for (const t of pending) {
-        setDownloadProgress((prev) => ({ ...prev, [t.id]: 1 }));
-        downloadQueueRef.current.push(t);
+      const controller = new AbortController();
+      bulkControllerRef.current = controller;
+
+      try {
+        const result = await runBulkDownload({
+          tracks,
+          alreadyDownloadedIds: offlineIdSetRef.current,
+          concurrency: 2,
+          signal: controller.signal,
+          onProgress: (p) => setBulkProgress(p),
+          downloadOne: async (t, sig) => {
+            await downloadTrackForOffline(
+              t,
+              (pct) => {
+                setDownloadProgress((prev) => ({ ...prev, [t.id]: pct }));
+              },
+              sig,
+              saavnQuality
+            );
+            if (user) {
+              await upsertCloudDownloadManifest(user.uid, t).catch(() => {});
+            }
+            setDownloadErrors((prev) => {
+              const copy = { ...prev };
+              delete copy[t.id];
+              return copy;
+            });
+          },
+        });
+
+        if (result.total === 0) {
+          showToast("All tracks are already downloaded");
+        } else if (result.cancelled) {
+          showToast(
+            `Download cancelled (${result.completed}/${result.total} saved)`
+          );
+        } else if (result.failed > 0) {
+          showToast(
+            `Downloaded ${result.completed}/${result.total} (${result.failed} failed)`
+          );
+        } else {
+          showToast(`Downloaded ${result.completed} tracks`);
+        }
+      } finally {
+        bulkControllerRef.current = null;
+        setBulkProgress(null);
       }
-      pumpDownloadQueue();
-      showToast(`Queued ${pending.length} downloads`);
     },
-    [offlineIdSet, pumpDownloadQueue, showToast]
+    [saavnQuality, showToast, user]
   );
 
   const handleCancelDownload = useCallback(
@@ -2865,6 +2912,34 @@ export default function PulseApp() {
         </div>
       )}
 
+      {/* Compact Bulk Download Progress Bar */}
+      {bulkProgress && bulkProgress.total > 0 && (
+        <div
+          className={`fixed inset-x-0 z-30 mx-auto max-w-2xl px-3 ${
+            currentTrack
+              ? "bottom-[calc(4rem+4.5rem+env(safe-area-inset-bottom))]"
+              : "bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-900/95 dark:bg-zinc-100/95 px-3.5 py-2 text-xs text-white dark:text-zinc-900 shadow-lg backdrop-blur-md">
+            <span className="truncate font-medium">
+              Downloading {bulkProgress.completed + bulkProgress.failed}/
+              {bulkProgress.total}
+              {bulkProgress.currentTrack
+                ? ` — ${bulkProgress.currentTrack.title}`
+                : ""}
+            </span>
+            <button
+              type="button"
+              onClick={handleCancelBulkDownload}
+              className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/25"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Fixed Bottom Navigation Bar (4 Tabs) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
@@ -3019,6 +3094,19 @@ export default function PulseApp() {
         onChangeThemeMode={setThemeMode}
         saavnQuality={saavnQuality}
         onChangeSaavnQuality={setSaavnQuality}
+        offlineCount={offlineRecords.length}
+        offlineBytes={totalOfflineBytes}
+        bulkProgress={bulkProgress}
+        onDownloadAllLibrary={() => {
+          const allTracks = [
+            ...activeLikes,
+            ...(user
+              ? []
+              : allPlaylistTracks.map(toTrack)),
+          ];
+          void handleDownloadBatch(allTracks);
+        }}
+        onCancelBulkDownload={handleCancelBulkDownload}
         onExportLibrary={handleExportLibrary}
         onImportLibrary={handleImportLibrary}
         onClose={() => setAccountOpen(false)}
