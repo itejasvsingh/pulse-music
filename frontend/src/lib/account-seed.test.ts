@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  filterOutRemovedTracks,
   findExistingCloudPlaylistId,
+  getNonTargetSeededPlaylistIdsToRemove,
   isMatchingPhoneAccount,
   normalizePlaylistKey,
 } from "./account-seed.ts";
@@ -53,4 +55,33 @@ test("normalizePlaylistKey and findExistingCloudPlaylistId deduplicate determini
     findExistingCloudPlaylistId(existing, "spotify_7m28QleWQtDVWWJ0t9QzRJ", "Chill Vibes"),
     null
   );
+});
+
+test("getNonTargetSeededPlaylistIdsToRemove only removes seeded IDs on non-8130595547 accounts", () => {
+  const playlists = [
+    { id: "spotify_7m28qlewqtdvwwj0t9qzrj" },
+    { id: "spotify_3iakqbndvmvmxj5ppeoryy" },
+    { id: "spotify_liked_12052026" },
+    { id: "user-custom-playlist-1" },
+  ];
+
+  assert.deepEqual(getNonTargetSeededPlaylistIdsToRemove(playlists, true), []);
+  assert.deepEqual(getNonTargetSeededPlaylistIdsToRemove(playlists, false), [
+    "spotify_7m28qlewqtdvwwj0t9qzrj",
+    "spotify_3iakqbndvmvmxj5ppeoryy",
+    "spotify_liked_12052026",
+  ]);
+});
+
+test("filterOutRemovedTracks excludes explicitly removed tracks on re-sync", () => {
+  const tracks = [
+    { id: "yt1", title: "Song 1" },
+    { id: "yt2", title: "Song 2" },
+    { id: "yt3", title: "Song 3" },
+  ];
+  const removed = new Set(["yt2"]);
+  assert.deepEqual(filterOutRemovedTracks(tracks, removed), [
+    { id: "yt1", title: "Song 1" },
+    { id: "yt3", title: "Song 3" },
+  ]);
 });

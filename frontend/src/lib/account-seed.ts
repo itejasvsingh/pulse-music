@@ -1,5 +1,31 @@
 export const TARGET_SEED_PHONE_DIGITS = "8130595547";
 
+export const SEEDED_PLAYLIST_DOC_IDS = [
+  "spotify_7m28qlewqtdvwwj0t9qzrj",
+  "spotify_3iakqbndvmvmxj5ppeoryy",
+  "spotify_liked_12052026",
+] as const;
+
+const SEEDED_PLAYLIST_DOC_ID_SET = new Set<string>(SEEDED_PLAYLIST_DOC_IDS);
+
+export function getNonTargetSeededPlaylistIdsToRemove(
+  existingPlaylists: Array<{ id: string }>,
+  isTargetAccount: boolean
+): string[] {
+  if (isTargetAccount) return [];
+  return existingPlaylists
+    .map((p) => p.id)
+    .filter((id) => SEEDED_PLAYLIST_DOC_ID_SET.has(id));
+}
+
+export function filterOutRemovedTracks<T extends { id: string }>(
+  tracks: T[],
+  removedTrackIds: Set<string>
+): T[] {
+  if (removedTrackIds.size === 0) return tracks;
+  return tracks.filter((t) => !removedTrackIds.has(t.id));
+}
+
 export function normalizePlaylistKey(rawKey: string): string {
   return rawKey
     .trim()

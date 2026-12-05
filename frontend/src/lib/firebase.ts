@@ -33,7 +33,9 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import {
+  filterOutRemovedTracks,
   findExistingCloudPlaylistId,
+  getNonTargetSeededPlaylistIdsToRemove,
   normalizePlaylistKey,
 } from "./account-seed";
 import { db } from "./db";
@@ -878,10 +880,12 @@ export async function upsertSeededCloudPlaylist(
   uid: string,
   playlistKey: string,
   name: string,
-  tracks: Track[]
+  tracks: Track[],
+  excludedTrackIds: Set<string> = new Set()
 ): Promise<string | null> {
   const fb = ensureFirebase();
-  if (!fb || tracks.length === 0) return null;
+  const eligibleTracks = filterOutRemovedTracks(tracks, excludedTrackIds);
+  if (!fb || eligibleTracks.length === 0) return null;
   const { firestore } = fb;
 
   const existingSnap = await getDocs(
@@ -920,7 +924,7 @@ export async function upsertSeededCloudPlaylist(
     );
   }
 
-  tracks.forEach((t, idx) => {
+  eligibleTracks.forEach((t, idx) => {
     if (existingTrackIds.has(t.id)) return;
     existingTrackIds.add(t.id);
     const tRef = doc(firestore, "users", uid, "playlists", targetId, "tracks", t.id);
@@ -946,6 +950,24 @@ export async function upsertSeededCloudPlaylist(
   }
 
   return targetId;
+}
+
+export async function removeSeededPlaylistsForNonTargetAccount(
+  uid: string
+): Promise<string[]> {
+  const fb = ensureFirebase();
+  if (!fb) return [];
+  const snap = await getDocs(
+    collection(fb.firestore, "users", uid, "playlists")
+  );
+  const toRemove = getNonTargetSeededPlaylistIdsToRemove(
+    snap.docs.map((d) => ({ id: d.id })),
+    false
+  );
+  for (const id of toRemove) {
+    await deleteCloudPlaylist(uid, id);
+  }
+  return toRemove;
 }
 
 export async function createCloudPlaylist(

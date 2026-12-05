@@ -41,6 +41,10 @@ const PlaylistPickerModal = dynamic(
 );
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
+import {
+  isMatchingPhoneAccount,
+  TARGET_SEED_PHONE_DIGITS,
+} from "@/lib/account-seed";
 import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
@@ -48,9 +52,11 @@ import {
   deleteCloudPlaylist,
   formatUserIdentifier,
   getCloudLibrarySnapshot,
+  getUserProfile,
   importCloudLibrary,
   mergeLocalLibraryToFirestore,
   removeCloudPlaylistTrack,
+  removeSeededPlaylistsForNonTargetAccount,
   renameCloudPlaylist,
   reorderCloudPlaylistTracks,
   subscribeAuth,
@@ -1282,30 +1288,66 @@ export default function PulseApp() {
     };
   }, []);
 
-  // Seed featured Spotify playlists (resolved 100% to YouTube tracks) once without duplicates
+  // Seed featured Spotify playlists ONLY for the 8130595547 account; clean up non-target accounts
   useEffect(() => {
+    if (!user?.uid) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
+    const activeUid = user.uid;
     const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
 
     async function seedFeaturedSpotifyPlaylists() {
+      const profile = await getUserProfile(activeUid).catch(() => null);
+      if (cancelled) return;
+
+      const isTargetAccount = isMatchingPhoneAccount(
+        user,
+        TARGET_SEED_PHONE_DIGITS,
+        profile?.phoneNumber
+      );
+
+      if (!isTargetAccount) {
+        const cleanupKey = `cleaned_non_target_seed:${activeUid}`;
+        const cleaned = await db.syncMeta.get(cleanupKey).catch(() => undefined);
+        if (!cleaned) {
+          await removeSeededPlaylistsForNonTargetAccount(activeUid).catch(() => {});
+          await db.syncMeta
+            .put({ key: cleanupKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
+        return;
+      }
+
       const missingIds: string[] = [];
       for (const id of defaultIds) {
-        const metaKey = user?.uid
-          ? `spotify_${id}:${user.uid}`
-          : `spotify_${id}`;
+        const metaKey = `spotify_${id}:${activeUid}`;
         const already = await db.syncMeta.get(metaKey).catch(() => undefined);
         if (!already) missingIds.push(id);
       }
-      const likedMetaKey = user?.uid
-        ? `spotify_liked_12052026_v2:${user.uid}`
-        : "spotify_liked_12052026_v2";
+      const likedMetaKey = `spotify_liked_12052026_v2:${activeUid}`;
       const likedAlready = await db.syncMeta
         .get(likedMetaKey)
         .catch(() => undefined);
 
       if (missingIds.length === 0 && likedAlready) return;
       if (cancelled) return;
+
+      const removedMeta = await db.syncMeta
+        .get(`removed_seed_tracks:${activeUid}`)
+        .catch(() => undefined);
+      let excludedTrackIds = new Set<string>();
+      if (removedMeta?.value) {
+        try {
+          const arr = JSON.parse(removedMeta.value) as unknown;
+          if (Array.isArray(arr)) {
+            excludedTrackIds = new Set(
+              arr.filter((v): v is string => typeof v === "string")
+            );
+          }
+        } catch {
+          // Ignore malformed syncMeta
+        }
+      }
 
       const resolvedLists: Array<{
         id: string;
@@ -1352,76 +1394,23 @@ export default function PulseApp() {
 
       if (resolvedLists.length === 0 || cancelled) return;
 
-      if (user?.uid) {
-        for (const pl of resolvedLists) {
-          if (cancelled || pl.tracks.length === 0) continue;
-          const metaKey = `${pl.playlistKey}:${user.uid}`;
-          const cloudKey =
-            pl.playlistKey === "spotify_liked_12052026_v2"
-              ? "spotify_liked_12052026"
-              : pl.playlistKey;
-          await upsertSeededCloudPlaylist(
-            user.uid,
-            cloudKey,
-            pl.title,
-            pl.tracks
-          );
-          await db.syncMeta
-            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
-            .catch(() => {});
-        }
-      } else {
-        const existingLocal = await db.playlists.toArray().catch(() => []);
-        const existingByName = new Map(
-          existingLocal
-            .filter((p) => p.id != null)
-            .map((p) => [p.name.trim().toLowerCase(), Number(p.id)])
+      for (const pl of resolvedLists) {
+        if (cancelled || pl.tracks.length === 0) continue;
+        const metaKey = `${pl.playlistKey}:${activeUid}`;
+        const cloudKey =
+          pl.playlistKey === "spotify_liked_12052026_v2"
+            ? "spotify_liked_12052026"
+            : pl.playlistKey;
+        await upsertSeededCloudPlaylist(
+          activeUid,
+          cloudKey,
+          pl.title,
+          pl.tracks,
+          excludedTrackIds
         );
-        for (const pl of resolvedLists) {
-          if (cancelled || pl.tracks.length === 0) continue;
-          const metaKey = pl.playlistKey;
-          const existingLocalId = existingByName.get(
-            pl.title.trim().toLowerCase()
-          );
-          const localId =
-            existingLocalId ??
-            Number(
-              await db.playlists.add({
-                name: pl.title,
-                createdAt: Date.now(),
-              })
-            );
-          const existingTracks = existingLocalId
-            ? await db.playlistTracks
-                .where("playlistId")
-                .equals(localId)
-                .toArray()
-            : [];
-          const existingTrackIds = new Set(existingTracks.map((t) => t.id));
-          const missingTracks = pl.tracks.filter(
-            (t) => !existingTrackIds.has(t.id)
-          );
-          if (missingTracks.length > 0) {
-            const now = Date.now();
-            await db.playlistTracks.bulkAdd(
-              missingTracks.map((t, i) => ({
-                playlistId: localId,
-                id: t.id,
-                source: t.source,
-                title: t.title,
-                artist: t.artist,
-                album: t.album,
-                image: t.image,
-                duration: t.duration,
-                addedAt: now + i,
-                order: existingTracks.length + i,
-              }))
-            );
-          }
-          await db.syncMeta
-            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
-            .catch(() => {});
-        }
+        await db.syncMeta
+          .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+          .catch(() => {});
       }
     }
 
@@ -1429,7 +1418,7 @@ export default function PulseApp() {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid]);
+  }, [user]);
 
   // Persist playback session to IndexedDB (debounced)
   useEffect(() => {
@@ -2266,6 +2255,31 @@ export default function PulseApp() {
             onOpenImportPlaylist={() => setImportPlaylistOpen(true)}
             onMovePlaylistTrack={handleMovePlaylistTrack}
             onRemoveTrackFromPlaylist={async (track) => {
+              const removedKey = user?.uid
+                ? `removed_seed_tracks:${user.uid}`
+                : "removed_seed_tracks:local";
+              void db.syncMeta
+                .get(removedKey)
+                .then((rec) => {
+                  let list: string[] = [];
+                  try {
+                    const parsed = rec?.value ? JSON.parse(rec.value) : [];
+                    if (Array.isArray(parsed)) {
+                      list = parsed.filter((v): v is string => typeof v === "string");
+                    }
+                  } catch {
+                    list = [];
+                  }
+                  if (!list.includes(track.id)) {
+                    list.push(track.id);
+                    return db.syncMeta.put({
+                      key: removedKey,
+                      value: JSON.stringify(list),
+                      updatedAt: Date.now(),
+                    });
+                  }
+                })
+                .catch(() => {});
               if (user && typeof selectedPlaylistId === "string") {
                 await removeCloudPlaylistTrack(
                   user.uid,
