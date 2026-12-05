@@ -2,27 +2,7 @@
 
 import type { User } from "firebase/auth";
 import {
-  ArrowLeft,
-  ArrowUpLeft,
-  Check,
-  ChevronRight,
   Cloud,
-  CloudDownload,
-  Compass,
-  Download,
-  HardDrive,
-  Heart,
-  Link2,
-  ListMusic,
-  Loader2,
-  Music2,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  Search,
-  SkipForward,
-  Trash2,
   User as UserIcon,
   WifiOff,
   X,
@@ -30,21 +10,21 @@ import {
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/AccountModal";
-import { ArtistView } from "@/components/ArtistView";
-import { HomeFeed } from "@/components/HomeFeed";
+import { BottomNav, type TabId } from "@/components/BottomNav";
+import { DiscoverTab } from "@/components/DiscoverTab";
+import { DownloadsTab } from "@/components/DownloadsTab";
 import { ImportPlaylistModal } from "@/components/ImportPlaylistModal";
+import { LikesTab } from "@/components/LikesTab";
+import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
 import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
-import { TrackRow } from "@/components/TrackRow";
-import {
-  runBulkDownload,
-  type BulkDownloadProgress,
-} from "@/lib/bulkDownload";
+import { PlaylistsTab } from "@/components/PlaylistsTab";
+import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
+import { useSearch } from "@/hooks/useSearch";
 import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
   createCloudPlaylist,
-  deleteCloudDownloadManifest,
   deleteCloudPlaylist,
   getCloudLibrarySnapshot,
   importCloudLibrary,
@@ -58,16 +38,13 @@ import {
   subscribeCloudPlaylistTracks,
   subscribeCloudPlaylists,
   toggleCloudLike,
-  upsertCloudDownloadManifest,
   type CloudDownloadManifest,
   type CloudLikedTrack,
   type CloudPlaylist,
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
-import { formatBytes } from "@/lib/format";
 import { isExactTrackMatch } from "@/lib/matcher";
 import {
-  downloadTrackForOffline,
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
   prefetchStreamUrl,
@@ -77,25 +54,21 @@ import {
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
-type TabId = "discover" | "downloads" | "likes" | "playlists";
-
-const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;
-const SUGGEST_CACHE_MAX = 100;
-const suggestCache = new Map<
-  string,
-  { suggestions: string[]; expiresAt: number }
->();
-
 export default function PulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("discover");
 
-  // Discover state
-  const [query, setQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<Track[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
+  const {
+    query,
+    setQuery,
+    searchResults,
+    searching,
+    searchError,
+    suggestions,
+    showSuggestions,
+    setShowSuggestions,
+    runSearch,
+    clearSearch,
+  } = useSearch();
 
   // Home / Deezer state
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
@@ -129,28 +102,6 @@ export default function PulseApp() {
   const [cloudDownloads, setCloudDownloads] = useState<CloudDownloadManifest[]>(
     []
   );
-  const [restoringDownloads, setRestoringDownloads] = useState(false);
-
-  // Download progress state: trackId -> 0..100
-  const [downloadProgress, setDownloadProgress] = useState<
-    Record<string, number>
-  >({});
-  const [downloadStatus, setDownloadStatus] = useState<Record<string, string>>(
-    {}
-  );
-  const [downloadErrors, setDownloadErrors] = useState<Record<string, boolean>>(
-    {}
-  );
-  const [bulkProgress, setBulkProgress] = useState<BulkDownloadProgress | null>(
-    null
-  );
-  const bulkControllerRef = useRef<AbortController | null>(null);
-  const downloadQueueRef = useRef<Track[]>([]);
-  const activeDownloadsRef = useRef<number>(0);
-  const downloadControllersRef = useRef<Map<string, AbortController>>(
-    new Map()
-  );
-  const pumpDownloadQueueRef = useRef<() => void>(() => {});
   const [toast, setToast] = useState<string | null>(null);
 
   // Player state
@@ -164,8 +115,6 @@ export default function PulseApp() {
   const wasInterruptedRef = useRef<boolean>(false);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const playReqSeqRef = useRef<number>(0);
-  const searchSeqRef = useRef<number>(0);
-  const searchControllerRef = useRef<AbortController | null>(null);
   const currentTrackRef = useRef<Track | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
@@ -229,9 +178,6 @@ export default function PulseApp() {
   const prefetchedNextForRef = useRef<string>("");
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
-  const searchCacheRef = useRef<
-    Map<string, { tracks: Track[]; expiresAt: number }>
-  >(new Map());
   const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
   const sleepTimerRef = useRef<SleepTimerState>(null);
   const playbackRateRef = useRef<number>(1);
@@ -377,6 +323,28 @@ export default function PulseApp() {
     setToast(msg);
   }, []);
 
+  const {
+    restoringDownloads,
+    downloadProgress,
+    downloadStatus,
+    downloadErrors,
+    bulkProgress,
+    handleDownloadTrack,
+    handleCancelBulkDownload,
+    handleDownloadBatch,
+    handleCancelDownload,
+    handleClearAllDownloads,
+    handleRestoreDownloads,
+    handleDeleteOffline,
+  } = useOfflineDownloads({
+    user,
+    saavnQuality,
+    offlineIdSet,
+    offlineIdSetRef,
+    missingManifestTracks,
+    showToast,
+  });
+
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 2800);
@@ -477,112 +445,6 @@ export default function PulseApp() {
     },
     []
   );
-
-  // Search handler with AbortController + sequence guard + 10-min in-memory cache
-  const runSearch = useCallback(async (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) return;
-    const cacheKey = trimmed.toLowerCase();
-    const cached = searchCacheRef.current.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
-      searchControllerRef.current?.abort();
-      setShowSuggestions(false);
-      setSearchError(null);
-      setSearching(false);
-      setSearchResults(cached.tracks);
-      return;
-    }
-
-    searchControllerRef.current?.abort();
-    const controller = new AbortController();
-    searchControllerRef.current = controller;
-    const seq = ++searchSeqRef.current;
-
-    setShowSuggestions(false);
-    setSearching(true);
-    setSearchError(null);
-    try {
-      const res = await fetch(
-        `/api/music/search?q=${encodeURIComponent(trimmed)}&source=all`,
-        { signal: controller.signal }
-      );
-      const data = await res.json();
-      if (seq !== searchSeqRef.current) return;
-      if (!res.ok) {
-        throw new Error(data?.error || "Search failed");
-      }
-      const tracks: Track[] = data.tracks ?? [];
-      const cache = searchCacheRef.current;
-      const now = Date.now();
-      for (const [k, v] of cache) {
-        if (now >= v.expiresAt) cache.delete(k);
-      }
-      if (cache.size >= 30) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey !== undefined) cache.delete(oldestKey);
-      }
-      cache.set(cacheKey, { tracks, expiresAt: now + 10 * 60 * 1000 });
-      setSearchResults(tracks);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (seq !== searchSeqRef.current) return;
-      setSearchError(
-        err instanceof Error ? err.message : "Could not search tracks"
-      );
-    } finally {
-      if (seq === searchSeqRef.current) {
-        setSearching(false);
-      }
-    }
-  }, []);
-
-  // Live debounced autocomplete suggestions (350ms, 10-min module cache)
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      return;
-    }
-
-    const cacheKey = trimmed.toLowerCase();
-    const cached = suggestCache.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
-      const id = setTimeout(() => setSuggestions(cached.suggestions), 0);
-      return () => clearTimeout(id);
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `/api/music/suggest?q=${encodeURIComponent(trimmed)}`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as { suggestions?: string[] };
-        const items = data.suggestions ?? [];
-        const now = Date.now();
-        for (const [k, v] of suggestCache) {
-          if (now >= v.expiresAt) suggestCache.delete(k);
-        }
-        if (suggestCache.size >= SUGGEST_CACHE_MAX) {
-          const oldestKey = suggestCache.keys().next().value;
-          if (oldestKey !== undefined) suggestCache.delete(oldestKey);
-        }
-        suggestCache.set(cacheKey, {
-          suggestions: items,
-          expiresAt: now + SUGGEST_CACHE_TTL_MS,
-        });
-        setSuggestions(items);
-      } catch {
-        // Ignore aborted or offline suggestion requests
-      }
-    }, 350);
-
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query]);
 
   const SILENT_WAV =
     "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -1601,239 +1463,6 @@ export default function PulseApp() {
     [likedIdSet, showToast, user]
   );
 
-  const pumpDownloadQueue = useCallback(() => {
-    while (activeDownloadsRef.current < 2 && downloadQueueRef.current.length > 0) {
-      const next = downloadQueueRef.current.shift();
-      if (!next) break;
-      activeDownloadsRef.current += 1;
-      const controller = new AbortController();
-      downloadControllersRef.current.set(next.id, controller);
-
-      downloadTrackForOffline(
-        next,
-        (pct) => {
-          setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
-        },
-        controller.signal,
-        saavnQuality,
-        (status) => {
-          setDownloadStatus((prev) => {
-            if (!status) {
-              const copy = { ...prev };
-              delete copy[next.id];
-              return copy;
-            }
-            return { ...prev, [next.id]: status };
-          });
-        }
-      )
-        .then(async () => {
-          if (user) {
-            await upsertCloudDownloadManifest(user.uid, next).catch(() => {});
-          }
-          setDownloadErrors((prev) => {
-            const copy = { ...prev };
-            delete copy[next.id];
-            return copy;
-          });
-          showToast(`Downloaded "${next.title}"`);
-        })
-        .catch((err) => {
-          setDownloadProgress((prev) => {
-            const copy = { ...prev };
-            delete copy[next.id];
-            return copy;
-          });
-          if (err instanceof DOMException && err.name === "AbortError") {
-            return;
-          }
-          setDownloadErrors((prev) => ({ ...prev, [next.id]: true }));
-          showToast(
-            err instanceof Error ? err.message : "Offline download failed"
-          );
-        })
-        .finally(() => {
-          setDownloadStatus((prev) => {
-            const copy = { ...prev };
-            delete copy[next.id];
-            return copy;
-          });
-          downloadControllersRef.current.delete(next.id);
-          activeDownloadsRef.current -= 1;
-          pumpDownloadQueueRef.current();
-        });
-    }
-  }, [saavnQuality, showToast, user]);
-
-  useEffect(() => {
-    pumpDownloadQueueRef.current = pumpDownloadQueue;
-  }, [pumpDownloadQueue]);
-
-  const handleDownloadTrack = useCallback(
-    async (track: Track) => {
-      if (offlineIdSet.has(track.id)) return;
-      if (
-        downloadControllersRef.current.has(track.id) ||
-        downloadQueueRef.current.some((t) => t.id === track.id)
-      ) {
-        return;
-      }
-      setDownloadErrors((prev) => {
-        const copy = { ...prev };
-        delete copy[track.id];
-        return copy;
-      });
-      setDownloadProgress((prev) => ({ ...prev, [track.id]: 1 }));
-      downloadQueueRef.current.push(track);
-      pumpDownloadQueue();
-    },
-    [offlineIdSet, pumpDownloadQueue]
-  );
-
-  const handleCancelBulkDownload = useCallback(() => {
-    bulkControllerRef.current?.abort();
-  }, []);
-
-  const handleDownloadBatch = useCallback(
-    async (tracks: Track[]) => {
-      if (bulkControllerRef.current) {
-        showToast("A bulk download is already running");
-        return;
-      }
-      const controller = new AbortController();
-      bulkControllerRef.current = controller;
-
-      try {
-        const result = await runBulkDownload({
-          tracks,
-          alreadyDownloadedIds: offlineIdSetRef.current,
-          concurrency: 2,
-          signal: controller.signal,
-          onProgress: (p) => setBulkProgress(p),
-          downloadOne: async (t, sig) => {
-            await downloadTrackForOffline(
-              t,
-              (pct) => {
-                setDownloadProgress((prev) => ({ ...prev, [t.id]: pct }));
-              },
-              sig,
-              saavnQuality
-            );
-            if (user) {
-              await upsertCloudDownloadManifest(user.uid, t).catch(() => {});
-            }
-            setDownloadErrors((prev) => {
-              const copy = { ...prev };
-              delete copy[t.id];
-              return copy;
-            });
-          },
-        });
-
-        if (result.total === 0) {
-          showToast("All tracks are already downloaded");
-        } else if (result.cancelled) {
-          showToast(
-            `Download cancelled (${result.completed}/${result.total} saved)`
-          );
-        } else if (result.failed > 0) {
-          showToast(
-            `Downloaded ${result.completed}/${result.total} (${result.failed} failed)`
-          );
-        } else {
-          showToast(`Downloaded ${result.completed} tracks`);
-        }
-      } finally {
-        bulkControllerRef.current = null;
-        setBulkProgress(null);
-      }
-    },
-    [saavnQuality, showToast, user]
-  );
-
-  const handleCancelDownload = useCallback(
-    (track: Track) => {
-      downloadQueueRef.current = downloadQueueRef.current.filter(
-        (t) => t.id !== track.id
-      );
-      const ctrl = downloadControllersRef.current.get(track.id);
-      if (ctrl) ctrl.abort();
-      setDownloadProgress((prev) => {
-        const copy = { ...prev };
-        delete copy[track.id];
-        return copy;
-      });
-      showToast(`Cancelled "${track.title}"`);
-    },
-    [showToast]
-  );
-
-  const handleClearAllDownloads = useCallback(async () => {
-    const existing = await db.offlineMeta.toArray();
-    await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
-      await db.offlineDownloads.clear();
-      await db.offlineMeta.clear();
-    });
-    if (user) {
-      await Promise.all(
-        existing.map((r) =>
-          deleteCloudDownloadManifest(user.uid, r.id).catch(() => {})
-        )
-      );
-    }
-    setDownloadProgress({});
-    setDownloadErrors({});
-    showToast("Cleared all offline downloads");
-  }, [showToast, user]);
-
-  const handleRestoreDownloads = useCallback(async () => {
-    if (restoringDownloads || missingManifestTracks.length === 0) return;
-    setRestoringDownloads(true);
-    const queueList = [...missingManifestTracks];
-    const worker = async () => {
-      while (queueList.length > 0) {
-        const next = queueList.shift();
-        if (!next) break;
-        const already = await db.offlineMeta.get(next.id);
-        if (already) continue;
-        try {
-          setDownloadProgress((prev) => ({ ...prev, [next.id]: 1 }));
-          await downloadTrackForOffline(next, (pct) => {
-            setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
-          });
-        } catch {
-          setDownloadProgress((prev) => {
-            const copy = { ...prev };
-            delete copy[next.id];
-            return copy;
-          });
-        }
-      }
-    };
-    await Promise.all([worker(), worker()]);
-    setRestoringDownloads(false);
-    showToast("Downloads restore finished");
-  }, [missingManifestTracks, restoringDownloads, showToast]);
-
-  const handleDeleteOffline = useCallback(
-    async (track: Track) => {
-      await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
-        await db.offlineDownloads.delete(track.id);
-        await db.offlineMeta.delete(track.id);
-      });
-      if (user) {
-        await deleteCloudDownloadManifest(user.uid, track.id).catch(() => {});
-      }
-      setDownloadProgress((prev) => {
-        const copy = { ...prev };
-        delete copy[track.id];
-        return copy;
-      });
-      showToast("Removed offline download");
-    },
-    [showToast, user]
-  );
-
   const handleCreatePlaylist = useCallback(
     async (name: string): Promise<string | number> => {
       if (user) {
@@ -2244,602 +1873,145 @@ export default function PulseApp() {
           currentTrack ? "pb-40" : "pb-24"
         }`}
       >
-        {/* DISCOVER TAB */}
         {activeTab === "discover" && (
-          <div className="space-y-4">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                runSearch(query);
-              }}
-              className="relative z-20"
-            >
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="search"
-                value={query}
-                onFocus={() => setShowSuggestions(true)}
-                onBlur={() => {
-                  setTimeout(() => setShowSuggestions(false), 150);
-                }}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setShowSuggestions(true);
-                }}
-                placeholder="Search songs, artists, remixes..."
-                className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-3 pl-10 pr-10 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 outline-none transition focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    setSuggestions([]);
-                    setShowSuggestions(false);
-                    setSearchResults([]);
-                    setSearchError(null);
-                  }}
-                  aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-
-              {showSuggestions &&
-                query.trim().length >= 2 &&
-                suggestions.length > 0 && (
-                <div className="absolute left-0 right-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
-                  {suggestions.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        setQuery(item);
-                        setShowSuggestions(false);
-                        runSearch(item);
-                      }}
-                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm text-zinc-800 transition hover:bg-zinc-50 active:bg-zinc-100"
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span className="truncate">{item}</span>
-                      </span>
-                      <ArrowUpLeft className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </form>
-
-            {/* Search States */}
-            {searching && (
-              <div className="flex items-center justify-center py-16 text-zinc-400">
-                <Loader2 className="h-6 w-6 animate-spin" />
-              </div>
-            )}
-
-            {!searching && searchError && (
-              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                {searchError}
-              </div>
-            )}
-
-            {!searching && !searchError && searchResults.length === 0 && (
-              selectedArtistId ? (
-                <ArtistView
-                  key={selectedArtistId}
-                  artistId={selectedArtistId}
-                  unavailableIds={unavailableDeezerIds}
-                  resolvingId={resolvingDeezerId}
-                  onBack={() => setSelectedArtistId(null)}
-                  onSelectArtist={(id) => setSelectedArtistId(id)}
-                  onPlayTrack={handlePlayDeezerTrack}
-                  onPrefetchTrack={(dt) => {
-                    if (findOfflineMatchForDeezer(dt)) return;
-                    resolveDeezerTrack(dt).catch(() => {});
-                  }}
-                  onPlayAll={handlePlayAllDeezer}
-                />
-              ) : (
-                <HomeFeed
-                  recentlyPlayed={recentlyPlayed}
-                  onPlayRecent={(tracks, idx) => playTrackList(tracks, idx)}
-                  onClearRecent={async () => {
-                    await db.recentlyPlayed.clear();
-                    showToast("Cleared recently played");
-                  }}
-                  unavailableIds={unavailableDeezerIds}
-                  resolvingId={resolvingDeezerId}
-                  onSelectArtist={(id) => setSelectedArtistId(id)}
-                  onPlayTrack={handlePlayDeezerTrack}
-                  onPrefetchTrack={(dt) => {
-                    if (findOfflineMatchForDeezer(dt)) return;
-                    resolveDeezerTrack(dt).catch(() => {});
-                  }}
-                  onPlayAll={handlePlayAllDeezer}
-                />
-              )
-            )}
-
-            {!searching && searchResultsView.length > 0 && (
-              <div className="space-y-1">
-                {searchResultsView.map((track) => (
-                  <TrackRow
-                    key={`${track.source}-${track.id}`}
-                    track={track}
-                    isActive={currentTrack?.id === track.id}
-                    isPlaying={isPlaying}
-                    isLiked={likedIdSet.has(track.id)}
-                    isDownloaded={offlineIdSet.has(track.id)}
-                    downloadProgress={downloadProgress[track.id]}
-                    downloadStatus={downloadStatus[track.id]}
-                    downloadError={downloadErrors[track.id]}
-                    onPlay={playTrackWithRadio}
-                    onPlayNext={handlePlayNext}
-                    onAddToQueue={handleAddToQueue}
-                    onToggleLike={handleToggleLike}
-                    onDownload={handleDownloadTrack}
-                    onCancelDownload={handleCancelDownload}
-                    onAddToPlaylist={setPickerTrack}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+          <DiscoverTab
+            query={query}
+            onQueryChange={setQuery}
+            onClearSearch={clearSearch}
+            onRunSearch={runSearch}
+            suggestions={suggestions}
+            showSuggestions={showSuggestions}
+            onShowSuggestionsChange={setShowSuggestions}
+            searching={searching}
+            searchError={searchError}
+            searchResultsCount={searchResults.length}
+            searchResultsView={searchResultsView}
+            selectedArtistId={selectedArtistId}
+            onSelectArtist={setSelectedArtistId}
+            unavailableDeezerIds={unavailableDeezerIds}
+            resolvingDeezerId={resolvingDeezerId}
+            onPlayDeezerTrack={handlePlayDeezerTrack}
+            onPrefetchDeezerTrack={(dt) => {
+              if (findOfflineMatchForDeezer(dt)) return;
+              resolveDeezerTrack(dt).catch(() => {});
+            }}
+            onPlayAllDeezer={handlePlayAllDeezer}
+            recentlyPlayed={recentlyPlayed}
+            onPlayRecent={(tracks, idx) => playTrackList(tracks, idx)}
+            onClearRecent={async () => {
+              await db.recentlyPlayed.clear();
+              showToast("Cleared recently played");
+            }}
+            currentTrackId={currentTrack?.id}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onPlayWithRadio={playTrackWithRadio}
+            onPlayNext={handlePlayNext}
+            onAddToQueue={handleAddToQueue}
+            onToggleLike={handleToggleLike}
+            onDownload={handleDownloadTrack}
+            onCancelDownload={handleCancelDownload}
+            onAddToPlaylist={setPickerTrack}
+          />
         )}
 
-        {/* DOWNLOADS TAB */}
         {activeTab === "downloads" && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200">
-                    <HardDrive className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                      Offline Library
-                    </h2>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {offlineRecords.length}{" "}
-                      {offlineRecords.length === 1 ? "track" : "tracks"} ·{" "}
-                      {formatBytes(totalOfflineBytes)} used
-                    </p>
-                  </div>
-                </div>
-                {offlineRecords.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleClearAllDownloads}
-                      className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                    >
-                      Clear all
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        playTrackList(offlineRecords.map(toTrack), 0)
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      Play All
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {storageEstimate && (
-                <div className="space-y-1">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-zinc-800 dark:bg-zinc-200 transition-all"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.max(
-                            1,
-                            Math.round(
-                              (storageEstimate.usage / storageEstimate.quota) *
-                                100
-                            )
-                          )
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {formatBytes(storageEstimate.usage)} /{" "}
-                    {formatBytes(storageEstimate.quota)} browser storage used
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {missingManifestTracks.length > 0 && (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    Cloud downloads available
-                  </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {missingManifestTracks.length}{" "}
-                    {missingManifestTracks.length === 1 ? "track" : "tracks"}{" "}
-                    not on this device yet
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={restoringDownloads}
-                  onClick={handleRestoreDownloads}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  {restoringDownloads ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CloudDownload className="h-3.5 w-3.5" />
-                  )}
-                  Restore downloads ({missingManifestTracks.length})
-                </button>
-              </div>
-            )}
-
-            {offlineRecords.length === 0 ? (
-              <div className="py-16 text-center space-y-2">
-                <Download className="mx-auto h-8 w-8 text-zinc-300" />
-                <p className="text-sm font-medium text-zinc-700">
-                  No offline downloads yet
-                </p>
-                <p className="text-xs text-zinc-400">
-                  Tap the download icon on any track to play in Airplane Mode.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {offlineRecords.map((rec, idx) => {
-                  const track = toTrack(rec);
-                  return (
-                    <TrackRow
-                      key={rec.id}
-                      track={track}
-                      isActive={currentTrack?.id === track.id}
-                      isPlaying={isPlaying}
-                      isLiked={likedIdSet.has(track.id)}
-                      isDownloaded={true}
-                      onPlay={() =>
-                        playTrackList(offlineRecords.map(toTrack), idx)
-                      }
-                      onToggleLike={handleToggleLike}
-                      onDownload={handleDownloadTrack}
-                      onAddToPlaylist={setPickerTrack}
-                      onRemove={handleDeleteOffline}
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <DownloadsTab
+            offlineRecords={offlineRecords}
+            totalOfflineBytes={totalOfflineBytes}
+            storageEstimate={storageEstimate}
+            missingManifestTracksCount={missingManifestTracks.length}
+            restoringDownloads={restoringDownloads}
+            onRestoreDownloads={handleRestoreDownloads}
+            onClearAllDownloads={handleClearAllDownloads}
+            onPlayAll={playTrackList}
+            currentTrackId={currentTrack?.id}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            onToggleLike={handleToggleLike}
+            onDownload={handleDownloadTrack}
+            onAddToPlaylist={setPickerTrack}
+            onDeleteOffline={handleDeleteOffline}
+          />
         )}
 
-        {/* LIKES TAB */}
         {activeTab === "likes" && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                  Liked Songs
-                </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {activeLikes.length}{" "}
-                  {activeLikes.length === 1 ? "track" : "tracks"}
-                </p>
-              </div>
-              {activeLikes.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadBatch(activeLikes)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => playTrackList(activeLikes, 0)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Play All
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {activeLikes.length === 0 ? (
-              <div className="py-16 text-center space-y-2">
-                <Heart className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-700" />
-                <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                  No liked tracks yet
-                </p>
-                <p className="text-xs text-zinc-400">
-                  Tap the heart icon on any song to save it here.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {activeLikes.map((track, idx) => (
-                  <TrackRow
-                    key={track.id}
-                    track={track}
-                    isActive={currentTrack?.id === track.id}
-                    isPlaying={isPlaying}
-                    isLiked={true}
-                    isDownloaded={offlineIdSet.has(track.id)}
-                    downloadProgress={downloadProgress[track.id]}
-                    downloadStatus={downloadStatus[track.id]}
-                    downloadError={downloadErrors[track.id]}
-                    onPlay={() => playTrackList(activeLikes, idx)}
-                    onPlayNext={handlePlayNext}
-                    onAddToQueue={handleAddToQueue}
-                    onToggleLike={handleToggleLike}
-                    onDownload={handleDownloadTrack}
-                    onCancelDownload={handleCancelDownload}
-                    onAddToPlaylist={setPickerTrack}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+          <LikesTab
+            activeLikes={activeLikes}
+            currentTrackId={currentTrack?.id}
+            isPlaying={isPlaying}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onDownloadBatch={handleDownloadBatch}
+            onPlayAll={playTrackList}
+            onPlayNext={handlePlayNext}
+            onAddToQueue={handleAddToQueue}
+            onToggleLike={handleToggleLike}
+            onDownload={handleDownloadTrack}
+            onCancelDownload={handleCancelDownload}
+            onAddToPlaylist={setPickerTrack}
+          />
         )}
 
-        {/* PLAYLISTS TAB */}
         {activeTab === "playlists" && (
-          <div className="space-y-4">
-            {selectedPlaylist ? (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPlaylistId(null)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                    Playlists
-                  </button>
-                  {selectedPlaylistTracks.length > 0 && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadBatch(selectedPlaylistTracks)}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        Download all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => playTrackList(selectedPlaylistTracks, 0)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-95"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        Play All
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  {editingPlaylistName !== null ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleRenamePlaylist(editingPlaylistName);
-                      }}
-                      className="flex items-center gap-2"
-                    >
-                      <input
-                        type="text"
-                        autoFocus
-                        value={editingPlaylistName}
-                        onChange={(e) => setEditingPlaylistName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setEditingPlaylistName(null);
-                        }}
-                        className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100 outline-none"
-                      />
-                      <button
-                        type="submit"
-                        aria-label="Save playlist name"
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                      >
-                        <Check className="h-4 w-4" />
-                      </button>
-                    </form>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                        {selectedPlaylist.name}
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditingPlaylistName(selectedPlaylist.name)
-                        }
-                        aria-label="Rename playlist"
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                  <p className="text-xs text-zinc-500">
-                    {selectedPlaylistTracks.length}{" "}
-                    {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
-                  </p>
-                </div>
-
-                {selectedPlaylistTracks.length === 0 ? (
-                  <p className="py-12 text-center text-sm text-zinc-400">
-                    This playlist is empty. Add songs from Discover or Likes.
-                  </p>
-                ) : (
-                  <div className="space-y-1">
-                    {selectedPlaylistTracks.map((track, idx) => (
-                      <TrackRow
-                        key={`${selectedPlaylistId}-${track.id}`}
-                        track={track}
-                        isActive={currentTrack?.id === track.id}
-                        isPlaying={isPlaying}
-                        isLiked={likedIdSet.has(track.id)}
-                        isDownloaded={offlineIdSet.has(track.id)}
-                        downloadProgress={downloadProgress[track.id]}
-                        downloadStatus={downloadStatus[track.id]}
-                        downloadError={downloadErrors[track.id]}
-                        onPlay={() =>
-                          playTrackList(selectedPlaylistTracks, idx)
-                        }
-                        onPlayNext={handlePlayNext}
-                        onAddToQueue={handleAddToQueue}
-                        onToggleLike={handleToggleLike}
-                        onDownload={handleDownloadTrack}
-                        onCancelDownload={handleCancelDownload}
-                        onAddToPlaylist={setPickerTrack}
-                        onMoveUp={
-                          idx > 0
-                            ? () => handleMovePlaylistTrack(idx, -1)
-                            : undefined
-                        }
-                        onMoveDown={
-                          idx < selectedPlaylistTracks.length - 1
-                            ? () => handleMovePlaylistTrack(idx, 1)
-                            : undefined
-                        }
-                        onRemove={async () => {
-                          if (user && typeof selectedPlaylistId === "string") {
-                            await removeCloudPlaylistTrack(
-                              user.uid,
-                              selectedPlaylistId,
-                              track.id
-                            );
-                            showToast("Removed from playlist");
-                          } else if (typeof selectedPlaylistId === "number") {
-                            await db.playlistTracks
-                              .where("[playlistId+id]")
-                              .equals([selectedPlaylistId, track.id])
-                              .delete();
-                            showToast("Removed from playlist");
-                          }
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                  Playlists
-                </h2>
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newPlaylistName.trim()) return;
-                    await handleCreatePlaylist(newPlaylistName);
-                    setNewPlaylistName("");
-                    showToast("Playlist created");
-                  }}
-                  className="flex gap-2"
-                >
-                  <input
-                    type="text"
-                    value={newPlaylistName}
-                    onChange={(e) => setNewPlaylistName(e.target.value)}
-                    placeholder="Create a new playlist..."
-                    className="flex-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 dark:focus:border-zinc-500 focus:bg-white dark:focus:bg-zinc-800"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newPlaylistName.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
-                  >
-                    <Plus className="h-4 w-4" />
-                    New
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setImportPlaylistOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2.5 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                  >
-                    <Link2 className="h-4 w-4" />
-                    Import
-                  </button>
-                </form>
-
-                {activePlaylists.length === 0 ? (
-                  <div className="py-16 text-center space-y-2">
-                    <ListMusic className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-700" />
-                    <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                      No playlists yet
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      Mix JioSaavn and YouTube tracks into custom playlists.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {activePlaylists.map((pl) => {
-                      const count = user
-                        ? null
-                        : allPlaylistTracks.filter(
-                            (t) => t.playlistId === pl.id
-                          ).length;
-                      return (
-                        <div
-                          key={pl.id}
-                          className="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-white p-3 transition hover:bg-zinc-50"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => pl.id && setSelectedPlaylistId(pl.id)}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                          >
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700">
-                              <ListMusic className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-semibold text-zinc-900">
-                                {pl.name}
-                              </p>
-                              <p className="text-xs text-zinc-500">
-                                {count === null
-                                  ? "Cloud playlist"
-                                  : `${count} ${count === 1 ? "track" : "tracks"}`}
-                              </p>
-                            </div>
-                            <ChevronRight className="h-4 w-4 text-zinc-400" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => pl.id && handleDeletePlaylist(pl.id)}
-                            aria-label="Delete playlist"
-                            className="ml-2 flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+          <PlaylistsTab
+            selectedPlaylist={selectedPlaylist}
+            selectedPlaylistId={selectedPlaylistId}
+            onSelectPlaylistId={setSelectedPlaylistId}
+            selectedPlaylistTracks={selectedPlaylistTracks}
+            activePlaylists={activePlaylists}
+            allPlaylistTracks={allPlaylistTracks}
+            isSignedIn={Boolean(user)}
+            newPlaylistName={newPlaylistName}
+            onNewPlaylistNameChange={setNewPlaylistName}
+            editingPlaylistName={editingPlaylistName}
+            onEditingPlaylistNameChange={setEditingPlaylistName}
+            onCreatePlaylist={async (name) => {
+              await handleCreatePlaylist(name);
+              showToast("Playlist created");
+            }}
+            onRenamePlaylist={handleRenamePlaylist}
+            onDeletePlaylist={handleDeletePlaylist}
+            onOpenImportPlaylist={() => setImportPlaylistOpen(true)}
+            onMovePlaylistTrack={handleMovePlaylistTrack}
+            onRemoveTrackFromPlaylist={async (track) => {
+              if (user && typeof selectedPlaylistId === "string") {
+                await removeCloudPlaylistTrack(
+                  user.uid,
+                  selectedPlaylistId,
+                  track.id
+                );
+                showToast("Removed from playlist");
+              } else if (typeof selectedPlaylistId === "number") {
+                await db.playlistTracks
+                  .where("[playlistId+id]")
+                  .equals([selectedPlaylistId, track.id])
+                  .delete();
+                showToast("Removed from playlist");
+              }
+            }}
+            onDownloadBatch={handleDownloadBatch}
+            onPlayAll={playTrackList}
+            currentTrackId={currentTrack?.id}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onPlayNext={handlePlayNext}
+            onAddToQueue={handleAddToQueue}
+            onToggleLike={handleToggleLike}
+            onDownload={handleDownloadTrack}
+            onCancelDownload={handleCancelDownload}
+            onAddToPlaylist={setPickerTrack}
+          />
         )}
       </main>
 
@@ -2852,64 +2024,14 @@ export default function PulseApp() {
 
       {/* Persistent Mini-Player docked above Bottom Nav */}
       {currentTrack && (
-        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2">
-          <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 p-2 shadow-lg backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setNowPlayingOpen(true)}
-              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-            >
-              <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
-                {currentTrack.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={currentTrack.image}
-                    alt={currentTrack.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                    <Music2 className="h-5 w-5" />
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  {currentTrack.title}
-                </p>
-                <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                  {currentTrack.artist}
-                </p>
-              </div>
-            </button>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={handleTogglePlay}
-                disabled={isLoadingTrack}
-                aria-label={isPlaying ? "Pause" : "Play"}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-900 text-white transition hover:bg-zinc-800 active:scale-95"
-              >
-                {isLoadingTrack ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : isPlaying ? (
-                  <Pause className="h-4 w-4 fill-current" />
-                ) : (
-                  <Play className="h-4 w-4 fill-current translate-x-0.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handleNext}
-                aria-label="Next track"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-zinc-700 transition hover:bg-zinc-100 active:scale-95"
-              >
-                <SkipForward className="h-5 w-5 fill-current" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <MiniPlayerBar
+          track={currentTrack}
+          isPlaying={isPlaying}
+          isLoadingTrack={isLoadingTrack}
+          onOpenNowPlaying={() => setNowPlayingOpen(true)}
+          onTogglePlay={handleTogglePlay}
+          onNext={handleNext}
+        />
       )}
 
       {/* Compact Bulk Download Progress Bar */}
@@ -2941,37 +2063,7 @@ export default function PulseApp() {
       )}
 
       {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
-          {(
-            [
-              { id: "discover", label: "Discover", Icon: Compass },
-              { id: "downloads", label: "Downloads", Icon: Download },
-              { id: "likes", label: "Likes", Icon: Heart },
-              { id: "playlists", label: "Playlists", Icon: ListMusic },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveTab(id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
-                  active
-                    ? "text-zinc-950 dark:text-white"
-                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                }`}
-              >
-                <Icon
-                  className={`h-5 w-5 ${active ? "stroke-[2.25]" : "stroke-[1.75]"}`}
-                />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
 
       {/* Full-Screen Now Playing Sheet */}
       <NowPlayingSheet
