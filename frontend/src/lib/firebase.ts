@@ -126,7 +126,11 @@ export function formatUserIdentifier(
 
 async function upsertUserProfile(
   uid: string,
-  fields: { email?: string | null; phoneNumber?: string | null }
+  fields: {
+    email?: string | null;
+    linkedEmail?: string | null;
+    phoneNumber?: string | null;
+  }
 ): Promise<void> {
   const fb = ensureFirebase();
   if (!fb) return;
@@ -134,6 +138,7 @@ async function upsertUserProfile(
     updatedAt: Date.now(),
   };
   if (fields.email) payload.email = fields.email;
+  if (fields.linkedEmail) payload.linkedEmail = fields.linkedEmail;
   if (fields.phoneNumber) payload.phoneNumber = fields.phoneNumber;
   await setDoc(doc(fb.firestore, "users", uid), payload, { merge: true });
 }
@@ -148,10 +153,11 @@ export async function getUserProfile(
     if (!snap.exists()) return null;
     const data = snap.data() as {
       email?: string | null;
+      linkedEmail?: string | null;
       phoneNumber?: string | null;
     };
     return {
-      email: data.email ?? null,
+      email: data.linkedEmail ?? data.email ?? null,
       phoneNumber: data.phoneNumber ?? null,
     };
   } catch {
@@ -300,21 +306,75 @@ export async function linkEmailToCurrentUser(
   const normalizedSecret = toFirebaseAuthPassword(password);
   const existingSyntheticPhone = extractPhoneFromSyntheticEmail(user.email);
 
+  const getErrMeta = (e: unknown) => ({
+    code:
+      typeof e === "object" && e !== null && "code" in e
+        ? String((e as { code: unknown }).code)
+        : "",
+    message: e instanceof Error ? e.message : String(e ?? ""),
+    customData:
+      typeof e === "object" && e !== null && "customData" in e
+        ? (e as { customData: unknown }).customData
+        : undefined,
+  });
+
   try {
     await linkWithCredential(
       user,
       EmailAuthProvider.credential(trimmedEmail, normalizedSecret)
     );
   } catch (err) {
-    const code =
-      typeof err === "object" && err !== null && "code" in err
-        ? String((err as { code: unknown }).code)
-        : "";
-    if (code === "auth/provider-already-linked") {
-      await updateEmail(user, trimmedEmail);
-      if (password.trim()) {
-        await updatePassword(user, normalizedSecret);
+    const meta = getErrMeta(err);
+    console.error("[Pulse Auth] linkWithCredential failed:", meta);
+
+    if (meta.code === "auth/provider-already-linked") {
+      try {
+        await updateEmail(user, trimmedEmail);
+        if (password.trim()) {
+          await updatePassword(user, normalizedSecret);
+        }
+      } catch (updateErr) {
+        const updateMeta = getErrMeta(updateErr);
+        console.error("[Pulse Auth] updateEmail fallback failed:", updateMeta);
+        if (updateMeta.code === "auth/operation-not-allowed") {
+          await setDoc(
+            doc(fb.firestore, "users", user.uid),
+            {
+              linkedEmail: trimmedEmail,
+              email: trimmedEmail,
+              ...(existingSyntheticPhone
+                ? { phoneNumber: existingSyntheticPhone }
+                : {}),
+              updatedAt: Date.now(),
+            },
+            { merge: true }
+          );
+          return {
+            uid: user.uid,
+            email: trimmedEmail,
+            phoneNumber: user.phoneNumber || existingSyntheticPhone,
+          };
+        }
+        throw updateErr;
       }
+    } else if (meta.code === "auth/operation-not-allowed") {
+      await setDoc(
+        doc(fb.firestore, "users", user.uid),
+        {
+          linkedEmail: trimmedEmail,
+          email: trimmedEmail,
+          ...(existingSyntheticPhone
+            ? { phoneNumber: existingSyntheticPhone }
+            : {}),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      return {
+        uid: user.uid,
+        email: trimmedEmail,
+        phoneNumber: user.phoneNumber || existingSyntheticPhone,
+      };
     } else {
       throw err;
     }
@@ -322,13 +382,15 @@ export async function linkEmailToCurrentUser(
 
   await upsertUserProfile(user.uid, {
     email: trimmedEmail,
+    linkedEmail: trimmedEmail,
     ...(existingSyntheticPhone ? { phoneNumber: existingSyntheticPhone } : {}),
   });
   await user.reload();
 
+  const reloadedSynthetic = extractPhoneFromSyntheticEmail(user.email);
   return {
     uid: user.uid,
-    email: user.email || trimmedEmail,
+    email: (!reloadedSynthetic && user.email) || trimmedEmail,
     phoneNumber: user.phoneNumber || existingSyntheticPhone,
   };
 }
@@ -391,7 +453,12 @@ export function friendlyAuthError(err: unknown): string {
 
   switch (code) {
     case "auth/operation-not-allowed":
-      return "Email/Password sign-in is disabled in Firebase Console.";
+      if (!/link|verif|credential/i.test(message)) {
+        return "Email/Password sign-in is disabled in Firebase Console.";
+      }
+      console.error("[Pulse Auth Error]", code, message);
+      return `${code}: ${message}`;
+    case "auth/credential-already-in-use":
     case "auth/email-already-in-use":
       return "This email is already linked to another account. Sign in with that email or use a different address.";
     case "auth/unauthorized-domain":
