@@ -206,7 +206,7 @@ export async function getSaavnStream(
         const bitrate =
           quality === "320kbps" && String(song?.["320kbps"]) === "true"
             ? 320
-            : 160;
+            : 128;
         const authRes = await fetch(
           `${JIOSAAVN_OFFICIAL_API}?__call=song.generateAuthToken&url=${encodeURIComponent(encUrl)}&bitrate=${bitrate}&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
           {
@@ -275,20 +275,50 @@ export async function getSaavnRelated(id: string, limit = 15): Promise<Track[]> 
     // Fall back to legacy Saavn mirror below
   }
 
-  const res = await fetch(
-    `${SAAVN_BASE}/songs/${encodeURIComponent(id)}/suggestions?limit=${limit}`,
-    {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
+  try {
+    const detailsRes = await fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=song.getDetails&cc=in&_marker=0&_format=json&pids=${encodeURIComponent(id)}`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+    if (detailsRes.ok) {
+      const detailsJson = (await detailsRes.json()) as Record<
+        string,
+        OfficialSaavnSong
+      > & { songs?: OfficialSaavnSong[] };
+      const song = detailsJson?.[id] ?? detailsJson?.songs?.[0];
+      const artistQuery = decodeHtml(
+        song?.primary_artists || song?.singers || song?.music || song?.song || ""
+      ).trim();
+      if (artistQuery) {
+        const similar = await searchSaavn(artistQuery, limit + 1);
+        const filtered = similar.filter((t) => t.id !== id).slice(0, limit);
+        if (filtered.length > 0) return filtered;
+      }
     }
-  );
-  if (!res.ok) {
-    throw new Error(`Saavn related lookup failed (${res.status})`);
+  } catch {
+    // Fall through to legacy mirror
   }
-  const json = await res.json();
-  const items: SaavnSong[] = Array.isArray(json?.data) ? json.data : [];
-  return items.map(mapSaavnSong).filter((t): t is Track => t !== null);
+
+  try {
+    const res = await fetch(
+      `${SAAVN_BASE}/songs/${encodeURIComponent(id)}/suggestions?limit=${limit}`,
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const items: SaavnSong[] = Array.isArray(json?.data) ? json.data : [];
+    return items.map(mapSaavnSong).filter((t): t is Track => t !== null);
+  } catch {
+    return [];
+  }
 }
 
 // --- YouTube (FastAPI yt-dlp Backend via YTDLP_BACKEND_URL) ---
