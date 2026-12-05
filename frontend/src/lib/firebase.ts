@@ -969,6 +969,75 @@ export async function replaceCloudPlaylistTracks(
   }
 }
 
+export async function replaceCloudPlaylistContents(
+  uid: string,
+  playlist: {
+    id: string;
+    name: string;
+    createdAt: number;
+    tracks: Array<Track & { addedAt?: number; order?: number }>;
+  }
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  if (!playlist.id.trim()) throw new Error("Cloud playlist ID is required");
+
+  const playlistRef = doc(
+    fb.firestore,
+    "users",
+    uid,
+    "playlists",
+    playlist.id
+  );
+  const tracksRef = collection(
+    fb.firestore,
+    "users",
+    uid,
+    "playlists",
+    playlist.id,
+    "tracks"
+  );
+  const existingTracks = await getDocs(tracksRef);
+  const finalIds = new Set<string>();
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+    (batch) =>
+      batch.set(
+        playlistRef,
+        { name: playlist.name.trim(), createdAt: playlist.createdAt },
+        { merge: true }
+      ),
+  ];
+
+  playlist.tracks.forEach((track, order) => {
+    if (!track.id || finalIds.has(track.id)) {
+      throw new Error(`Duplicate track ID in playlist "${playlist.name}"`);
+    }
+    finalIds.add(track.id);
+    const trackRef = doc(tracksRef, track.id);
+    ops.push((batch) =>
+      batch.set(trackRef, {
+        ...trackFields(track),
+        addedAt: track.addedAt ?? Date.now() + order,
+        order,
+      })
+    );
+  });
+
+  for (const trackDoc of existingTracks.docs) {
+    if (!finalIds.has(trackDoc.id)) {
+      ops.push((batch) => batch.delete(trackDoc.ref));
+    }
+  }
+
+  for (let offset = 0; offset < ops.length; offset += 450) {
+    const batch = writeBatch(fb.firestore);
+    for (const apply of ops.slice(offset, offset + 450)) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+}
+
 export function subscribeCloudDownloadsManifest(
   uid: string,
   cb: (items: CloudDownloadManifest[]) => void

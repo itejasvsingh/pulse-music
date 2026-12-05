@@ -144,7 +144,12 @@ export function mapOfficialSaavnSong(song: OfficialSaavnSong): Track | null {
   };
 }
 
-export async function searchSaavn(query: string, limit = 20): Promise<Track[]> {
+export async function searchSaavn(
+  query: string,
+  limit = 20,
+  options: { reportTransientFailures?: boolean } = {}
+): Promise<Track[]> {
+  let primaryTransientFailure = false;
   try {
     const res = await fetch(
       `${JIOSAAVN_OFFICIAL_API}?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(query)}&n=${limit}`,
@@ -154,6 +159,12 @@ export async function searchSaavn(query: string, limit = 20): Promise<Track[]> {
         cache: "no-store",
       }
     );
+    if (
+      options.reportTransientFailures &&
+      (!res.ok && (res.status === 429 || res.status >= 500))
+    ) {
+      primaryTransientFailure = true;
+    }
     if (res.ok) {
       const json = (await res.json()) as { results?: OfficialSaavnSong[] };
       const results = Array.isArray(json?.results) ? json.results : [];
@@ -162,24 +173,48 @@ export async function searchSaavn(query: string, limit = 20): Promise<Track[]> {
         .filter((t): t is Track => t !== null);
       if (mapped.length > 0) return mapped;
     }
-  } catch {
-    // Fall back to legacy Saavn mirror below
+  } catch (error) {
+    if (
+      options.reportTransientFailures &&
+      (error instanceof TypeError ||
+        (error instanceof Error &&
+          /timeout|temporar|network|fetch failed/i.test(error.message)))
+    ) {
+      primaryTransientFailure = true;
+    }
   }
 
-  const res = await fetch(
-    `${SAAVN_BASE}/search/songs?query=${encodeURIComponent(query)}&limit=${limit}`,
-    {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
+  let res: Response;
+  try {
+    res = await fetch(
+      `${SAAVN_BASE}/search/songs?query=${encodeURIComponent(query)}&limit=${limit}`,
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+  } catch (error) {
+    if (primaryTransientFailure) {
+      throw new Error("Saavn search temporarily unavailable");
     }
-  );
+    throw error;
+  }
   if (!res.ok) {
+    if (primaryTransientFailure) {
+      throw new Error("Saavn search temporarily unavailable");
+    }
     throw new Error(`Saavn search failed (${res.status})`);
   }
   const json = await res.json();
   const results: SaavnSong[] = json?.data?.results ?? [];
-  return results.map(mapSaavnSong).filter((t): t is Track => t !== null);
+  const tracks = results
+    .map(mapSaavnSong)
+    .filter((t): t is Track => t !== null);
+  if (primaryTransientFailure && tracks.length === 0) {
+    throw new Error("Saavn search temporarily unavailable");
+  }
+  return tracks;
 }
 
 export async function getSaavnStream(

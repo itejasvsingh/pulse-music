@@ -322,6 +322,65 @@ export async function cacheCloudPlaylistInDexie(
   );
 }
 
+export async function putAccountOwnedCloudPlaylistInDexie(
+  accountUid: string,
+  playlist: { id: string; name: string; createdAt: number },
+  tracks: Array<
+    Omit<PlaylistTrackRecord, "playlistId" | "entryId" | "accountUid">
+  >
+): Promise<number> {
+  const mappingKey = `cloud_playlist:${accountUid}:${playlist.id}`;
+  return db.transaction(
+    "rw",
+    db.playlists,
+    db.playlistTracks,
+    db.syncMeta,
+    async () => {
+      const mapping = await db.syncMeta.get(mappingKey);
+      const mappedId = mapping ? Number(mapping.value) : NaN;
+      const mappedPlaylist =
+        Number.isSafeInteger(mappedId) && mappedId > 0
+          ? await db.playlists.get(mappedId)
+          : undefined;
+      const existing =
+        mappedPlaylist?.accountUid === accountUid &&
+        mappedPlaylist.cloudPlaylistId === playlist.id
+          ? mappedPlaylist
+          : await db.playlists
+              .filter(
+                (record) =>
+                  record.accountUid === accountUid &&
+                  record.cloudPlaylistId === playlist.id
+              )
+              .first();
+      const localId = await db.playlists.put({
+        ...(existing?.id !== undefined ? { id: existing.id } : {}),
+        name: playlist.name,
+        createdAt: playlist.createdAt,
+        accountUid,
+        cloudPlaylistId: playlist.id,
+      });
+
+      await db.playlistTracks.where("playlistId").equals(localId).delete();
+      if (tracks.length > 0) {
+        await db.playlistTracks.bulkAdd(
+          tracks.map((track) => ({
+            ...track,
+            playlistId: localId,
+            accountUid,
+          }))
+        );
+      }
+      await db.syncMeta.put({
+        key: mappingKey,
+        value: String(localId),
+        updatedAt: Date.now(),
+      });
+      return localId;
+    }
+  );
+}
+
 export function toTrack(
   rec: Pick<
     LikedTrackRecord | PlaylistTrackRecord | OfflineDownloadRecord | OfflineMetaRecord,

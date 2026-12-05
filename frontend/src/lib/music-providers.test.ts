@@ -4,6 +4,7 @@ import {
   clearRapidApiSearchCache,
   extractYouTubeUrlId,
   getSaavnStream,
+  searchSaavn,
   searchYouTube,
   searchYouTubeMusicRapidAPI,
 } from "./music-providers.ts";
@@ -15,6 +16,36 @@ function restoreEnv(key: string, prev: string | undefined): void {
     process.env[key] = prev;
   }
 }
+
+test("searchSaavn exposes transient primary rate limits to the migration retry loop", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("jiosaavn.com")) {
+        return new Response(null, { status: 429 });
+      }
+      if (url.includes("saavn.sumit.co")) {
+        return new Response(
+          JSON.stringify({ data: { results: [] } }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected Saavn request: ${url}`);
+    };
+
+    await assert.rejects(
+      () => searchSaavn("rate limited query", 6, { reportTransientFailures: true }),
+      /temporarily unavailable/
+    );
+    assert.equal(requests.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("getSaavnStream rewrites official Saavn media URLs to the AAC CDN", async () => {
   const originalFetch = globalThis.fetch;

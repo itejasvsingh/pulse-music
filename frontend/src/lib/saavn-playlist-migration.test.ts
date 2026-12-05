@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
   findConfidentSaavnMatch,
+  getTargetSaavnPlaylistLabel,
   migratePlaylistsToSaavn,
+  SAAVN_PLAYLIST_TARGET_LABELS,
+  selectTargetSaavnPlaylists,
+  type MigratablePlaylistTrack,
 } from "./saavn-playlist-migration.ts";
 import type { Track } from "./types.ts";
 
@@ -48,30 +53,72 @@ test("Saavn playlist migration is enabled only for the target phone account", ()
   assert.equal(canMigrateSaavnPlaylistsForAccount(null), false);
 });
 
-test("confident Saavn matching requires a clean title, artist, and close duration", () => {
+test("migration selects only the Gym playlist and the two requested Spotify IDs", () => {
+  const playlists = [
+    { id: "gym-local-id", name: "Gym", createdAt: 1, tracks: [] },
+    {
+      id: "spotify_7m28QleWQtDVWWJ0t9QzRJ",
+      name: "Spotify One",
+      createdAt: 2,
+      tracks: [],
+    },
+    {
+      id: "playlist_spotify_3iAkQBNdvmvmXJ5ppEoRYY",
+      name: "Spotify Two",
+      createdAt: 3,
+      tracks: [],
+    },
+    { id: "other", name: "Other playlist", createdAt: 4, tracks: [] },
+    { id: "gym-remix", name: "Gym Remix", createdAt: 5, tracks: [] },
+  ];
+
+  const selected = selectTargetSaavnPlaylists(playlists);
+  assert.deepEqual(
+    selected.map((playlist) => playlist.id),
+    [
+      "gym-local-id",
+      "spotify_7m28QleWQtDVWWJ0t9QzRJ",
+      "playlist_spotify_3iAkQBNdvmvmXJ5ppEoRYY",
+    ]
+  );
+  assert.deepEqual(
+    selected.map(getTargetSaavnPlaylistLabel),
+    SAAVN_PLAYLIST_TARGET_LABELS
+  );
+});
+
+test("confident matching cleans suffixes and requires a clean primary artist and close duration", () => {
   const original = {
-    title: "Kesariya (Official Video)",
-    artist: "Arijit Singh",
+    title: "Enemy (angrier)",
+    artist: "Imagine Dragons feat. JID",
     duration: 268,
   };
-  const match = track(
-    "saavn-1",
-    "saavn",
-    "Kesariya",
-    "Pritam, Arijit Singh",
-    272
-  );
+  const match = track("saavn-1", "saavn", "Enemy", "Imagine Dragons, JID", 272);
 
   assert.equal(findConfidentSaavnMatch(original, [match]), match);
   assert.equal(
+    findConfidentSaavnMatch(
+      { ...original, title: "Enemy (From the Album)" },
+      [match]
+    ),
+    match
+  );
+  assert.equal(
+    findConfidentSaavnMatch(
+      { ...original, title: "Enemy (feat. Guest Artist)" },
+      [match]
+    ),
+    match
+  );
+  assert.equal(
     findConfidentSaavnMatch(original, [
-      track("wrong-title", "saavn", "Kesariya Tera Ishq", "Arijit Singh", 268),
+      track("wrong-title", "saavn", "Enemy Mine", "Imagine Dragons", 268),
     ]),
     null
   );
   assert.equal(
     findConfidentSaavnMatch(original, [
-      track("wrong-artist", "saavn", "Kesariya", "Another Singer", 268),
+      track("wrong-artist", "saavn", "Enemy", "Another Singer", 268),
     ]),
     null
   );
@@ -84,92 +131,248 @@ test("confident Saavn matching requires a clean title, artist, and close duratio
   );
   assert.equal(
     findConfidentSaavnMatch(original, [
-      track("wrong-duration", "saavn", "Kesariya", "Arijit Singh", 290),
+      track("wrong-duration", "saavn", "Enemy", "Imagine Dragons", 290),
     ]),
     null
   );
 });
 
-test("migration preserves order and unmatched tracks without adding duplicate Saavn entries", async () => {
-  const existingSaavn = track("saavn-1", "saavn", "Kesariya", "Arijit Singh", 268);
-  const original = track(
-    "youtube-1",
-    "youtube",
-    "Kesariya (Official Video)",
-    "Arijit Singh",
-    269
+test("migration replaces matches across all three playlists and preserves unmatched tracks and order", async () => {
+  const saavnAlpha = track(
+    "saavn-alpha",
+    "saavn",
+    "Alpha Song",
+    "Artist Alpha",
+    200
   );
-  const unmatched = track(
-    "youtube-2",
+  const saavnBeta = track(
+    "saavn-beta",
+    "saavn",
+    "Beta Song",
+    "Artist Beta",
+    240
+  );
+  const saavnGamma = track(
+    "saavn-gamma",
+    "saavn",
+    "Gamma Song",
+    "Artist Gamma",
+    180
+  );
+  const unmatched: MigratablePlaylistTrack = track(
+    "youtube-unmatched",
     "youtube",
-    "Different Song",
+    "Unmatched Song",
     "Unknown Artist",
     220
   );
-  let searchCalls = 0;
-  let delayCalls = 0;
-
+  const gymTrack: MigratablePlaylistTrack = {
+    ...track(
+      "youtube-alpha",
+      "youtube",
+      "Alpha Song (angrier)",
+      "Artist Alpha",
+      201
+    ),
+    addedAt: 10,
+    order: 0,
+  };
+  const betaTrack: MigratablePlaylistTrack = {
+    ...track(
+      "youtube-beta",
+      "youtube",
+      "Beta Song (From Movie)",
+      "Artist Beta, Guest",
+      241
+    ),
+    addedAt: 20,
+    order: 0,
+  };
+  const gammaTrack: MigratablePlaylistTrack = {
+    ...track(
+      "youtube-gamma",
+      "youtube",
+      "Gamma Song (Official Video)",
+      "Artist Gamma feat. Guest",
+      181
+    ),
+    addedAt: 30,
+    order: 0,
+  };
+  const targets = selectTargetSaavnPlaylists([
+    {
+      id: "gym-id",
+      name: "Gym",
+      createdAt: 1,
+      tracks: [gymTrack, unmatched],
+    },
+    {
+      id: "spotify_7m28QleWQtDVWWJ0t9QzRJ",
+      name: "Spotify One",
+      createdAt: 2,
+      tracks: [betaTrack],
+    },
+    {
+      id: "spotify_3iAkQBNdvmvmXJ5ppEoRYY",
+      name: "Spotify Two",
+      createdAt: 3,
+      tracks: [gammaTrack],
+    },
+    {
+      id: "not-targeted",
+      name: "Other playlist",
+      createdAt: 4,
+      tracks: [gymTrack],
+    },
+  ]);
+  const queries: string[] = [];
+  const delays: number[] = [];
   const result = await migratePlaylistsToSaavn(
-    [
-      {
-        id: "playlist-1",
-        name: "Mix",
-        createdAt: 1,
-        tracks: [original, unmatched],
-      },
-      {
-        id: "playlist-2",
-        name: "Already has match",
-        createdAt: 2,
-        tracks: [existingSaavn, original],
-      },
-    ],
+    targets,
     async (query) => {
-      searchCalls += 1;
-      if (query === "kesariya arijit singh") return [existingSaavn];
+      queries.push(query);
+      if (query === "alpha song angrier artist alpha") return [];
+      if (query === "alpha song artist alpha") return [saavnAlpha];
+      if (query === "beta song from movie artist beta") return [];
+      if (query === "beta song artist beta") return [saavnBeta];
+      if (query === "gamma song artist gamma") return [saavnGamma];
       return [];
     },
-    { delay: async () => void (delayCalls += 1) }
-  );
-
-  assert.equal(searchCalls, 2);
-  assert.equal(delayCalls, 1);
-  assert.deepEqual(result[0].tracks.map((item) => item.id), [
-    "saavn-1",
-    "youtube-2",
-  ]);
-  assert.equal(result[0].tracks[0].source, "saavn");
-  assert.equal(result[0].tracks[1], unmatched);
-  assert.equal(result[0].replacements[0].oldTrackId, "youtube-1");
-  assert.deepEqual(result[1].tracks.map((item) => item.id), [
-    "saavn-1",
-    "youtube-1",
-  ]);
-  assert.equal(result[1].replacements.length, 0);
-});
-
-test("migration throttles unique Saavn searches and reports progress", async () => {
-  const items = [
-    track("youtube-1", "youtube", "Song One", "Artist One", 180),
-    track("youtube-2", "youtube", "Song Two", "Artist Two", 190),
-  ];
-  const delays: number[] = [];
-  const progress: Array<{ searched: number; total: number }> = [];
-  const result = await migratePlaylistsToSaavn(
-    [{ id: "playlist-1", name: "Mix", createdAt: 1, tracks: items }],
-    async () => [],
     {
       delay: async (milliseconds) => {
         delays.push(milliseconds);
       },
-      onProgress: (next) => progress.push(next),
     }
   );
 
-  assert.deepEqual(delays, [350]);
-  assert.deepEqual(progress, [
-    { searched: 1, total: 2 },
-    { searched: 2, total: 2 },
-  ]);
-  assert.deepEqual(result[0].tracks, items);
+  assert.equal(queries.length, 5);
+  assert.deepEqual(delays, [350, 350, 350, 350]);
+  assert.deepEqual(
+    result.map((playlist) => playlist.replacements.length),
+    [1, 1, 1]
+  );
+  assert.deepEqual(
+    result[0].tracks.map((item) => item.id),
+    ["saavn-alpha", "youtube-unmatched"]
+  );
+  assert.equal(result[0].tracks[0].source, "saavn");
+  assert.equal(result[0].tracks[0].addedAt, 10);
+  assert.equal(result[0].tracks[0].order, 0);
+  assert.equal(result[0].tracks[1], unmatched);
+  assert.deepEqual(
+    result.slice(1).map((playlist) => playlist.tracks[0].source),
+    ["saavn", "saavn"]
+  );
+});
+
+test("migration retries transient rate limits with exponential backoff", async () => {
+  const original = track(
+    "youtube-1",
+    "youtube",
+    "Retry Song",
+    "Retry Artist",
+    210
+  );
+  const match = track(
+    "saavn-retry",
+    "saavn",
+    "Retry Song",
+    "Retry Artist",
+    211
+  );
+  const delays: number[] = [];
+  let attempts = 0;
+  const [result] = await migratePlaylistsToSaavn(
+    [{ id: "gym", name: "Gym", createdAt: 1, tracks: [original] }],
+    async () => {
+      attempts += 1;
+      if (attempts < 3) throw new Error("Saavn search failed (429)");
+      return [match];
+    },
+    {
+      delay: async () => {
+        return;
+      },
+      retryDelay: async (milliseconds) => {
+        delays.push(milliseconds);
+      },
+    }
+  );
+
+  assert.equal(attempts, 3);
+  assert.deepEqual(delays, [500, 1000]);
+  assert.equal(result.tracks[0].id, "saavn-retry");
+});
+
+test("latest cloud playlist additions and order are retained when applying replacements", () => {
+  const original = {
+    ...track("youtube-old", "youtube", "Old Song", "Old Artist", 200),
+    addedAt: 10,
+    order: 0,
+  };
+  const replacement = {
+    ...track("saavn-new", "saavn", "Old Song", "Old Artist", 201),
+    addedAt: 10,
+    order: 0,
+  };
+  const migrated = {
+    id: "gym",
+    name: "Gym",
+    createdAt: 1,
+    tracks: [replacement],
+    replacements: [{ oldTrackId: original.id, track: replacement }],
+  };
+  const latestUnmatched = {
+    ...track("youtube-latest", "youtube", "Latest Song", "Latest Artist", 180),
+    addedAt: 20,
+    order: 0,
+  };
+  const latestOriginal = { ...original, addedAt: 99, order: 1 };
+  const latestPlaylist = {
+    id: "gym",
+    name: "Gym",
+    createdAt: 1,
+    tracks: [latestUnmatched, latestOriginal],
+  };
+
+  const result = applySaavnReplacementsToLatestPlaylist(
+    latestPlaylist,
+    migrated
+  );
+  assert.deepEqual(
+    result.tracks.map((item) => item.id),
+    ["youtube-latest", "saavn-new"]
+  );
+  assert.deepEqual(
+    result.tracks.map((item) => item.order),
+    [0, 1]
+  );
+  assert.equal(result.tracks[1].addedAt, 99);
+  assert.equal(result.replacements.length, 1);
+});
+
+test("failed Saavn lookups are reported and leave the original track intact", async () => {
+  const original = track(
+    "youtube-1",
+    "youtube",
+    "Unavailable Song",
+    "Unavailable Artist",
+    180
+  );
+  const failures: string[] = [];
+  const [result] = await migratePlaylistsToSaavn(
+    [{ id: "gym", name: "Gym", createdAt: 1, tracks: [original] }],
+    async () => {
+      throw new Error("Saavn search failed (503)");
+    },
+    {
+      delay: async () => {},
+      retryDelay: async () => {},
+      onSearchError: (query) => failures.push(query),
+    }
+  );
+
+  assert.deepEqual(failures, ["unavailable song unavailable artist"]);
+  assert.equal(result.tracks[0], original);
+  assert.equal(result.replacements.length, 0);
 });

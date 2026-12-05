@@ -3,6 +3,7 @@ import {
   TARGET_SEED_PHONE_DIGITS,
 } from "./account-seed.ts";
 import { normalizeTrackText } from "./matcher.ts";
+import { DEFAULT_SPOTIFY_PLAYLIST_IDS } from "./spotify-public.ts";
 import type { Track } from "./types";
 
 export interface MigratablePlaylistTrack extends Track {
@@ -36,6 +37,17 @@ type SaavnSearch = (query: string, limit: number) => Promise<Track[]>;
 type Delay = (milliseconds: number) => Promise<void>;
 
 const SEARCH_DELAY_MS = 350;
+const RETRY_BASE_DELAY_MS = 500;
+const MAX_SEARCH_RETRIES = 3;
+export const SAAVN_PLAYLIST_TARGET_LABELS = [
+  "Gym",
+  ...DEFAULT_SPOTIFY_PLAYLIST_IDS.map((id) => `Spotify ${id}`),
+];
+const TARGET_GYM_PLAYLIST_NAMES = new Set([
+  "gym",
+  "gym mix",
+  "gym playlist",
+]);
 const GENERIC_ARTISTS = new Set([
   "unknown",
   "unknown artist",
@@ -47,25 +59,123 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function normalizePlaylistName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function getSpotifyPlaylistId(cloudPlaylistId: string): string {
+  return cloudPlaylistId
+    .toLowerCase()
+    .replace(/^playlist_/, "")
+    .replace(/^spotify[_:]/, "");
+}
+
+export function selectTargetSaavnPlaylists<
+  T extends MigratablePlaylistTrack,
+>(playlists: Array<MigratablePlaylist<T>>): Array<MigratablePlaylist<T>> {
+  return playlists.filter((playlist) => getTargetSaavnPlaylistLabel(playlist) !== null);
+}
+
+export function getTargetSaavnPlaylistLabel(
+  playlist: Pick<MigratablePlaylist<Track>, "id" | "name">
+): string | null {
+  if (TARGET_GYM_PLAYLIST_NAMES.has(normalizePlaylistName(playlist.name))) {
+    return "Gym";
+  }
+  const spotifyId = getSpotifyPlaylistId(playlist.id);
+  const canonicalSpotifyId = DEFAULT_SPOTIFY_PLAYLIST_IDS.find(
+    (id) => id.toLowerCase() === spotifyId
+  );
+  return canonicalSpotifyId ? `Spotify ${canonicalSpotifyId}` : null;
+}
+
+function stripParentheticalSuffixes(title: string): string {
+  let baseTitle = title.trim();
+  while (baseTitle) {
+    const stripped = baseTitle
+      .replace(/\s*(?:\([^()]*\)|\[[^[\]]*\])\s*$/, "")
+      .trim();
+    if (stripped === baseTitle) break;
+    baseTitle = stripped;
+  }
+  return baseTitle;
+}
+
+function getTitleVariants(title: string): string[] {
+  return [
+    ...new Set(
+      [title, stripParentheticalSuffixes(title)]
+        .map(normalizeTrackText)
+        .filter(Boolean)
+    ),
+  ];
+}
+
+function getPrimaryArtist(artist: string): string {
+  const beforeFeature = artist.split(/\b(?:feat\.?|ft\.?|featuring)\b/i)[0];
+  return beforeFeature
+    .split(/\s*(?:,|;|&|\band\b)\s*/i)[0]
+    .trim();
+}
+
+function getSaavnSearchQueries(
+  track: Pick<Track, "title" | "artist">
+): string[] {
+  const artist = normalizeTrackText(getPrimaryArtist(track.artist));
+  if (!artist || GENERIC_ARTISTS.has(artist)) return [];
+  return getTitleVariants(track.title)
+    .map((title) => [title, artist].filter(Boolean).join(" "))
+    .filter(Boolean);
+}
+
 function hasCleanArtistMatch(candidateArtist: string, targetArtist: string): boolean {
   const normalizedCandidate = normalizeTrackText(candidateArtist);
-  const normalizedTarget = normalizeTrackText(targetArtist);
+  const normalizedTarget = normalizeTrackText(getPrimaryArtist(targetArtist));
   if (GENERIC_ARTISTS.has(normalizedTarget)) return false;
   const candidateTokens = normalizedCandidate.split(" ").filter(Boolean);
   const targetTokens = normalizedTarget.split(" ").filter(Boolean);
 
   if (candidateTokens.length === 0 || targetTokens.length === 0) return false;
-  if (normalizedCandidate.length === 0) return false;
-  if (candidateTokens.length === 1 || targetTokens.length === 1) {
-    return candidateTokens.length === targetTokens.length &&
-      candidateTokens[0] === targetTokens[0];
-  }
-
   const candidateSet = new Set(candidateTokens);
-  const targetSet = new Set(targetTokens);
-  const smaller = candidateSet.size <= targetSet.size ? candidateSet : targetSet;
-  const larger = candidateSet.size <= targetSet.size ? targetSet : candidateSet;
-  return [...smaller].every((token) => larger.has(token));
+  return targetTokens.every((token) => candidateSet.has(token));
+}
+
+function getHttpStatus(error: unknown): number | undefined {
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const status = error.status;
+    if (typeof status === "number") return status;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const statusMatch = message.match(/\b(?:HTTP\s*)?(\d{3})\b/i);
+  return statusMatch?.[1] ? Number(statusMatch[1]) : undefined;
+}
+
+function isTransientSaavnSearchError(error: unknown): boolean {
+  const status = getHttpStatus(error);
+  if (status !== undefined) return status === 429 || status >= 500;
+  const message = error instanceof Error ? error.message : String(error);
+  return /rate.?limit|too many requests|timeout|temporar|network|fetch failed/i.test(
+    message
+  );
+}
+
+async function searchWithRetry(
+  search: SaavnSearch,
+  query: string,
+  retryDelay: Delay
+): Promise<Track[]> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await search(query, 6);
+    } catch (error) {
+      if (attempt >= MAX_SEARCH_RETRIES || !isTransientSaavnSearchError(error)) {
+        throw error;
+      }
+      await retryDelay(
+        Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, 4000)
+      );
+    }
+  }
 }
 
 export function canMigrateSaavnPlaylistsForAccount(
@@ -79,14 +189,14 @@ export function findConfidentSaavnMatch(
   original: Pick<Track, "title" | "artist" | "duration">,
   candidates: Track[]
 ): Track | null {
-  const targetTitle = normalizeTrackText(original.title);
-  if (!targetTitle) return null;
+  const targetTitles = new Set(getTitleVariants(original.title));
+  if (targetTitles.size === 0) return null;
 
   const matches = candidates.filter((candidate) => {
     if (
       candidate.source !== "saavn" ||
       !candidate.id ||
-      normalizeTrackText(candidate.title) !== targetTitle ||
+      !targetTitles.has(normalizeTrackText(candidate.title)) ||
       !hasCleanArtistMatch(candidate.artist, original.artist)
     ) {
       return false;
@@ -112,6 +222,36 @@ export function findConfidentSaavnMatch(
   });
 }
 
+export function applySaavnReplacementsToLatestPlaylist<
+  T extends MigratablePlaylistTrack,
+>(
+  latestPlaylist: MigratablePlaylist<T>,
+  migratedPlaylist: MigratedPlaylist<T>
+): MigratedPlaylist<T> {
+  const replacementsById = new Map<string, T>();
+  for (const replacement of migratedPlaylist.replacements) {
+    replacementsById.set(replacement.oldTrackId, replacement.track);
+  }
+  const replacements: PlaylistTrackReplacement<T>[] = [];
+  const tracks = latestPlaylist.tracks.map((latestTrack, order) => {
+    const replacement = replacementsById.get(latestTrack.id);
+    if (!replacement || latestTrack.source === "saavn") {
+      return { ...latestTrack, order };
+    }
+
+    const track = {
+      ...latestTrack,
+      ...replacement,
+      addedAt: latestTrack.addedAt,
+      order,
+    };
+    replacements.push({ oldTrackId: latestTrack.id, track });
+    return track;
+  });
+
+  return { ...latestPlaylist, tracks, replacements };
+}
+
 export async function migratePlaylistsToSaavn<
   T extends MigratablePlaylistTrack,
 >(
@@ -119,21 +259,20 @@ export async function migratePlaylistsToSaavn<
   search: SaavnSearch,
   options: {
     delay?: Delay;
+    retryDelay?: Delay;
     onProgress?: (progress: SaavnMigrationProgress) => void;
+    onSearchError?: (query: string, error: unknown) => void;
   } = {}
 ): Promise<MigratedPlaylist<T>[]> {
   const searchDelay = options.delay ?? delay;
+  const retryDelay = options.retryDelay ?? delay;
   const searchQueries = new Set<string>();
   for (const playlist of playlists) {
     for (const track of playlist.tracks) {
       if (track.source === "saavn") continue;
-      const query = [
-        normalizeTrackText(track.title),
-        normalizeTrackText(track.artist),
-      ]
-        .filter(Boolean)
-        .join(" ");
-      if (query) searchQueries.add(query);
+      for (const query of getSaavnSearchQueries(track)) {
+        searchQueries.add(query);
+      }
     }
   }
 
@@ -141,7 +280,16 @@ export async function migratePlaylistsToSaavn<
   const candidatesByQuery = new Map<string, Track[]>();
   for (const [index, query] of uniqueQueries.entries()) {
     if (index > 0) await searchDelay(SEARCH_DELAY_MS);
-    candidatesByQuery.set(query, await search(query, 6));
+    try {
+      candidatesByQuery.set(
+        query,
+        await searchWithRetry(search, query, retryDelay)
+      );
+    } catch (error) {
+      if (!options.onSearchError) throw error;
+      candidatesByQuery.set(query, []);
+      options.onSearchError?.(query, error);
+    }
     options.onProgress?.({ searched: index + 1, total: uniqueQueries.length });
   }
 
@@ -154,20 +302,23 @@ export async function migratePlaylistsToSaavn<
     const replacements: PlaylistTrackReplacement<T>[] = [];
     const tracks = playlist.tracks.map((original) => {
       if (original.source === "saavn") return original;
-      const query = [
-        normalizeTrackText(original.title),
-        normalizeTrackText(original.artist),
-      ]
-        .filter(Boolean)
-        .join(" ");
+      const candidates = getSaavnSearchQueries(original).flatMap(
+        (query) => candidatesByQuery.get(query) ?? []
+      );
       const match = findConfidentSaavnMatch(
         original,
-        candidatesByQuery.get(query) ?? []
+        candidates
       );
       if (!match || claimedIds.has(match.id)) return original;
 
       claimedIds.add(match.id);
-      const replacement = { ...original, ...match };
+      const replacement = {
+        ...original,
+        ...match,
+        album: match.album || original.album,
+        image: match.image || original.image,
+        duration: match.duration || original.duration,
+      };
       replacements.push({ oldTrackId: original.id, track: replacement });
       return replacement;
     });
