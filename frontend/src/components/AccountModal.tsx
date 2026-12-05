@@ -12,9 +12,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
+  extractPhoneFromSyntheticEmail,
   friendlyAuthError,
+  getUserProfile,
   isFirebaseConfigured,
   linkAccountCredentials,
+  linkEmailToCurrentUser,
   resetPasswordEmail,
   signInPinAccount,
   signOutUser,
@@ -75,10 +78,27 @@ export function AccountModal({
   const [newPassword, setNewPassword] = useState("");
   const [linkedEmailOverride, setLinkedEmailOverride] = useState<string | null>(null);
   const [linkedPhoneOverride, setLinkedPhoneOverride] = useState<string | null>(null);
+  const [profileEmail, setProfileEmail] = useState<string | null>(null);
+  const [profilePhone, setProfilePhone] = useState<string | null>(null);
+  const [attachEmail, setAttachEmail] = useState("");
+  const [attachEmailSecret, setAttachEmailSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open || !user?.uid) return;
+    let cancelled = false;
+    getUserProfile(user.uid).then((profile) => {
+      if (cancelled || !profile) return;
+      if (profile.email) setProfileEmail(profile.email);
+      if (profile.phoneNumber) setProfilePhone(profile.phoneNumber);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, user?.uid]);
 
   useEffect(() => {
     if (!open) return;
@@ -90,6 +110,44 @@ export function AccountModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const syntheticPhone = extractPhoneFromSyntheticEmail(user?.email);
+  const displayEmail =
+    linkedEmailOverride ||
+    (syntheticPhone ? null : user?.email) ||
+    profileEmail ||
+    null;
+  const displayPhone =
+    linkedPhoneOverride ||
+    user?.phoneNumber ||
+    profilePhone ||
+    syntheticPhone ||
+    null;
+
+  const handleLinkEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy || !attachEmail.trim() || !attachEmailSecret.trim()) return;
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      const res = await linkEmailToCurrentUser(attachEmail, attachEmailSecret);
+      setLinkedEmailOverride(res.email);
+      setProfileEmail(res.email);
+      if (res.phoneNumber) {
+        setLinkedPhoneOverride(res.phoneNumber);
+        setProfilePhone(res.phoneNumber);
+      }
+      setAttachEmail("");
+      setAttachEmailSecret("");
+      setInfo("Email address linked to your account.");
+    } catch (err) {
+      console.error("[AccountModal] Link email error:", err);
+      setError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const isSigninValid =
     Boolean(identifier.trim()) &&
@@ -258,20 +316,71 @@ export function AccountModal({
             <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 p-3.5 space-y-1">
               <p className="text-xs text-zinc-500">Signed in as</p>
               <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {linkedEmailOverride || user.email || linkedPhoneOverride || user.phoneNumber || "Pulse account"}
+                {displayEmail || displayPhone || "Pulse account"}
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-500 pt-0.5">
-                <span>
-                  Email: {linkedEmailOverride || user.email || "Not linked"}
-                </span>
-                <span>
-                  Mobile: {linkedPhoneOverride || user.phoneNumber || "Not linked"}
-                </span>
+                <span>Email: {displayEmail || "Not linked"}</span>
+                <span>Mobile: {displayPhone || "Not linked"}</span>
               </div>
               <p className="text-xs text-emerald-700 dark:text-emerald-400 pt-0.5">
                 Likes, playlists, and downloads manifest sync automatically.
               </p>
             </div>
+
+            {!displayEmail && (
+              <form
+                onSubmit={handleLinkEmail}
+                className="rounded-2xl border border-cyan-200/80 dark:border-cyan-900/60 bg-cyan-50/40 dark:bg-cyan-950/20 p-3.5 space-y-2.5"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Link Email Address
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Attach an email to this mobile account so both stay under one library.
+                  </p>
+                </div>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={attachEmail}
+                  onChange={(e) => setAttachEmail(e.target.value)}
+                  placeholder="Email address"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-base sm:text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-cyan-500/60"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={4}
+                  autoComplete="new-password"
+                  value={attachEmailSecret}
+                  onChange={(e) => setAttachEmailSecret(e.target.value)}
+                  placeholder="Your PIN (4–6 digits) or password"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-base sm:text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-cyan-500/60"
+                />
+                {error && (
+                  <p className="rounded-xl bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                    {error}
+                  </p>
+                )}
+                {info && (
+                  <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                    {info}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={
+                    busy || !attachEmail.trim() || attachEmailSecret.trim().length < 4
+                  }
+                  className="pulse-accent-btn flex w-full items-center justify-center gap-2 rounded-xl py-2 text-xs font-semibold transition disabled:opacity-40"
+                >
+                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Link Email
+                </button>
+              </form>
+            )}
 
             <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 overflow-hidden">
               <button
@@ -290,7 +399,7 @@ export function AccountModal({
                   onSubmit={handleUpdateAccountSecurity}
                   className="border-t border-zinc-200 dark:border-zinc-700 p-3.5 space-y-2.5 bg-white dark:bg-zinc-900"
                 >
-                  {!(linkedEmailOverride || user.email) && (
+                  {!displayEmail && (
                     <input
                       type="email"
                       autoComplete="email"
@@ -301,7 +410,7 @@ export function AccountModal({
                     />
                   )}
 
-                  {!(linkedPhoneOverride || user.phoneNumber) && (
+                  {!displayPhone && (
                     <input
                       type="tel"
                       autoComplete="tel"

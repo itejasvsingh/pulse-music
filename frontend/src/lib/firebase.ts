@@ -1,7 +1,9 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
+  linkWithCredential,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -15,6 +17,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   initializeFirestore,
   onSnapshot,
@@ -101,6 +104,61 @@ export async function resetPasswordEmail(email: string): Promise<void> {
   await sendPasswordResetEmail(fb.auth, email);
 }
 
+export function extractPhoneFromSyntheticEmail(
+  email: string | null | undefined
+): string | null {
+  if (!email) return null;
+  const match = /^phone_(\d+)@phone\.pulse\.app$/i.exec(email.trim());
+  return match ? match[1] : null;
+}
+
+export function formatUserIdentifier(
+  user: Pick<User, "email" | "phoneNumber"> | null,
+  profile?: { email?: string | null; phoneNumber?: string | null } | null
+): string {
+  if (!user) return "Pulse account";
+  const syntheticPhone = extractPhoneFromSyntheticEmail(user.email);
+  const realEmail = (syntheticPhone ? null : user.email) || profile?.email || null;
+  const realPhone =
+    user.phoneNumber || profile?.phoneNumber || syntheticPhone || null;
+  return realEmail || realPhone || "Pulse account";
+}
+
+async function upsertUserProfile(
+  uid: string,
+  fields: { email?: string | null; phoneNumber?: string | null }
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const payload: Record<string, string | number> = {
+    updatedAt: Date.now(),
+  };
+  if (fields.email) payload.email = fields.email;
+  if (fields.phoneNumber) payload.phoneNumber = fields.phoneNumber;
+  await setDoc(doc(fb.firestore, "users", uid), payload, { merge: true });
+}
+
+export async function getUserProfile(
+  uid: string
+): Promise<{ email?: string | null; phoneNumber?: string | null } | null> {
+  const fb = ensureFirebase();
+  if (!fb) return null;
+  try {
+    const snap = await getDoc(doc(fb.firestore, "users", uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() as {
+      email?: string | null;
+      phoneNumber?: string | null;
+    };
+    return {
+      email: data.email ?? null,
+      phoneNumber: data.phoneNumber ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function toFirebaseAuthEmail(identifier: string): string {
   const trimmed = identifier.trim();
   if (trimmed.includes("@")) return trimmed.toLowerCase();
@@ -130,6 +188,10 @@ export async function signInPhonePin(
     toFirebaseAuthEmail(phoneNumber),
     toFirebaseAuthPassword(pin)
   );
+  const digits = phoneNumber.trim().replace(/\D/g, "");
+  if (digits) {
+    void upsertUserProfile(cred.user.uid, { phoneNumber: digits }).catch(() => {});
+  }
   return cred.user;
 }
 
@@ -144,6 +206,10 @@ export async function signUpPhonePin(
     toFirebaseAuthEmail(phoneNumber),
     toFirebaseAuthPassword(pin)
   );
+  const digits = phoneNumber.trim().replace(/\D/g, "");
+  if (digits) {
+    await upsertUserProfile(cred.user.uid, { phoneNumber: digits }).catch(() => {});
+  }
   return cred.user;
 }
 
@@ -156,14 +222,19 @@ export async function signUpPinAccount(params: {
   const fb = ensureFirebase();
   if (!fb) throw new Error("Firebase is not configured");
 
-  const primaryIdentifier =
-    params.email?.trim() || params.phoneNumber?.trim() || "";
+  const trimmedEmail = params.email?.trim().toLowerCase() || "";
+  const phoneDigits = params.phoneNumber?.trim().replace(/\D/g, "") || "";
+  const primaryIdentifier = trimmedEmail || params.phoneNumber?.trim() || "";
   const rawSecret = params.pin?.trim() || params.password || "";
   const cred = await createUserWithEmailAndPassword(
     fb.auth,
     toFirebaseAuthEmail(primaryIdentifier),
     toFirebaseAuthPassword(rawSecret)
   );
+  await upsertUserProfile(cred.user.uid, {
+    ...(trimmedEmail ? { email: trimmedEmail } : {}),
+    ...(phoneDigits ? { phoneNumber: phoneDigits } : {}),
+  }).catch(() => {});
   return cred.user;
 }
 
@@ -180,9 +251,10 @@ export async function signInPinAccount(params: {
   const email = toFirebaseAuthEmail(params.identifier);
   const password = toFirebaseAuthPassword(rawSecret);
 
+  let user: User;
   try {
     const cred = await signInWithEmailAndPassword(fb.auth, email, password);
-    return cred.user;
+    user = cred.user;
   } catch (err) {
     // Fallback for legacy Firebase Email+Password accounts if rawSecret wasn't padded
     if (
@@ -191,10 +263,74 @@ export async function signInPinAccount(params: {
       rawSecret.length >= 6
     ) {
       const cred = await signInWithEmailAndPassword(fb.auth, email, rawSecret);
-      return cred.user;
+      user = cred.user;
+    } else {
+      throw err;
     }
-    throw err;
   }
+
+  const syntheticPhone = extractPhoneFromSyntheticEmail(user.email);
+  const phoneDigits =
+    !params.identifier.includes("@")
+      ? params.identifier.trim().replace(/\D/g, "")
+      : syntheticPhone || "";
+  if (phoneDigits) {
+    void upsertUserProfile(user.uid, { phoneNumber: phoneDigits }).catch(() => {});
+  } else if (user.email && !syntheticPhone) {
+    void upsertUserProfile(user.uid, { email: user.email.toLowerCase() }).catch(
+      () => {}
+    );
+  }
+  return user;
+}
+
+export async function linkEmailToCurrentUser(
+  email: string,
+  password: string
+): Promise<{ uid: string; email: string; phoneNumber: string | null }> {
+  const fb = ensureFirebase();
+  if (!fb || !fb.auth.currentUser) {
+    throw new Error("Please sign in first.");
+  }
+  const user = fb.auth.currentUser;
+  const trimmedEmail = email.trim().toLowerCase();
+  if (!trimmedEmail || !trimmedEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.");
+  }
+  const normalizedSecret = toFirebaseAuthPassword(password);
+  const existingSyntheticPhone = extractPhoneFromSyntheticEmail(user.email);
+
+  try {
+    await linkWithCredential(
+      user,
+      EmailAuthProvider.credential(trimmedEmail, normalizedSecret)
+    );
+  } catch (err) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code: unknown }).code)
+        : "";
+    if (code === "auth/provider-already-linked") {
+      await updateEmail(user, trimmedEmail);
+      if (password.trim()) {
+        await updatePassword(user, normalizedSecret);
+      }
+    } else {
+      throw err;
+    }
+  }
+
+  await upsertUserProfile(user.uid, {
+    email: trimmedEmail,
+    ...(existingSyntheticPhone ? { phoneNumber: existingSyntheticPhone } : {}),
+  });
+  await user.reload();
+
+  return {
+    uid: user.uid,
+    email: user.email || trimmedEmail,
+    phoneNumber: user.phoneNumber || existingSyntheticPhone,
+  };
 }
 
 export async function linkAccountCredentials(params: {
@@ -214,20 +350,28 @@ export async function linkAccountCredentials(params: {
     throw new Error("Please sign in first.");
   }
   const user = fb.auth.currentUser;
-  const nextEmail = params.email?.trim();
+  const nextEmail = params.email?.trim().toLowerCase();
+  const nextPhone = params.phoneNumber?.trim().replace(/\D/g, "");
   const nextSecret = params.pin?.trim() || params.password;
 
   if (nextEmail) {
-    await updateEmail(user, nextEmail.toLowerCase());
+    await updateEmail(user, nextEmail);
   }
   if (nextSecret) {
     await updatePassword(user, toFirebaseAuthPassword(nextSecret));
   }
+  if (nextEmail || nextPhone) {
+    await upsertUserProfile(user.uid, {
+      ...(nextEmail ? { email: nextEmail } : {}),
+      ...(nextPhone ? { phoneNumber: nextPhone } : {}),
+    });
+  }
   await user.reload();
+  const syntheticPhone = extractPhoneFromSyntheticEmail(user.email);
   return {
     uid: user.uid,
-    email: user.email,
-    phoneNumber: user.phoneNumber,
+    email: syntheticPhone ? null : user.email,
+    phoneNumber: user.phoneNumber || nextPhone || syntheticPhone,
     hasPin: Boolean(params.pin),
     hasPassword: Boolean(params.password),
   };
@@ -249,11 +393,13 @@ export function friendlyAuthError(err: unknown): string {
     case "auth/operation-not-allowed":
       return "Email/Password sign-in is disabled in Firebase Console.";
     case "auth/email-already-in-use":
-      return "An account with this email or mobile number already exists. Try signing in.";
+      return "This email is already linked to another account. Sign in with that email or use a different address.";
     case "auth/unauthorized-domain":
       return "This domain is not authorized in Firebase Auth settings.";
     case "auth/weak-password":
       return "Password/PIN is too weak (use at least 6 characters).";
+    case "auth/requires-recent-login":
+      return "For security, please sign out and sign back in, then try linking your email again.";
     case "auth/wrong-password":
     case "auth/invalid-credential":
       return "Incorrect email/mobile or PIN/password.";
