@@ -422,3 +422,42 @@ export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
     return [];
   }
 }
+
+export interface ImportedPlaylistItem {
+  id?: string;
+  title: string;
+  artist: string;
+  duration: number;
+  image?: string;
+}
+
+export async function getYouTubePlaylistMetadata(
+  playlistId: string
+): Promise<{ name: string; tracks: ImportedPlaylistItem[] }> {
+  const data = await fetchPipedSearchFallback<{
+    name?: string;
+    relatedStreams?: Array<{
+      url?: string;
+      title?: string;
+      uploaderName?: string;
+      thumbnail?: string;
+      duration?: number;
+    }>;
+  }>(`/playlists/${encodeURIComponent(playlistId)}`);
+
+  const rawItems = data.relatedStreams ?? [];
+  const tracks: ImportedPlaylistItem[] = rawItems
+    .filter((item) => Boolean(item.title))
+    .map((item) => ({
+      id: extractPipedVideoId(item.url) ?? undefined,
+      title: item.title || "Untitled",
+      artist: (item.uploaderName || "YouTube").replace(/\s*-\s*Topic$/i, ""),
+      duration: Number(item.duration) || 0,
+      image: item.thumbnail,
+    }));
+
+  return {
+    name: data.name?.trim() || "Imported YouTube Playlist",
+    tracks,
+  };
+}
