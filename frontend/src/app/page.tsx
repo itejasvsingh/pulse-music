@@ -502,6 +502,7 @@ export default function PulseApp() {
       if (playTapTimeRef.current === null) {
         playTapTimeRef.current = performance.now();
       }
+      setQueueIndex(index);
       setIsLoadingTrack(true);
       setCurrentTime(
         resumeAtSeconds && resumeAtSeconds > 0 ? resumeAtSeconds : 0
@@ -649,6 +650,7 @@ export default function PulseApp() {
   const handlePlayDiscoverList = useCallback(
     (tracks: Track[], index: number, doShuffle = false) => {
       if (tracks.length === 0) return;
+      playTapTimeRef.current = performance.now();
       unlockAudio();
       const ordered = [...tracks];
       let startIdx = index;
@@ -661,7 +663,9 @@ export default function PulseApp() {
         setShuffle(true);
       }
       setQueue(ordered);
-      loadAndPlayIndex(ordered, startIdx);
+      setQueueIndex(startIdx);
+      setIsLoadingTrack(true);
+      void loadAndPlayIndex(ordered, startIdx);
     },
     [loadAndPlayIndex, unlockAudio]
   );
