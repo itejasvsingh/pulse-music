@@ -45,3 +45,52 @@ export interface DeezerAlbum {
   image: string;
   releaseDate?: string;
 }
+
+export interface DiscoverAlbum {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  year?: string;
+  source: "saavn";
+}
+
+export interface DiscoverPlaylist {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  songCount?: number;
+  source: "saavn";
+}
+
+export interface DiscoverArtist {
+  id: string;
+  name: string;
+  image: string;
+  role?: string;
+}
+
+export interface DiscoverCategory {
+  id: string;
+  name: string;
+}
+
+export interface DiscoverHomeFeed {
+  trendingSongs: Track[];
+  trendingAlbums: DiscoverAlbum[];
+  topCharts: DiscoverPlaylist[];
+  trendingArtists: DiscoverArtist[];
+  categories: DiscoverCategory[];
+  stale?: boolean;
+}
+
+export interface DiscoverCollectionDetail {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  year?: string;
+  type: "album" | "playlist";
+  tracks: Track[];
+}

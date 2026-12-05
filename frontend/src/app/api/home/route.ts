@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { getHomeFeed } from "@/lib/deezer";
+import { getDiscoverHomeFeed } from "@/lib/discover";
 
 export async function GET() {
   try {
-    const feed = await getHomeFeed();
+    const feed = await getDiscoverHomeFeed();
     return NextResponse.json(feed);
   } catch (err) {
     const message =

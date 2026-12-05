@@ -1,0 +1,18 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDiscoverAlbum } from "@/lib/discover";
+
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const id = searchParams.get("id")?.trim() ?? "";
+  if (!id) {
+    return NextResponse.json({ error: "Missing album 'id'" }, { status: 400 });
+  }
+  try {
+    const data = await getDiscoverAlbum(id);
+    return NextResponse.json(data);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to load album";
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
+}

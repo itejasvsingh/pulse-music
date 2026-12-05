@@ -4,7 +4,7 @@ import type { Track } from "./types.ts";
 
 const SAAVN_BASE = "https://saavn.sumit.co/api";
 
-function decodeHtml(str: string): string {
+export function decodeHtml(str: string): string {
   return str
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
@@ -28,7 +28,7 @@ interface SaavnArtist {
   name?: string;
 }
 
-interface SaavnSong {
+export interface SaavnSong {
   id?: string;
   name?: string;
   title?: string;
@@ -70,7 +70,7 @@ function pickSaavnDownloadUrl(
   );
 }
 
-function mapSaavnSong(song: SaavnSong): Track | null {
+export function mapSaavnSong(song: SaavnSong): Track | null {
   if (!song.id) return null;
   const primaryArtists = song.artists?.primary
     ?.map((a) => a.name)

@@ -13,7 +13,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
-import { DiscoverTab } from "@/components/DiscoverTab";
+import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
 import { DownloadsTab } from "@/components/DownloadsTab";
 import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
@@ -89,12 +89,18 @@ export default function PulseApp() {
     clearSearch,
   } = useSearch();
 
-  // Home / Deezer state
-  const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
-  const [unavailableDeezerIds, setUnavailableDeezerIds] = useState<Set<string>>(
+  // Discover drill-down navigation stack & Deezer fallback state
+  const [discoverViewStack, setDiscoverViewStack] = useState<
+    DiscoverViewTarget[]
+  >([]);
+  const discoverView =
+    discoverViewStack.length > 0
+      ? discoverViewStack[discoverViewStack.length - 1]
+      : null;
+  const [, setUnavailableDeezerIds] = useState<Set<string>>(
     () => new Set()
   );
-  const [resolvingDeezerId, setResolvingDeezerId] = useState<string | null>(
+  const [, setResolvingDeezerId] = useState<string | null>(
     null
   );
   const deezerMetaByIdRef = useRef<Map<string, DeezerTrack>>(new Map());
@@ -639,35 +645,24 @@ export default function PulseApp() {
     };
   }, []);
 
-  const handlePlayDeezerTrack = useCallback(
-    async (dt: DeezerTrack, list: DeezerTrack[], index: number) => {
-      playTapTimeRef.current = performance.now();
+  const handlePlayDiscoverList = useCallback(
+    (tracks: Track[], index: number, doShuffle = false) => {
+      if (tracks.length === 0) return;
       unlockAudio();
-      const mapped = list.map(deezerToPlaceholder);
-      setQueue(mapped);
-      setQueueIndex(index);
-      setIsLoadingTrack(true);
-      await loadAndPlayIndex(mapped, index);
-    },
-    [deezerToPlaceholder, loadAndPlayIndex, unlockAudio]
-  );
-
-  const handlePlayAllDeezer = useCallback(
-    async (list: DeezerTrack[], doShuffle: boolean) => {
-      if (list.length === 0) return;
-      playTapTimeRef.current = performance.now();
-      unlockAudio();
-      let ordered = list.map(deezerToPlaceholder);
+      const ordered = [...tracks];
+      let startIdx = index;
       if (doShuffle) {
-        ordered = [...ordered].sort(() => Math.random() - 0.5);
+        for (let i = ordered.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+        }
+        startIdx = 0;
+        setShuffle(true);
       }
-      setShuffle(doShuffle);
       setQueue(ordered);
-      setQueueIndex(0);
-      setIsLoadingTrack(true);
-      await loadAndPlayIndex(ordered, 0);
+      loadAndPlayIndex(ordered, startIdx);
     },
-    [deezerToPlaceholder, loadAndPlayIndex, unlockAudio]
+    [loadAndPlayIndex, unlockAudio]
   );
 
   // Play single track (optimistic mini-player + background radio fetch)
@@ -1940,22 +1935,21 @@ export default function PulseApp() {
             searchError={searchError}
             searchResultsCount={searchResults.length}
             searchResultsView={searchResultsView}
-            selectedArtistId={selectedArtistId}
-            onSelectArtist={setSelectedArtistId}
-            unavailableDeezerIds={unavailableDeezerIds}
-            resolvingDeezerId={resolvingDeezerId}
-            onPlayDeezerTrack={handlePlayDeezerTrack}
-            onPrefetchDeezerTrack={(dt) => {
-              if (findOfflineMatchForDeezer(dt)) return;
-              resolveDeezerTrack(dt).catch(() => {});
-            }}
-            onPlayAllDeezer={handlePlayAllDeezer}
+            discoverView={discoverView}
+            onPushDiscoverView={(view) =>
+              setDiscoverViewStack((prev) => [...prev, view])
+            }
+            onPopDiscoverView={() =>
+              setDiscoverViewStack((prev) => prev.slice(0, -1))
+            }
             recentlyPlayed={recentlyPlayed}
             onPlayRecent={(tracks, idx) => playTrackList(tracks, idx)}
             onClearRecent={async () => {
               await db.recentlyPlayed.clear();
               showToast("Cleared recently played");
             }}
+            onPlayAll={handlePlayDiscoverList}
+            onDownloadBatch={handleDownloadBatch}
             currentTrackId={currentTrack?.id}
             isPlaying={isPlaying}
             likedIdSet={likedIdSet}

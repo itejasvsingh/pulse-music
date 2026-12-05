@@ -1,71 +1,95 @@
 "use client";
 
-import { Loader2, Music2, Play, Shuffle, WifiOff } from "lucide-react";
-import { TrackListSkeleton } from "@/components/Skeletons";
+import { Disc3, ListMusic, Music2, Play, Shuffle, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
+import { TrackListSkeleton } from "@/components/Skeletons";
+import { TrackRow } from "@/components/TrackRow";
 import { db } from "@/lib/db";
-import { formatDuration } from "@/lib/format";
-import type { DeezerArtist, DeezerGenre, DeezerTrack, Track } from "@/lib/types";
-
-interface HomeFeedData {
-  globalTop50: DeezerTrack[];
-  indiaChart: DeezerTrack[];
-  genres: DeezerGenre[];
-  trendingArtists: DeezerArtist[];
-  stale?: boolean;
-}
+import type {
+  DiscoverAlbum,
+  DiscoverHomeFeed,
+  DiscoverPlaylist,
+  Track,
+} from "@/lib/types";
 
 interface HomeFeedProps {
   recentlyPlayed: Track[];
   onPlayRecent: (tracks: Track[], index: number) => void;
   onClearRecent: () => void;
-  unavailableIds: Set<string>;
-  resolvingId: string | null;
   onSelectArtist: (artistId: string) => void;
-  onPlayTrack: (track: DeezerTrack, list: DeezerTrack[], index: number) => void;
-  onPrefetchTrack: (track: DeezerTrack) => void;
-  onPlayAll: (tracks: DeezerTrack[], shuffle: boolean) => void;
+  onSelectAlbum: (albumId: string) => void;
+  onSelectPlaylist: (playlistId: string) => void;
+  onPlayAll: (tracks: Track[], index: number, shuffle?: boolean) => void;
+  currentTrackId: string | undefined;
+  isPlaying: boolean;
+  likedIdSet: Set<string>;
+  offlineIdSet: Set<string>;
+  downloadProgress: Record<string, number>;
+  downloadStatus: Record<string, string>;
+  downloadErrors: Record<string, boolean>;
+  onPlayNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
+  onDownload: (track: Track) => void;
+  onCancelDownload: (track: Track) => void;
+  onAddToPlaylist: (track: Track) => void;
 }
 
 export function HomeFeed({
   recentlyPlayed,
   onPlayRecent,
   onClearRecent,
-  unavailableIds,
-  resolvingId,
   onSelectArtist,
-  onPlayTrack,
-  onPrefetchTrack,
+  onSelectAlbum,
+  onSelectPlaylist,
   onPlayAll,
+  currentTrackId,
+  isPlaying,
+  likedIdSet,
+  offlineIdSet,
+  downloadProgress,
+  downloadStatus,
+  downloadErrors,
+  onPlayNext,
+  onAddToQueue,
+  onToggleLike,
+  onDownload,
+  onCancelDownload,
+  onAddToPlaylist,
 }: HomeFeedProps) {
-  const [feed, setFeed] = useState<HomeFeedData | null>(null);
+  const [feed, setFeed] = useState<DiscoverHomeFeed | null>(null);
   const [loading, setLoading] = useState(true);
   const [offlineFallback, setOfflineFallback] = useState(false);
 
-  const [selectedGenreId, setSelectedGenreId] = useState<string | null>(null);
-  const [genreTracks, setGenreTracks] = useState<DeezerTrack[]>([]);
-  const [genreLoading, setGenreLoading] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
+    null
+  );
+  const [categoryTracks, setCategoryTracks] = useState<Track[]>([]);
+  const [categoryAlbums, setCategoryAlbums] = useState<DiscoverAlbum[]>([]);
+  const [categoryPlaylists, setCategoryPlaylists] = useState<
+    DiscoverPlaylist[]
+  >([]);
+  const [categoryLoading, setCategoryLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function load() {
-      // Load cached Home immediately if available
-      const cached = await db.homeCache.get("home").catch(() => undefined);
+      const cached = await db.homeCache.get("home-v2").catch(() => undefined);
       if (!cancelled && cached?.data) {
-        setFeed(cached.data as HomeFeedData);
+        setFeed(cached.data as DiscoverHomeFeed);
         setLoading(false);
       }
 
       try {
         const res = await fetch("/api/home");
         if (!res.ok) throw new Error("Home fetch failed");
-        const data = (await res.json()) as HomeFeedData;
+        const data = (await res.json()) as DiscoverHomeFeed;
         if (cancelled) return;
         setFeed(data);
         setOfflineFallback(Boolean(data.stale));
         await db.homeCache
-          .put({ key: "home", data, updatedAt: Date.now() })
+          .put({ key: "home-v2", data, updatedAt: Date.now() })
           .catch(() => {});
       } catch {
         if (!cancelled && cached?.data) {
@@ -82,22 +106,34 @@ export function HomeFeed({
     };
   }, []);
 
-  const handleSelectGenre = async (genreId: string | null) => {
-    setSelectedGenreId(genreId);
-    if (!genreId) {
-      setGenreTracks([]);
+  const handleSelectCategory = async (categoryId: string | null) => {
+    setSelectedCategoryId(categoryId);
+    if (!categoryId) {
+      setCategoryTracks([]);
+      setCategoryAlbums([]);
+      setCategoryPlaylists([]);
       return;
     }
-    setGenreLoading(true);
+    setCategoryLoading(true);
     try {
-      const res = await fetch(`/api/home/genre?id=${encodeURIComponent(genreId)}`);
+      const res = await fetch(
+        `/api/home/genre?id=${encodeURIComponent(categoryId)}`
+      );
       if (!res.ok) throw new Error("Failed");
-      const data = (await res.json()) as { tracks?: DeezerTrack[] };
-      setGenreTracks(data.tracks ?? []);
+      const data = (await res.json()) as {
+        tracks?: Track[];
+        albums?: DiscoverAlbum[];
+        playlists?: DiscoverPlaylist[];
+      };
+      setCategoryTracks(data.tracks ?? []);
+      setCategoryAlbums(data.albums ?? []);
+      setCategoryPlaylists(data.playlists ?? []);
     } catch {
-      setGenreTracks([]);
+      setCategoryTracks([]);
+      setCategoryAlbums([]);
+      setCategoryPlaylists([]);
     } finally {
-      setGenreLoading(false);
+      setCategoryLoading(false);
     }
   };
 
@@ -105,20 +141,22 @@ export function HomeFeed({
     return (
       <div className="space-y-6 animate-pulse">
         <div className="flex gap-2 overflow-hidden">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-8 w-20 shrink-0 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-8 w-20 shrink-0 rounded-full bg-zinc-100 dark:bg-zinc-800"
+            />
           ))}
         </div>
         <div className="flex gap-3 overflow-hidden">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-28 w-24 shrink-0 rounded-2xl bg-zinc-100 dark:bg-zinc-800" />
+            <div
+              key={i}
+              className="h-36 w-32 shrink-0 rounded-2xl bg-zinc-100 dark:bg-zinc-800"
+            />
           ))}
         </div>
-        <div className="space-y-2">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-14 rounded-2xl bg-zinc-100 dark:bg-zinc-900" />
-          ))}
-        </div>
+        <TrackListSkeleton count={6} />
       </div>
     );
   }
@@ -128,25 +166,24 @@ export function HomeFeed({
       <div className="py-12 text-center space-y-2">
         <WifiOff className="mx-auto h-7 w-7 text-zinc-300 dark:text-zinc-600" />
         <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-          Home unavailable offline
+          Could not load live charts
         </p>
         <p className="text-xs text-zinc-400">
-          Connect once to cache charts, or play from your Downloads tab.
+          Use the search bar above or play your Downloads offline.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7 pb-4">
       {offlineFallback && (
-        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
-          <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          <span>Offline — showing last cached Home charts.</span>
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Showing cached Discover feed.
         </div>
       )}
 
-      {/* Recently Played (local only) */}
+      {/* Recently Played */}
       {recentlyPlayed.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
@@ -156,7 +193,7 @@ export function HomeFeed({
             <button
               type="button"
               onClick={onClearRecent}
-              className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+              className="text-xs font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
             >
               Clear
             </button>
@@ -164,80 +201,82 @@ export function HomeFeed({
           <div className="flex gap-3 overflow-x-auto pb-1">
             {recentlyPlayed.map((t, idx) => (
               <button
-                key={t.id}
+                key={`${t.id}-${idx}`}
                 type="button"
                 onClick={() => onPlayRecent(recentlyPlayed, idx)}
-                className="w-28 shrink-0 space-y-1.5 text-left"
+                className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
               >
-                <div className="aspect-square overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
+                <div className="relative h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
                   {t.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={t.image}
                       alt={t.title}
-                      className="h-full w-full object-cover"
-                      loading="lazy"
+                      className="h-full w-full object-cover transition group-hover:scale-105"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                      <Music2 className="h-5 w-5" />
+                      <Music2 className="h-6 w-6" />
                     </div>
                   )}
                 </div>
                 <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   {t.title}
                 </p>
-                <p className="truncate text-[11px] text-zinc-500">{t.artist}</p>
+                <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {t.artist}
+                </p>
               </button>
             ))}
           </div>
         </section>
       )}
 
-      {/* Genres Chips */}
-      {feed.genres.length > 0 && (
+      {/* Mood & Language Category Pills */}
+      {feed.categories.length > 0 && (
         <div className="flex gap-2 overflow-x-auto pb-1">
           <button
             type="button"
-            onClick={() => handleSelectGenre(null)}
+            onClick={() => handleSelectCategory(null)}
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
-              selectedGenreId === null
+              selectedCategoryId === null
                 ? "pulse-accent-btn"
                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
             }`}
           >
-            All Charts
+            All
           </button>
-          {feed.genres.map((g) => (
+          {feed.categories.map((c) => (
             <button
-              key={g.id}
+              key={c.id}
               type="button"
-              onClick={() => handleSelectGenre(g.id)}
+              onClick={() => handleSelectCategory(c.id)}
               className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                selectedGenreId === g.id
+                selectedCategoryId === c.id
                   ? "pulse-accent-btn"
                   : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
               }`}
             >
-              {g.name}
+              {c.name}
             </button>
           ))}
         </div>
       )}
 
-      {/* Genre Tracks View when a genre chip is selected */}
-      {selectedGenreId ? (
-        <div className="space-y-3">
+      {/* Selected Category View */}
+      {selectedCategoryId ? (
+        <div className="space-y-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {feed.genres.find((g) => g.id === selectedGenreId)?.name || "Genre"}{" "}
-              Top Tracks
+              {feed.categories.find((c) => c.id === selectedCategoryId)?.name ||
+                "Category"}{" "}
+              Hits
             </h2>
-            {genreTracks.length > 0 && (
+            {categoryTracks.length > 0 && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => onPlayAll(genreTracks, false)}
+                  onClick={() => onPlayAll(categoryTracks, 0, false)}
                   className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95"
                 >
                   <Play className="h-3 w-3 fill-current" />
@@ -245,7 +284,7 @@ export function HomeFeed({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onPlayAll(genreTracks, true)}
+                  onClick={() => onPlayAll(categoryTracks, 0, true)}
                   className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                 >
                   <Shuffle className="h-3 w-3" />
@@ -255,58 +294,147 @@ export function HomeFeed({
             )}
           </div>
 
-          {genreLoading ? (
-            <TrackListSkeleton count={6} />
+          {categoryLoading ? (
+            <TrackListSkeleton count={7} />
           ) : (
-            <div className="space-y-1">
-              {genreTracks.map((t, idx) => (
-                <DeezerTrackRow
-                  key={t.deezerId}
-                  index={idx + 1}
-                  track={t}
-                  isUnavailable={unavailableIds.has(t.deezerId)}
-                  isResolving={resolvingId === t.deezerId}
-                  onPrefetch={() => onPrefetchTrack(t)}
-                  onPlay={() => onPlayTrack(t, genreTracks, idx)}
-                  onSelectArtist={onSelectArtist}
-                />
-              ))}
-            </div>
+            <>
+              {categoryAlbums.length > 0 && (
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Albums
+                  </h3>
+                  <div className="flex gap-3 overflow-x-auto pb-1">
+                    {categoryAlbums.map((alb) => (
+                      <button
+                        key={alb.id}
+                        type="button"
+                        onClick={() => onSelectAlbum(alb.id)}
+                        className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                      >
+                        <div className="h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
+                          {alb.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={alb.image}
+                              alt={alb.title}
+                              className="h-full w-full object-cover transition group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                              <Disc3 className="h-6 w-6" />
+                            </div>
+                          )}
+                        </div>
+                        <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          {alb.title}
+                        </p>
+                        <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {alb.subtitle}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {categoryPlaylists.length > 0 && (
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Playlists
+                  </h3>
+                  <div className="flex gap-3 overflow-x-auto pb-1">
+                    {categoryPlaylists.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => onSelectPlaylist(pl.id)}
+                        className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                      >
+                        <div className="h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
+                          {pl.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={pl.image}
+                              alt={pl.title}
+                              className="h-full w-full object-cover transition group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                              <ListMusic className="h-6 w-6" />
+                            </div>
+                          )}
+                        </div>
+                        <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          {pl.title}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <div className="space-y-1">
+                {categoryTracks.map((track, idx) => (
+                  <TrackRow
+                    key={track.id}
+                    track={track}
+                    isActive={currentTrackId === track.id}
+                    isPlaying={isPlaying}
+                    isLiked={likedIdSet.has(track.id)}
+                    isDownloaded={offlineIdSet.has(track.id)}
+                    downloadProgress={downloadProgress[track.id]}
+                    downloadStatus={downloadStatus[track.id]}
+                    downloadError={downloadErrors[track.id]}
+                    onPlay={() => onPlayAll(categoryTracks, idx, false)}
+                    onPlayNext={onPlayNext}
+                    onAddToQueue={onAddToQueue}
+                    onToggleLike={onToggleLike}
+                    onDownload={onDownload}
+                    onCancelDownload={onCancelDownload}
+                    onAddToPlaylist={onAddToPlaylist}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </div>
       ) : (
         <>
-          {/* Trending Artists */}
-          {feed.trendingArtists.length > 0 && (
+          {/* Top Charts & Playlists */}
+          {feed.topCharts.length > 0 && (
             <section className="space-y-2.5">
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                Trending Artists
+                Top Charts &amp; Playlists
               </h2>
               <div className="flex gap-3 overflow-x-auto pb-1">
-                {feed.trendingArtists.map((artist) => (
+                {feed.topCharts.map((chart) => (
                   <button
-                    key={artist.id}
+                    key={chart.id}
                     type="button"
-                    onClick={() => onSelectArtist(artist.id)}
-                    className="w-24 shrink-0 space-y-1.5 text-center group"
+                    onClick={() => onSelectPlaylist(chart.id)}
+                    className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
                   >
-                    <div className="aspect-square overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70 transition group-hover:scale-[1.03]">
-                      {artist.image ? (
+                    <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
+                      {chart.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={artist.image}
-                          alt={artist.name}
-                          className="h-full w-full object-cover"
-                          loading="lazy"
+                          src={chart.image}
+                          alt={chart.title}
+                          className="h-full w-full object-cover transition group-hover:scale-105"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                          <Music2 className="h-5 w-5" />
+                          <ListMusic className="h-8 w-8" />
                         </div>
                       )}
                     </div>
-                    <p className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                      {artist.name}
+                    <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      {chart.title}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {chart.songCount
+                        ? `${chart.songCount} songs`
+                        : chart.subtitle}
                     </p>
                   </button>
                 ))}
@@ -314,199 +442,134 @@ export function HomeFeed({
             </section>
           )}
 
-          {/* India Charts */}
-          {feed.indiaChart.length > 0 && (
+          {/* Trending Albums */}
+          {feed.trendingAlbums.length > 0 && (
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                  India Top Charts
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onPlayAll(feed.indiaChart, false)}
-                  className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                >
-                  Play all
-                </button>
-              </div>
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                Trending Albums
+              </h2>
               <div className="flex gap-3 overflow-x-auto pb-1">
-                {feed.indiaChart.map((t, idx) => {
-                  const unavail = unavailableIds.has(t.deezerId);
-                  return (
-                    <button
-                      key={t.deezerId}
-                      type="button"
-                      disabled={unavail}
-                      onPointerDown={() => onPrefetchTrack(t)}
-                      onClick={() => onPlayTrack(t, feed.indiaChart, idx)}
-                      className={`w-32 shrink-0 space-y-1.5 text-left ${
-                        unavail ? "opacity-50" : ""
-                      }`}
-                    >
-                      <div className="relative aspect-square overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
-                        {t.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={t.image}
-                            alt={t.title}
-                            className="h-full w-full object-cover"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                            <Music2 className="h-6 w-6" />
-                          </div>
-                        )}
-                        {resolvingId === t.deezerId && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                            <Loader2 className="h-5 w-5 animate-spin text-white" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                        {t.title}
-                      </p>
-                      <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {unavail ? "Not available" : t.artist}
-                      </p>
-                    </button>
-                  );
-                })}
+                {feed.trendingAlbums.map((alb) => (
+                  <button
+                    key={alb.id}
+                    type="button"
+                    onClick={() => onSelectAlbum(alb.id)}
+                    className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                  >
+                    <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
+                      {alb.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={alb.image}
+                          alt={alb.title}
+                          className="h-full w-full object-cover transition group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                          <Disc3 className="h-8 w-8" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      {alb.title}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {alb.subtitle}
+                    </p>
+                  </button>
+                ))}
               </div>
             </section>
           )}
 
-          {/* Global Top 50 */}
-          {feed.globalTop50.length > 0 && (
+          {/* Trending Artists */}
+          {feed.trendingArtists.length > 0 && (
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                Trending Artists
+              </h2>
+              <div className="flex gap-3 overflow-x-auto pb-1">
+                {feed.trendingArtists.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    onClick={() => onSelectArtist(art.id)}
+                    className="flex w-20 shrink-0 flex-col items-center gap-1.5 text-center group transition active:scale-95"
+                  >
+                    <div className="h-16 w-16 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shadow-xs">
+                      {art.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={art.image}
+                          alt={art.name}
+                          className="h-full w-full object-cover transition group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                          <Music2 className="h-5 w-5" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="w-full truncate text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                      {art.name}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Trending Now (Playable Songs) */}
+          {feed.trendingSongs.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                  Global Top 50
+                  Trending Now
                 </h2>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onPlayAll(feed.globalTop50, false)}
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200"
+                    onClick={() => onPlayAll(feed.trendingSongs, 0, false)}
+                    className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     Play all
                   </button>
                   <button
                     type="button"
-                    onClick={() => onPlayAll(feed.globalTop50, true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700"
+                    onClick={() => onPlayAll(feed.trendingSongs, 0, true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                   >
                     <Shuffle className="h-3 w-3" />
                     Shuffle
                   </button>
                 </div>
               </div>
-
               <div className="space-y-1">
-                {feed.globalTop50.map((t, idx) => (
-                  <DeezerTrackRow
-                    key={t.deezerId}
-                    index={idx + 1}
-                    track={t}
-                    isUnavailable={unavailableIds.has(t.deezerId)}
-                    isResolving={resolvingId === t.deezerId}
-                    onPrefetch={() => onPrefetchTrack(t)}
-                    onPlay={() => onPlayTrack(t, feed.globalTop50, idx)}
-                    onSelectArtist={onSelectArtist}
+                {feed.trendingSongs.map((track, idx) => (
+                  <TrackRow
+                    key={track.id}
+                    track={track}
+                    isActive={currentTrackId === track.id}
+                    isPlaying={isPlaying}
+                    isLiked={likedIdSet.has(track.id)}
+                    isDownloaded={offlineIdSet.has(track.id)}
+                    downloadProgress={downloadProgress[track.id]}
+                    downloadStatus={downloadStatus[track.id]}
+                    downloadError={downloadErrors[track.id]}
+                    onPlay={() => onPlayAll(feed.trendingSongs, idx, false)}
+                    onPlayNext={onPlayNext}
+                    onAddToQueue={onAddToQueue}
+                    onToggleLike={onToggleLike}
+                    onDownload={onDownload}
+                    onCancelDownload={onCancelDownload}
+                    onAddToPlaylist={onAddToPlaylist}
                   />
                 ))}
               </div>
             </section>
           )}
         </>
-      )}
-    </div>
-  );
-}
-
-function DeezerTrackRow({
-  index,
-  track,
-  isUnavailable,
-  isResolving,
-  onPrefetch,
-  onPlay,
-  onSelectArtist,
-}: {
-  index: number;
-  track: DeezerTrack;
-  isUnavailable: boolean;
-  isResolving: boolean;
-  onPrefetch: () => void;
-  onPlay: () => void;
-  onSelectArtist: (artistId: string) => void;
-}) {
-  return (
-    <div
-      onPointerDown={onPrefetch}
-      className={`flex items-center gap-3 rounded-2xl px-2.5 py-2 transition ${
-        isUnavailable
-          ? "opacity-50"
-          : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
-      }`}
-    >
-      <span className="w-5 shrink-0 text-center text-xs font-semibold text-zinc-400 tabular-nums">
-        {index}
-      </span>
-
-      <button
-        type="button"
-        disabled={isUnavailable}
-        onClick={onPlay}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-      >
-        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/70">
-          {track.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={track.image}
-              alt={track.title}
-              className="h-full w-full object-cover"
-              loading="lazy"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-zinc-400">
-              <Music2 className="h-4 w-4" />
-            </div>
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-            {track.title}
-          </p>
-          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {formatDuration(track.duration)}
-          </p>
-        </div>
-      </button>
-
-      {track.artistId ? (
-        <button
-          type="button"
-          onClick={() => onSelectArtist(track.artistId)}
-          className="max-w-[110px] truncate text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline"
-        >
-          {track.artist}
-        </button>
-      ) : (
-        <span className="max-w-[110px] truncate text-xs text-zinc-500 dark:text-zinc-400">
-          {track.artist}
-        </span>
-      )}
-
-      {isResolving && (
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-400" />
-      )}
-      {isUnavailable && (
-        <span className="shrink-0 rounded-md bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-          Not available
-        </span>
       )}
     </div>
   );

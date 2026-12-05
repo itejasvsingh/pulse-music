@@ -6,12 +6,21 @@ import { HomeFeed } from "@/components/HomeFeed";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
-import type { DeezerTrack, Track } from "@/lib/types";
+import type { Track } from "@/lib/types";
 
 const ArtistView = dynamic(
   () => import("@/components/ArtistView").then((m) => m.ArtistView),
   { ssr: false, loading: () => <TrackListSkeleton count={6} /> }
 );
+const CollectionView = dynamic(
+  () => import("@/components/CollectionView").then((m) => m.CollectionView),
+  { ssr: false, loading: () => <TrackListSkeleton count={6} /> }
+);
+
+export type DiscoverViewTarget = {
+  type: "artist" | "album" | "playlist";
+  id: string;
+};
 
 interface DiscoverTabProps {
   query: string;
@@ -25,16 +34,14 @@ interface DiscoverTabProps {
   searchError: string | null;
   searchResultsCount: number;
   searchResultsView: Track[];
-  selectedArtistId: string | null;
-  onSelectArtist: (id: string | null) => void;
-  unavailableDeezerIds: Set<string>;
-  resolvingDeezerId: string | null;
-  onPlayDeezerTrack: (dt: DeezerTrack, list: DeezerTrack[], index: number) => void;
-  onPrefetchDeezerTrack: (dt: DeezerTrack) => void;
-  onPlayAllDeezer: (tracks: DeezerTrack[], shuffle: boolean) => void;
+  discoverView: DiscoverViewTarget | null;
+  onPushDiscoverView: (view: DiscoverViewTarget) => void;
+  onPopDiscoverView: () => void;
   recentlyPlayed: Track[];
   onPlayRecent: (tracks: Track[], index: number) => void;
   onClearRecent: () => Promise<void>;
+  onPlayAll: (tracks: Track[], index: number, shuffle?: boolean) => void;
+  onDownloadBatch: (tracks: Track[]) => void;
   currentTrackId: string | undefined;
   isPlaying: boolean;
   likedIdSet: Set<string>;
@@ -63,16 +70,14 @@ export function DiscoverTab({
   searchError,
   searchResultsCount,
   searchResultsView,
-  selectedArtistId,
-  onSelectArtist,
-  unavailableDeezerIds,
-  resolvingDeezerId,
-  onPlayDeezerTrack,
-  onPrefetchDeezerTrack,
-  onPlayAllDeezer,
+  discoverView,
+  onPushDiscoverView,
+  onPopDiscoverView,
   recentlyPlayed,
   onPlayRecent,
   onClearRecent,
+  onPlayAll,
+  onDownloadBatch,
   currentTrackId,
   isPlaying,
   likedIdSet,
@@ -126,7 +131,7 @@ export function DiscoverTab({
         {showSuggestions &&
           query.trim().length >= 2 &&
           suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
+            <div className="absolute left-0 right-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xl">
               {suggestions.map((item) => (
                 <button
                   key={item}
@@ -137,7 +142,7 @@ export function DiscoverTab({
                     onShowSuggestionsChange(false);
                     onRunSearch(item);
                   }}
-                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm text-zinc-800 transition hover:bg-zinc-50 active:bg-zinc-100"
+                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-50 dark:hover:bg-zinc-800 active:bg-zinc-100"
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
                     <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -159,29 +164,75 @@ export function DiscoverTab({
       )}
 
       {!searching && !searchError && searchResultsCount === 0 && (
-        selectedArtistId ? (
+        discoverView?.type === "artist" ? (
           <ArtistView
-            key={selectedArtistId}
-            artistId={selectedArtistId}
-            unavailableIds={unavailableDeezerIds}
-            resolvingId={resolvingDeezerId}
-            onBack={() => onSelectArtist(null)}
-            onSelectArtist={(id) => onSelectArtist(id)}
-            onPlayTrack={onPlayDeezerTrack}
-            onPrefetchTrack={onPrefetchDeezerTrack}
-            onPlayAll={onPlayAllDeezer}
+            key={`artist-${discoverView.id}`}
+            artistId={discoverView.id}
+            onBack={onPopDiscoverView}
+            onSelectArtist={(id) => onPushDiscoverView({ type: "artist", id })}
+            onSelectAlbum={(id) => onPushDiscoverView({ type: "album", id })}
+            onPlayAll={onPlayAll}
+            onDownloadBatch={onDownloadBatch}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onPlayNext={onPlayNext}
+            onAddToQueue={onAddToQueue}
+            onToggleLike={onToggleLike}
+            onDownload={onDownload}
+            onCancelDownload={onCancelDownload}
+            onAddToPlaylist={onAddToPlaylist}
+          />
+        ) : discoverView ? (
+          <CollectionView
+            key={`${discoverView.type}-${discoverView.id}`}
+            type={discoverView.type}
+            id={discoverView.id}
+            onBack={onPopDiscoverView}
+            onPlayAll={onPlayAll}
+            onDownloadBatch={onDownloadBatch}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onPlayNext={onPlayNext}
+            onAddToQueue={onAddToQueue}
+            onToggleLike={onToggleLike}
+            onDownload={onDownload}
+            onCancelDownload={onCancelDownload}
+            onAddToPlaylist={onAddToPlaylist}
           />
         ) : (
           <HomeFeed
             recentlyPlayed={recentlyPlayed}
             onPlayRecent={onPlayRecent}
             onClearRecent={onClearRecent}
-            unavailableIds={unavailableDeezerIds}
-            resolvingId={resolvingDeezerId}
-            onSelectArtist={(id) => onSelectArtist(id)}
-            onPlayTrack={onPlayDeezerTrack}
-            onPrefetchTrack={onPrefetchDeezerTrack}
-            onPlayAll={onPlayAllDeezer}
+            onSelectArtist={(id) => onPushDiscoverView({ type: "artist", id })}
+            onSelectAlbum={(id) => onPushDiscoverView({ type: "album", id })}
+            onSelectPlaylist={(id) =>
+              onPushDiscoverView({ type: "playlist", id })
+            }
+            onPlayAll={onPlayAll}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            likedIdSet={likedIdSet}
+            offlineIdSet={offlineIdSet}
+            downloadProgress={downloadProgress}
+            downloadStatus={downloadStatus}
+            downloadErrors={downloadErrors}
+            onPlayNext={onPlayNext}
+            onAddToQueue={onAddToQueue}
+            onToggleLike={onToggleLike}
+            onDownload={onDownload}
+            onCancelDownload={onCancelDownload}
+            onAddToPlaylist={onAddToPlaylist}
           />
         )
       )}

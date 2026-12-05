@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getArtistPage } from "@/lib/deezer";
+import { getDiscoverArtist } from "@/lib/discover";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing artist 'id'" }, { status: 400 });
   }
   try {
-    const data = await getArtistPage(id);
+    const data = await getDiscoverArtist(id);
     return NextResponse.json(data);
   } catch (err) {
     const message =

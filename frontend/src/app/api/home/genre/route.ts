@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getGenreTracks } from "@/lib/deezer";
+import { getDiscoverCategory } from "@/lib/discover";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -8,11 +8,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing genre 'id'" }, { status: 400 });
   }
   try {
-    const tracks = await getGenreTracks(id);
-    return NextResponse.json({ id, tracks });
+    const data = await getDiscoverCategory(id);
+    return NextResponse.json(data);
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Failed to load genre tracks";
+      err instanceof Error ? err.message : "Failed to load category";
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }
