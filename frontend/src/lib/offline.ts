@@ -44,48 +44,118 @@ export async function resolveDeezerTrack(
 
 export interface ResolvedAudio {
   url: string;
+  fallbackUrl?: string;
+  streamSource?: string;
   isOffline: boolean;
   artworkUrl?: string;
   cleanup: () => void;
 }
 
-const CLIENT_STREAM_TTL_MS = 8 * 60 * 1000; // Signed URLs are valid for 10 min
-const clientStreamCache = new Map<
-  string,
-  { url: string; expiresAt: number }
->();
-const inflightStreamRequests = new Map<string, Promise<string>>();
-
-function getCachedClientStream(key: string): string | null {
-  const entry = clientStreamCache.get(key);
-  if (!entry) return null;
-  if (Date.now() >= entry.expiresAt) {
-    clientStreamCache.delete(key);
-    return null;
-  }
-  return entry.url;
+interface StreamCacheEntry {
+  url: string;
+  fallbackUrl?: string;
+  source?: string;
+  expiresAt: number;
 }
 
-async function fetchStreamUrlCached(
+const CLIENT_STREAM_TTL_MS = 25 * 60 * 1000;
+const SIGNED_URL_TTL_MS = 8 * 60 * 1000;
+const SESSION_CACHE_PREFIX = "pulse_stream_v1:";
+const streamUrlCache = new Map<string, StreamCacheEntry>();
+const inflightStreamRequests = new Map<string, Promise<StreamCacheEntry>>();
+
+function buildStreamCacheKey(track: Track, quality: SaavnQuality): string {
+  return track.source === "youtube"
+    ? `yt:${track.id}`
+    : `${track.source}:${track.id}:${quality}`;
+}
+
+function getCachedClientStream(key: string): StreamCacheEntry | null {
+  const mem = streamUrlCache.get(key);
+  if (mem) {
+    if (Date.now() < mem.expiresAt) return mem;
+    streamUrlCache.delete(key);
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${key}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as StreamCacheEntry;
+        if (parsed?.url && Date.now() < parsed.expiresAt) {
+          streamUrlCache.set(key, parsed);
+          return parsed;
+        }
+        window.sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}${key}`);
+      }
+    } catch {
+      // Ignore sessionStorage errors (e.g. private browsing quota)
+    }
+  }
+  return null;
+}
+
+function setCachedClientStream(key: string, entry: StreamCacheEntry): void {
+  streamUrlCache.set(key, entry);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(
+        `${SESSION_CACHE_PREFIX}${key}`,
+        JSON.stringify(entry)
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }
+}
+
+export function hasCachedStreamUrl(
+  track: Track,
+  quality: SaavnQuality = "160kbps"
+): boolean {
+  return getCachedClientStream(buildStreamCacheKey(track, quality)) !== null;
+}
+
+export function evictCachedStreamUrl(
+  track: Track,
+  quality: SaavnQuality = "160kbps"
+): void {
+  const key = buildStreamCacheKey(track, quality);
+  streamUrlCache.delete(key);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}${key}`);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+async function fetchStreamEntryCached(
   track: Track,
   quality: SaavnQuality
-): Promise<string> {
+): Promise<StreamCacheEntry> {
   if (track.source === "saavn") {
     const direct =
       quality === "320kbps"
         ? track.streamUrl320 || track.streamUrl
         : track.streamUrl160 || track.streamUrl;
-    if (direct) return direct;
+    if (direct) {
+      return {
+        url: direct,
+        source: "saavn",
+        expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
+      };
+    }
   }
 
-  const key = `${track.source}:${track.id}:${track.source === "saavn" ? quality : "default"}`;
+  const key = buildStreamCacheKey(track, quality);
   const cached = getCachedClientStream(key);
   if (cached) return cached;
 
   const existing = inflightStreamRequests.get(key);
   if (existing) return existing;
 
-  const promise = (async () => {
+  const promise = (async (): Promise<StreamCacheEntry> => {
     const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&mode=stream&sign=1`;
     const res = await fetch(streamEndpoint);
     if (!res.ok) {
@@ -94,15 +164,37 @@ async function fetchStreamUrlCached(
         String(err?.error || err?.detail || `Stream failed (HTTP ${res.status})`)
       );
     }
-    const data = (await res.json()) as { url: string };
-    if (!data.url) {
+    const data = (await res.json()) as {
+      url?: string;
+      directUrl?: string;
+      source?: string;
+    };
+    const primaryUrl =
+      data.source === "rapidapi" && data.directUrl ? data.directUrl : data.url;
+    if (!primaryUrl) {
       throw new Error("Stream URL was empty");
     }
-    clientStreamCache.set(key, {
-      url: data.url,
-      expiresAt: Date.now() + CLIENT_STREAM_TTL_MS,
-    });
-    return data.url;
+
+    const fallbackUrl =
+      data.source === "rapidapi" &&
+      data.directUrl &&
+      data.url &&
+      data.url !== data.directUrl
+        ? data.url
+        : undefined;
+    const ttl =
+      data.source === "rapidapi" && data.directUrl
+        ? CLIENT_STREAM_TTL_MS
+        : SIGNED_URL_TTL_MS;
+
+    const entry: StreamCacheEntry = {
+      url: primaryUrl,
+      fallbackUrl,
+      source: data.source || track.source,
+      expiresAt: Date.now() + ttl,
+    };
+    setCachedClientStream(key, entry);
+    return entry;
   })();
 
   inflightStreamRequests.set(key, promise);
@@ -113,21 +205,18 @@ async function fetchStreamUrlCached(
   }
 }
 
-export async function fetchYouTubeRapidApiStreamUrl(
+export async function fetchYouTubeRenderStreamUrl(
   track: Track,
-  quality: SaavnQuality
+  quality: SaavnQuality = "160kbps"
 ): Promise<string | null> {
   if (track.source !== "youtube") return null;
   try {
     const res = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=stream&provider=rapidapi&sign=1`
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=stream&provider=render&sign=1`
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { url?: string; source?: string };
-    if (data.source === "rapidapi" && data.url) {
-      return data.url;
-    }
-    return null;
+    const data = (await res.json()) as { url?: string };
+    return data.url || null;
   } catch {
     return null;
   }
@@ -140,7 +229,7 @@ export function prefetchStreamUrl(
   if (track.source === "saavn" && (track.streamUrl160 || track.streamUrl)) {
     return;
   }
-  fetchStreamUrlCached(track, quality).catch(() => {});
+  fetchStreamEntryCached(track, quality).catch(() => {});
 }
 
 /**
@@ -158,6 +247,7 @@ export async function resolvePlayableAudio(
       : undefined;
     return {
       url: audioUrl,
+      streamSource: "offline",
       isOffline: true,
       artworkUrl,
       cleanup: () => {
@@ -167,9 +257,11 @@ export async function resolvePlayableAudio(
     };
   }
 
-  const url = await fetchStreamUrlCached(track, quality);
+  const entry = await fetchStreamEntryCached(track, quality);
   return {
-    url,
+    url: entry.url,
+    fallbackUrl: entry.fallbackUrl,
+    streamSource: entry.source,
     isOffline: false,
     cleanup: () => {},
   };

@@ -60,7 +60,9 @@ import {
 import { formatBytes } from "@/lib/format";
 import {
   downloadTrackForOffline,
-  fetchYouTubeRapidApiStreamUrl,
+  evictCachedStreamUrl,
+  fetchYouTubeRenderStreamUrl,
+  hasCachedStreamUrl,
   prefetchStreamUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
@@ -192,7 +194,13 @@ export default function PulseApp() {
   });
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
-  const rapidApiRetriedRef = useRef<Set<string>>(new Set());
+  const activeFallbackUrlRef = useRef<string | null>(null);
+  const ytRetryStageRef = useRef<Record<string, number>>({});
+  const nextPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueRef = useRef<Track[]>(queue);
+  const queueIndexRef = useRef<number>(queueIndex);
+  const offlineIdSetRef = useRef<Set<string>>(new Set());
+  const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
 
   // Live IndexedDB queries
   const likedRecords = useLiveQuery(
@@ -260,7 +268,11 @@ export default function PulseApp() {
 
   useEffect(() => {
     currentTrackRef.current = currentTrack;
-  }, [currentTrack]);
+    queueRef.current = queue;
+    queueIndexRef.current = queueIndex;
+    offlineIdSetRef.current = offlineIdSet;
+    saavnQualityRef.current = saavnQuality;
+  }, [currentTrack, queue, queueIndex, offlineIdSet, saavnQuality]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -488,6 +500,8 @@ export default function PulseApp() {
           return;
         }
         cleanupRef.current = resolved.cleanup;
+        activeFallbackUrlRef.current = resolved.fallbackUrl ?? null;
+        ytRetryStageRef.current[track.id] = 0;
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.load();
@@ -792,9 +806,9 @@ export default function PulseApp() {
       setIsPlaying(true);
     };
     const onPlaying = () => {
+      const active = currentTrackRef.current;
       if (playTapTimeRef.current !== null) {
         const elapsed = performance.now() - playTapTimeRef.current;
-        const active = currentTrackRef.current;
         console.log(
           `[Pulse] Tap -> first audio (${active?.source ?? "unknown"}, ${
             audio.src.startsWith("blob:") ? "offline" : "network"
@@ -802,8 +816,37 @@ export default function PulseApp() {
         );
         playTapTimeRef.current = null;
       }
+
+      if (nextPrefetchTimerRef.current) {
+        clearTimeout(nextPrefetchTimerRef.current);
+        nextPrefetchTimerRef.current = null;
+      }
+      if (active?.source === "youtube") {
+        const nextTrack = queueRef.current[queueIndexRef.current + 1];
+        const q = saavnQualityRef.current;
+        if (
+          nextTrack &&
+          nextTrack.source === "youtube" &&
+          !offlineIdSetRef.current.has(nextTrack.id) &&
+          !hasCachedStreamUrl(nextTrack, q)
+        ) {
+          const playingId = active.id;
+          nextPrefetchTimerRef.current = setTimeout(() => {
+            if (
+              currentTrackRef.current?.id === playingId &&
+              !audio.paused
+            ) {
+              prefetchStreamUrl(nextTrack, q);
+            }
+          }, 3000);
+        }
+      }
     };
     const onPause = () => {
+      if (nextPrefetchTimerRef.current) {
+        clearTimeout(nextPrefetchTimerRef.current);
+        nextPrefetchTimerRef.current = null;
+      }
       if (!userPausedRef.current && !audio.ended) {
         wasInterruptedRef.current = true;
       }
@@ -817,28 +860,46 @@ export default function PulseApp() {
       const active = currentTrackRef.current;
       if (!active) return;
       if (active.source === "youtube") {
-        if (!rapidApiRetriedRef.current.has(active.id)) {
-          rapidApiRetriedRef.current.add(active.id);
-          void fetchYouTubeRapidApiStreamUrl(active, "160kbps").then((rapidUrl) => {
-            if (rapidUrl && currentTrackRef.current?.id === active.id) {
-              audio.src = rapidUrl;
-              audio.load();
-              void audio.play().catch(() => {
-                setYtEmbedTrack(active);
-                setIsPlaying(true);
-              });
-              return;
-            }
-            const code = audio.error?.code;
-            showToast(
-              `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
-            );
-            audio.pause();
-            setYtEmbedTrack(active);
-            setIsPlaying(true);
-          });
+        evictCachedStreamUrl(active, saavnQualityRef.current);
+        const stage = ytRetryStageRef.current[active.id] ?? 0;
+
+        // 1. If failed on directUrl, retry once using Render /api/relay URL
+        if (stage < 1 && activeFallbackUrlRef.current) {
+          ytRetryStageRef.current[active.id] = 1;
+          const relayUrl = activeFallbackUrlRef.current;
+          activeFallbackUrlRef.current = null;
+          audio.src = relayUrl;
+          audio.load();
+          void audio.play().catch(() => {});
           return;
         }
+
+        // 2. Otherwise retry once with Render yt-dlp (?provider=render)
+        if (stage < 2) {
+          ytRetryStageRef.current[active.id] = 2;
+          void fetchYouTubeRenderStreamUrl(active, saavnQualityRef.current).then(
+            (renderUrl) => {
+              if (renderUrl && currentTrackRef.current?.id === active.id) {
+                audio.src = renderUrl;
+                audio.load();
+                void audio.play().catch(() => {
+                  setYtEmbedTrack(active);
+                  setIsPlaying(true);
+                });
+                return;
+              }
+              const code = audio.error?.code;
+              showToast(
+                `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
+              );
+              audio.pause();
+              setYtEmbedTrack(active);
+              setIsPlaying(true);
+            }
+          );
+          return;
+        }
+
         const code = audio.error?.code;
         showToast(
           `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
@@ -861,6 +922,10 @@ export default function PulseApp() {
     audio.addEventListener("error", onError);
 
     return () => {
+      if (nextPrefetchTimerRef.current) {
+        clearTimeout(nextPrefetchTimerRef.current);
+        nextPrefetchTimerRef.current = null;
+      }
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("play", onPlay);
@@ -906,6 +971,11 @@ export default function PulseApp() {
           }
           return copy;
         });
+      }
+
+      // Avoid eager YouTube API prefetch on rapid skip; YouTube prefetch runs 3s after playing starts
+      if (target.source === "youtube" && !offlineIdSetRef.current.has(target.id)) {
+        return;
       }
 
       const resolved = await resolvePlayableAudio(target, saavnQuality);

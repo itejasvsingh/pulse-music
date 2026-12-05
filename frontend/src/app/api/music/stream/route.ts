@@ -84,11 +84,7 @@ export async function GET(request: NextRequest) {
     const rapidConfigured = isRapidApiConfigured();
     let rapidWarning: string | undefined;
 
-    if (
-      provider !== "render" &&
-      (mode === "download" || provider === "rapidapi") &&
-      rapidConfigured
-    ) {
+    if (provider !== "render" && rapidConfigured) {
       try {
         const resolved = await resolveViaRapidApi(id);
         if (resolved?.url) {
@@ -139,7 +135,7 @@ export async function GET(request: NextRequest) {
     const signedUrl = `${backendUrl}/api/audio/${encodeURIComponent(id)}?mode=${mode}&exp=${exp}&sig=${sig}`;
     return NextResponse.json({
       id,
-      source: "youtube",
+      source: "render",
       mode,
       url: signedUrl,
       rapidApiConfigured: rapidConfigured,
