@@ -10,6 +10,14 @@ service cloud.firestore {
     // This security rules file assumes the following data structures
     // scoped strictly under users/{uid}:
     //
+    // Collection: users
+    // Document ID: {uid}
+    // Fields:
+    //   - email: string (optional, 1..320 chars) - Primary account email
+    //   - linkedEmail: string (optional, 1..320 chars) - Linked email address
+    //   - phoneNumber: string (optional, 1..40 chars) - Account phone number
+    //   - updatedAt: number (required, > 0) - Epoch timestamp in ms
+    //
     // Collection: users/{uid}/likes
     // Document ID: {trackId}
     // Fields:
@@ -113,6 +121,19 @@ service cloud.firestore {
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
 
+    // Validate users/{uid}
+    function isValidUserProfile(data) {
+      let requiredFields = ['updatedAt'];
+      let allowedFields = ['email', 'linkedEmail', 'phoneNumber', 'updatedAt'];
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        (!('email' in data) || validStringLength(data.email, 1, 320)) &&
+        (!('linkedEmail' in data) || validStringLength(data.linkedEmail, 1, 320)) &&
+        (!('phoneNumber' in data) || validStringLength(data.phoneNumber, 1, 40)) &&
+        data.updatedAt is number &&
+        data.updatedAt > 0;
+    }
+
     // Validate shared track metadata fields
     function isValidTrackCore(data) {
       return validStringLength(data.id, 1, 256) &&
@@ -173,6 +194,10 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(uid) && isValidUserProfile(request.resource.data);
+
       // Liked tracks
       match /likes/{trackId} {
         allow read: if isOwner(uid);

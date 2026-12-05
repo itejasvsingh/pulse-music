@@ -76,10 +76,11 @@ export function AccountModal({
   const [securityType, setSecurityType] = useState<"pin" | "password">("pin");
   const [newPin, setNewPin] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [linkedEmailOverride, setLinkedEmailOverride] = useState<string | null>(null);
-  const [linkedPhoneOverride, setLinkedPhoneOverride] = useState<string | null>(null);
-  const [profileEmail, setProfileEmail] = useState<string | null>(null);
-  const [profilePhone, setProfilePhone] = useState<string | null>(null);
+  const [profileState, setProfileState] = useState<{
+    uid: string;
+    email?: string | null;
+    phoneNumber?: string | null;
+  } | null>(null);
   const [attachEmail, setAttachEmail] = useState("");
   const [attachEmailSecret, setAttachEmailSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,11 +90,18 @@ export function AccountModal({
 
   useEffect(() => {
     if (!open || !user?.uid) return;
+    const targetUid = user.uid;
     let cancelled = false;
-    getUserProfile(user.uid).then((profile) => {
+    getUserProfile(targetUid).then((profile) => {
       if (cancelled || !profile) return;
-      if (profile.email) setProfileEmail(profile.email);
-      if (profile.phoneNumber) setProfilePhone(profile.phoneNumber);
+      setProfileState((prev) => ({
+        uid: targetUid,
+        email: (prev?.uid === targetUid ? prev.email : null) || profile.email || null,
+        phoneNumber:
+          (prev?.uid === targetUid ? prev.phoneNumber : null) ||
+          profile.phoneNumber ||
+          null,
+      }));
     });
     return () => {
       cancelled = true;
@@ -112,17 +120,12 @@ export function AccountModal({
   if (!open) return null;
 
   const syntheticPhone = extractPhoneFromSyntheticEmail(user?.email);
+  const activeProfile =
+    user?.uid && profileState?.uid === user.uid ? profileState : null;
   const displayEmail =
-    linkedEmailOverride ||
-    (syntheticPhone ? null : user?.email) ||
-    profileEmail ||
-    null;
+    activeProfile?.email || (syntheticPhone ? null : user?.email) || null;
   const displayPhone =
-    linkedPhoneOverride ||
-    user?.phoneNumber ||
-    profilePhone ||
-    syntheticPhone ||
-    null;
+    activeProfile?.phoneNumber || user?.phoneNumber || syntheticPhone || null;
 
   const handleLinkEmail = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,12 +135,14 @@ export function AccountModal({
     setInfo(null);
     try {
       const res = await linkEmailToCurrentUser(attachEmail, attachEmailSecret);
-      setLinkedEmailOverride(res.email);
-      setProfileEmail(res.email);
-      if (res.phoneNumber) {
-        setLinkedPhoneOverride(res.phoneNumber);
-        setProfilePhone(res.phoneNumber);
-      }
+      setProfileState((prev) => ({
+        uid: res.uid,
+        email: res.email,
+        phoneNumber:
+          res.phoneNumber ||
+          (prev?.uid === res.uid ? prev.phoneNumber : null) ||
+          displayPhone,
+      }));
       setAttachEmail("");
       setAttachEmailSecret("");
       setInfo("Email address linked to your account.");
@@ -232,8 +237,13 @@ export function AccountModal({
         ...(nextPinVal ? { pin: nextPinVal } : {}),
         ...(nextPasswordVal ? { password: nextPasswordVal } : {}),
       });
-      if (updated.email) setLinkedEmailOverride(updated.email);
-      if (updated.phoneNumber) setLinkedPhoneOverride(updated.phoneNumber);
+      setProfileState((prev) => ({
+        uid: updated.uid,
+        email: updated.email ?? (prev?.uid === updated.uid ? prev.email : null),
+        phoneNumber:
+          updated.phoneNumber ??
+          (prev?.uid === updated.uid ? prev.phoneNumber : null),
+      }));
       setLinkEmail("");
       setLinkPhone("");
       setNewPin("");
@@ -499,8 +509,7 @@ export function AccountModal({
                 setBusy(true);
                 try {
                   await signOutUser();
-                  setLinkedEmailOverride(null);
-                  setLinkedPhoneOverride(null);
+                  setProfileState(null);
                   onClose();
                 } finally {
                   setBusy(false);
