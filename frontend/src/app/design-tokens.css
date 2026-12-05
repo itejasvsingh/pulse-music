@@ -1,10 +1,10 @@
 :root {
-  /* Brand Accent (Pink -> Violet Pulse Gradient) */
-  --accent-primary: #db2777;
-  --accent-secondary: #7c3aed;
-  --accent-soft: rgba(219, 39, 119, 0.1);
+  /* Brand Accent (Electric Blue -> Cyan/Teal Pulse Gradient) */
+  --accent-primary: #0284c7;
+  --accent-secondary: #06b6d4;
+  --accent-soft: rgba(2, 132, 199, 0.1);
   --accent-foreground: #ffffff;
-  --accent-gradient: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
+  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #06b6d4 100%);
 
   /* Surfaces & Elevation */
   --surface-card: #ffffff;
@@ -37,11 +37,11 @@
 }
 
 html.dark {
-  --accent-primary: #f472b6;
-  --accent-secondary: #a78bfa;
-  --accent-soft: rgba(244, 114, 182, 0.14);
+  --accent-primary: #38bdf8;
+  --accent-secondary: #22d3ee;
+  --accent-soft: rgba(56, 189, 248, 0.14);
   --accent-foreground: #09090b;
-  --accent-gradient: linear-gradient(135deg, #f472b6 0%, #a78bfa 100%);
+  --accent-gradient: linear-gradient(135deg, #3b82f6 0%, #2dd4bf 100%);
 
   --surface-card: #18181b;
   --surface-elevated: rgba(24, 24, 27, 0.94);

@@ -72,7 +72,7 @@ export const TrackRow = memo(function TrackRow({
     <div
       className={`relative group flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors ${
         isActive
-          ? "bg-[var(--accent-soft)] ring-1 ring-pink-500/25"
+          ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
           : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
       }`}
     >

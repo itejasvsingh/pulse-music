@@ -1845,9 +1845,9 @@ export default function PulseApp() {
               alt="Pulse"
               width={32}
               height={32}
-              className="h-8 w-8 rounded-xl object-cover shadow-sm ring-1 ring-pink-500/20"
+              className="h-8 w-8 rounded-xl object-cover shadow-sm ring-1 ring-cyan-500/25"
             />
-            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-950 via-zinc-800 to-pink-600 dark:from-white dark:via-zinc-100 dark:to-pink-400 bg-clip-text text-transparent">
+            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-950 via-sky-700 to-cyan-500 dark:from-white dark:via-sky-300 dark:to-cyan-400 bg-clip-text text-transparent">
               Pulse
             </span>
           </div>

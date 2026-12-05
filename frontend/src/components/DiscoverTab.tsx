@@ -110,7 +110,7 @@ export function DiscoverTab({
             onShowSuggestionsChange(true);
           }}
           placeholder="Search songs, artists, remixes..."
-          className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-3 pl-10 pr-10 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 shadow-xs outline-none transition focus:border-pink-500/50 focus:ring-2 focus:ring-pink-500/15 focus:bg-white dark:focus:bg-zinc-900"
+          className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 py-3 pl-10 pr-10 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 shadow-xs outline-none transition focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/15 focus:bg-white dark:focus:bg-zinc-900"
         />
         {query && (
           <button
