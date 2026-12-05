@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  normalizeLikedTrackQueries,
+  resolveTrackQueriesToYouTube,
+  SPOTIFY_LIKED_PLAYLIST_KEY,
+} from "./spotify-liked-seed.ts";
+import type { Track } from "./types.ts";
+
+test("normalizeLikedTrackQueries trims, filters short strings, and deduplicates case-insensitively", () => {
+  const out = normalizeLikedTrackQueries([
+    "  So High  ",
+    "so   high",
+    "",
+    "ab",
+    "Cradles",
+    "Play Date",
+  ]);
+  assert.deepEqual(out, ["So High", "Cradles", "Play Date"]);
+  assert.equal(SPOTIFY_LIKED_PLAYLIST_KEY, "spotify_liked_12052026");
+});
+
+test("resolveTrackQueriesToYouTube deduplicates videoIds and skips failed or empty queries", async () => {
+  const fakeSearch = async (q: string): Promise<Track[]> => {
+    if (q === "Failing Track") {
+      throw new Error("search error");
+    }
+    if (q === "Missing Track") {
+      return [];
+    }
+    if (q === "Duplicate Query") {
+      return [
+        {
+          id: "yt111",
+          source: "youtube",
+          title: "So High",
+          artist: "Sidhu Moose Wala",
+          album: "YouTube Music",
+          image: "https://i.ytimg.com/vi/yt111/hqdefault.jpg",
+          duration: 210,
+        },
+      ];
+    }
+    return [
+      {
+        id: "yt111",
+        source: "youtube",
+        title: q,
+        artist: "Artist",
+        album: "YouTube Music",
+        image: "https://i.ytimg.com/vi/yt111/hqdefault.jpg",
+        duration: 200,
+      },
+    ];
+  };
+
+  const tracks = await resolveTrackQueriesToYouTube(
+    ["So High", "Failing Track", "Missing Track", "Duplicate Query"],
+    fakeSearch,
+    2
+  );
+
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].id, "yt111");
+  assert.equal(tracks[0].source, "youtube");
+});

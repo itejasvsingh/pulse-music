@@ -1296,22 +1296,59 @@ export default function PulseApp() {
         const already = await db.syncMeta.get(metaKey).catch(() => undefined);
         if (!already) missingIds.push(id);
       }
-      if (missingIds.length === 0 || cancelled) return;
+      const likedMetaKey = user?.uid
+        ? `spotify_liked_12052026:${user.uid}`
+        : "spotify_liked_12052026";
+      const likedAlready = await db.syncMeta
+        .get(likedMetaKey)
+        .catch(() => undefined);
 
-      const res = await fetch(
-        `/api/music/import-spotify?ids=${encodeURIComponent(missingIds.join(","))}`
-      );
-      if (!res.ok || cancelled) return;
-      const data = (await res.json()) as {
-        playlists?: Array<{
-          id: string;
-          playlistKey: string;
-          title: string;
-          tracks: Track[];
-        }>;
-      };
+      if (missingIds.length === 0 && likedAlready) return;
+      if (cancelled) return;
 
-      const resolvedLists = data.playlists ?? [];
+      const resolvedLists: Array<{
+        id: string;
+        playlistKey: string;
+        title: string;
+        tracks: Track[];
+      }> = [];
+
+      if (missingIds.length > 0) {
+        const res = await fetch(
+          `/api/music/import-spotify?ids=${encodeURIComponent(missingIds.join(","))}`
+        );
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as {
+            playlists?: Array<{
+              id: string;
+              playlistKey: string;
+              title: string;
+              tracks: Track[];
+            }>;
+          };
+          resolvedLists.push(...(data.playlists ?? []));
+        }
+      }
+
+      if (!likedAlready && !cancelled) {
+        const likedRes = await fetch("/api/music/seed-liked");
+        if (likedRes.ok && !cancelled) {
+          const likedData = (await likedRes.json()) as {
+            playlistKey: string;
+            title: string;
+            tracks: Track[];
+          };
+          if (likedData?.tracks?.length > 0) {
+            resolvedLists.push({
+              id: likedData.playlistKey,
+              playlistKey: likedData.playlistKey,
+              title: likedData.title,
+              tracks: likedData.tracks,
+            });
+          }
+        }
+      }
+
       if (resolvedLists.length === 0 || cancelled) return;
 
       if (user?.uid) {
