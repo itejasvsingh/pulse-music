@@ -32,6 +32,10 @@ import {
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
+import {
+  findExistingCloudPlaylistId,
+  normalizePlaylistKey,
+} from "./account-seed";
 import { db } from "./db";
 import type { Track, TrackSource } from "./types";
 
@@ -661,6 +665,10 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
   const existingPlaylistIds = new Set(
     existingPlaylistsSnap.docs.map((d) => d.id)
   );
+  const existingPlaylistsList = existingPlaylistsSnap.docs.map((d) => ({
+    id: d.id,
+    name: String((d.data() as { name?: unknown }).name || ""),
+  }));
   const existingDownloadIds = new Set(
     existingDownloadsSnap.docs.map((d) => d.id)
   );
@@ -681,7 +689,12 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
 
   for (const pl of localPlaylists) {
     if (pl.id == null) continue;
-    const cloudPlId = `local-${pl.id}`;
+    const matchedCloudId = findExistingCloudPlaylistId(
+      existingPlaylistsList,
+      `local-${pl.id}`,
+      pl.name
+    );
+    const cloudPlId = matchedCloudId ?? `local-${pl.id}`;
     if (!existingPlaylistIds.has(cloudPlId)) {
       const plRef = doc(firestore, "users", uid, "playlists", cloudPlId);
       ops.push((b) =>
@@ -690,6 +703,8 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
           createdAt: pl.createdAt || Date.now(),
         })
       );
+      existingPlaylistIds.add(cloudPlId);
+      existingPlaylistsList.push({ id: cloudPlId, name: pl.name });
     }
 
     const tracks = localPlaylistTracks.filter((t) => t.playlistId === pl.id);
@@ -857,6 +872,66 @@ export async function toggleCloudLike(
   } else {
     await setDoc(ref, { ...trackFields(track), addedAt: Date.now() });
   }
+}
+
+export async function upsertSeededCloudPlaylist(
+  uid: string,
+  playlistKey: string,
+  name: string,
+  tracks: Track[]
+): Promise<string | null> {
+  const fb = ensureFirebase();
+  if (!fb || tracks.length === 0) return null;
+  const { firestore } = fb;
+
+  const existingSnap = await getDocs(
+    collection(firestore, "users", uid, "playlists")
+  );
+  const existingList = existingSnap.docs.map((d) => ({
+    id: d.id,
+    name: String((d.data() as { name?: unknown }).name || ""),
+  }));
+
+  const existingId = findExistingCloudPlaylistId(
+    existingList,
+    playlistKey,
+    name
+  );
+  if (existingId) {
+    return existingId;
+  }
+
+  const targetId = normalizePlaylistKey(playlistKey) || `seed-${Date.now()}`;
+  const now = Date.now();
+  type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: BatchOp[] = [
+    (b) =>
+      b.set(doc(firestore, "users", uid, "playlists", targetId), {
+        name: name.trim(),
+        createdAt: now,
+      }),
+  ];
+
+  tracks.forEach((t, idx) => {
+    const tRef = doc(firestore, "users", uid, "playlists", targetId, "tracks", t.id);
+    ops.push((b) =>
+      b.set(tRef, {
+        ...trackFields(t),
+        addedAt: now + idx,
+        order: idx,
+      })
+    );
+  });
+
+  for (let i = 0; i < ops.length; i += 450) {
+    const batch = writeBatch(firestore);
+    for (const apply of ops.slice(i, i + 450)) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+
+  return targetId;
 }
 
 export async function createCloudPlaylist(

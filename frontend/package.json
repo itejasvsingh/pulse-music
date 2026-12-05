@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/matcher.test.ts src/lib/piped.test.ts src/lib/yt-downloader-api.test.ts src/lib/lyrics.test.ts src/lib/playlist-import.test.ts src/lib/bulkDownload.test.ts src/lib/music-providers.test.ts src/lib/relay-allowlist.test.ts src/lib/stream-cache.test.ts src/lib/spotify-public.test.ts src/lib/artwork-cache.test.ts src/lib/spotify-liked-seed.test.ts"
+    "test": "node --test src/lib/matcher.test.ts src/lib/piped.test.ts src/lib/yt-downloader-api.test.ts src/lib/lyrics.test.ts src/lib/playlist-import.test.ts src/lib/bulkDownload.test.ts src/lib/music-providers.test.ts src/lib/relay-allowlist.test.ts src/lib/stream-cache.test.ts src/lib/spotify-public.test.ts src/lib/artwork-cache.test.ts src/lib/spotify-liked-seed.test.ts src/lib/account-seed.test.ts"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.32",

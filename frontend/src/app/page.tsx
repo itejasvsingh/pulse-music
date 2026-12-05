@@ -59,6 +59,7 @@ import {
   subscribeCloudPlaylistTracks,
   subscribeCloudPlaylists,
   toggleCloudLike,
+  upsertSeededCloudPlaylist,
   type CloudDownloadManifest,
   type CloudLikedTrack,
   type CloudPlaylist,
@@ -1352,19 +1353,15 @@ export default function PulseApp() {
       if (resolvedLists.length === 0 || cancelled) return;
 
       if (user?.uid) {
-        const snap = await getCloudLibrarySnapshot(user.uid).catch(() => null);
-        const existingNames = new Set(
-          (snap?.playlists ?? []).map((p) => p.name.trim().toLowerCase())
-        );
         for (const pl of resolvedLists) {
           if (cancelled || pl.tracks.length === 0) continue;
           const metaKey = `${pl.playlistKey}:${user.uid}`;
-          if (!existingNames.has(pl.title.trim().toLowerCase())) {
-            const newId = await createCloudPlaylist(user.uid, pl.title);
-            for (const track of pl.tracks) {
-              await addCloudPlaylistTrack(user.uid, newId, track);
-            }
-          }
+          await upsertSeededCloudPlaylist(
+            user.uid,
+            pl.playlistKey,
+            pl.title,
+            pl.tracks
+          );
           await db.syncMeta
             .put({ key: metaKey, value: "1", updatedAt: Date.now() })
             .catch(() => {});
