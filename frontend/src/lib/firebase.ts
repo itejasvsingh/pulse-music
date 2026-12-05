@@ -278,10 +278,40 @@ export async function signInPinAccount(params: {
   if (!fb) throw new Error("Firebase is not configured");
 
   const rawSecret = params.password || params.pin || params.secret || "";
+  const trimmedSecret = rawSecret.trim();
   const trimmedIdentifier = params.identifier.trim();
   const isEmailInput = trimmedIdentifier.includes("@");
   const email = toFirebaseAuthEmail(trimmedIdentifier);
-  const password = toFirebaseAuthPassword(rawSecret);
+  const password = toFirebaseAuthPassword(trimmedSecret);
+
+  const trySignInWithSecretVariants = async (
+    authEmail: string
+  ): Promise<User> => {
+    try {
+      const cred = await signInWithEmailAndPassword(fb.auth, authEmail, password);
+      return cred.user;
+    } catch (err) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code: unknown }).code)
+          : "";
+      if (
+        (code === "auth/invalid-credential" || code === "auth/wrong-password") &&
+        /^\d{6}$/.test(trimmedSecret)
+      ) {
+        const legacyPadded = `pulse_${trimmedSecret}`;
+        if (legacyPadded !== password) {
+          const cred = await signInWithEmailAndPassword(
+            fb.auth,
+            authEmail,
+            legacyPadded
+          );
+          return cred.user;
+        }
+      }
+      throw err;
+    }
+  };
 
   const findPhoneForLinkedEmail = async (
     targetEmail: string
@@ -331,8 +361,7 @@ export async function signInPinAccount(params: {
 
   let user: User;
   try {
-    const cred = await signInWithEmailAndPassword(fb.auth, email, password);
-    user = cred.user;
+    user = await trySignInWithSecretVariants(email);
   } catch (err) {
     const code =
       typeof err === "object" && err !== null && "code" in err
@@ -347,12 +376,7 @@ export async function signInPinAccount(params: {
         trimmedIdentifier.toLowerCase()
       );
       if (linkedPhone) {
-        const cred = await signInWithEmailAndPassword(
-          fb.auth,
-          toFirebaseAuthEmail(linkedPhone),
-          password
-        );
-        user = cred.user;
+        user = await trySignInWithSecretVariants(toFirebaseAuthEmail(linkedPhone));
       } else {
         throw err;
       }
@@ -544,15 +568,15 @@ export function friendlyAuthError(err: unknown): string {
       return "For security, please sign out and sign back in, then try linking your email again.";
     case "auth/wrong-password":
     case "auth/invalid-credential":
-      return "Incorrect email/mobile or PIN/password.";
+      return `Incorrect email/mobile or PIN/password (${code}).`;
     case "auth/user-not-found":
-      return "No account found with that email or mobile number.";
+      return `No account found with that email or mobile number (${code}).`;
     case "auth/invalid-email":
-      return "Please enter a valid email address or mobile number.";
+      return `Please enter a valid email address or mobile number (${code}).`;
     case "auth/too-many-requests":
-      return "Too many attempts — please wait a moment and try again.";
+      return `Too many attempts — please wait a moment and try again (${code}).`;
     case "auth/network-request-failed":
-      return "Network error — check your internet connection.";
+      return `Network error — check your internet connection (${code}).`;
     default:
       console.error("[Pulse Auth Error]", code || "NO_CODE", message);
       return code ? `${code}: ${message}` : message;
