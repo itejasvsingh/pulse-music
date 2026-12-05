@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 os.environ.setdefault("PULSE_API_SECRET", "test-secret")
 
 from fastapi.testclient import TestClient
+import httpx
 
 import main
 
@@ -241,33 +242,32 @@ class PulseBackendTests(unittest.TestCase):
             hashlib.sha256,
         ).hexdigest()
 
-        fake_upstream = MagicMock()
-        fake_upstream.status_code = 200
-        fake_upstream.headers = {
-            "content-type": "audio/mpeg",
-            "content-length": "8",
-            "accept-ranges": "bytes",
-        }
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=b"MP3BYTES",
+                headers={
+                    "content-type": "application/octet-stream",
+                    "content-length": "8",
+                    "accept-ranges": "bytes",
+                },
+            )
 
-        async def iter_bytes(chunk_size: int = 65536):
-            yield b"MP3BYTES"
-
-        fake_upstream.aiter_bytes = iter_bytes
-        fake_upstream.aclose = AsyncMock()
-
-        mock_client = MagicMock()
-        mock_client.build_request.return_value = MagicMock()
-        mock_client.send = AsyncMock(return_value=fake_upstream)
+        real_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            follow_redirects=True,
+        )
 
         with patch(
             "main.socket.getaddrinfo",
             return_value=[(2, 1, 6, "", ("93.184.216.34", 0))],
-        ), patch("main.get_http_client", return_value=mock_client):
+        ), patch("main.get_http_client", return_value=real_client):
             res = self.client.get(
                 "/api/relay",
                 params={"url": target_url, "exp": exp, "sig": sig},
                 headers={"Origin": "https://pulse-music.vercel.app"},
             )
+            asyncio.run(real_client.aclose())
 
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.content, b"MP3BYTES")

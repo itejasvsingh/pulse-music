@@ -1334,13 +1334,14 @@ async def relay_audio(
         upstream_headers["Range"] = range_header
 
     client = get_http_client()
-    req = client.build_request("GET", url, headers=upstream_headers)
+    req = client.build_request(
+        "GET",
+        url,
+        headers=upstream_headers,
+        timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
+    )
     try:
-        upstream = await client.send(
-            req,
-            stream=True,
-            timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
-        )
+        upstream = await client.send(req, stream=True)
     except Exception as exc:
         return JSONResponse(
             status_code=502,
@@ -1355,17 +1356,24 @@ async def relay_audio(
             content={"detail": f"Relay upstream returned HTTP {status}"},
         )
 
-    ct = (upstream.headers.get("content-type") or "audio/mpeg").lower()
-    if ct.startswith("text/html") or ct.startswith("application/json"):
+    raw_ct = (upstream.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if raw_ct.startswith("text/html") or raw_ct.startswith("application/json"):
         await upstream.aclose()
         return JSONResponse(
             status_code=502,
-            content={"detail": f"Relay upstream returned non-audio content-type: {ct}"},
+            content={"detail": f"Relay upstream returned non-audio content-type: {raw_ct}"},
         )
+
+    if not raw_ct or raw_ct == "application/octet-stream":
+        disp = (upstream.headers.get("content-disposition") or "").lower()
+        hint = f"{url.lower()} {disp}"
+        normalized_ct = "audio/mp4" if (".m4a" in hint or ".mp4" in hint) else "audio/mpeg"
+    else:
+        normalized_ct = upstream.headers.get("content-type", "audio/mpeg")
 
     resp_headers: Dict[str, str] = {
         "Accept-Ranges": upstream.headers.get("accept-ranges", "bytes"),
-        "Content-Type": upstream.headers.get("content-type", "audio/mpeg"),
+        "Content-Type": normalized_ct,
         "X-Pulse-Source": "rapidapi-relay",
     }
     for key in ("content-length", "content-range", "cache-control", "content-disposition"):
