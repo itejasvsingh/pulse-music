@@ -3,6 +3,12 @@ import { selectBestPipedAudioStream, type PipedAudioStream } from "./piped.ts";
 import type { Track } from "./types.ts";
 
 const SAAVN_BASE = "https://saavn.sumit.co/api";
+const JIOSAAVN_OFFICIAL_API = "https://www.jiosaavn.com/api.php";
+const JIOSAAVN_HEADERS = {
+  Accept: "application/json",
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+};
 
 export function decodeHtml(str: string): string {
   return str
@@ -100,7 +106,66 @@ export function mapSaavnSong(song: SaavnSong): Track | null {
   };
 }
 
+interface OfficialSaavnSong {
+  id?: string;
+  song?: string;
+  title?: string;
+  album?: string;
+  primary_artists?: string;
+  singers?: string;
+  music?: string;
+  image?: string;
+  duration?: number | string;
+  encrypted_media_url?: string;
+  "320kbps"?: string | boolean;
+}
+
+export function mapOfficialSaavnSong(song: OfficialSaavnSong): Track | null {
+  if (!song.id) return null;
+  const artist = decodeHtml(
+    song.primary_artists || song.singers || song.music || "Unknown Artist"
+  );
+  const title = decodeHtml(song.song || song.title || "Untitled");
+  const album = decodeHtml(song.album || "Single");
+  const duration = Number(song.duration) || 0;
+  const image = (song.image || "").replace(
+    /-(?:50x50|150x150)\./i,
+    "-500x500."
+  );
+
+  return {
+    id: song.id,
+    source: "saavn",
+    title,
+    artist,
+    album,
+    image,
+    duration,
+  };
+}
+
 export async function searchSaavn(query: string, limit = 20): Promise<Track[]> {
+  try {
+    const res = await fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(query)}&n=${limit}`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as { results?: OfficialSaavnSong[] };
+      const results = Array.isArray(json?.results) ? json.results : [];
+      const mapped = results
+        .map(mapOfficialSaavnSong)
+        .filter((t): t is Track => t !== null);
+      if (mapped.length > 0) return mapped;
+    }
+  } catch {
+    // Fall back to legacy Saavn mirror below
+  }
+
   const res = await fetch(
     `${SAAVN_BASE}/search/songs?query=${encodeURIComponent(query)}&limit=${limit}`,
     {
@@ -121,6 +186,47 @@ export async function getSaavnStream(
   id: string,
   quality: "160kbps" | "320kbps" = "160kbps"
 ): Promise<string> {
+  try {
+    const detailsRes = await fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=song.getDetails&cc=in&_marker=0&_format=json&pids=${encodeURIComponent(id)}`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+    if (detailsRes.ok) {
+      const detailsJson = (await detailsRes.json()) as Record<
+        string,
+        OfficialSaavnSong
+      > & { songs?: OfficialSaavnSong[] };
+      const song = detailsJson?.[id] ?? detailsJson?.songs?.[0];
+      const encUrl = song?.encrypted_media_url;
+      if (encUrl) {
+        const bitrate =
+          quality === "320kbps" && String(song?.["320kbps"]) === "true"
+            ? 320
+            : 160;
+        const authRes = await fetch(
+          `${JIOSAAVN_OFFICIAL_API}?__call=song.generateAuthToken&url=${encodeURIComponent(encUrl)}&bitrate=${bitrate}&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
+          {
+            headers: JIOSAAVN_HEADERS,
+            signal: AbortSignal.timeout(8000),
+            cache: "no-store",
+          }
+        );
+        if (authRes.ok) {
+          const authJson = (await authRes.json()) as { auth_url?: string };
+          if (authJson?.auth_url) {
+            return authJson.auth_url;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall back to legacy Saavn mirror below
+  }
+
   const res = await fetch(`${SAAVN_BASE}/songs/${encodeURIComponent(id)}`, {
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(8000),
@@ -141,6 +247,34 @@ export async function getSaavnStream(
 }
 
 export async function getSaavnRelated(id: string, limit = 15): Promise<Track[]> {
+  try {
+    const res = await fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=reco.getreco&pid=${encodeURIComponent(id)}&_format=json&_marker=0&cc=in`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as
+        | OfficialSaavnSong[]
+        | Record<string, OfficialSaavnSong[]>;
+      const items = Array.isArray(json)
+        ? json
+        : Array.isArray(json?.[id])
+          ? json[id]
+          : Object.values(json || {}).flat();
+      const mapped = items
+        .slice(0, limit)
+        .map(mapOfficialSaavnSong)
+        .filter((t): t is Track => t !== null);
+      if (mapped.length > 0) return mapped;
+    }
+  } catch {
+    // Fall back to legacy Saavn mirror below
+  }
+
   const res = await fetch(
     `${SAAVN_BASE}/songs/${encodeURIComponent(id)}/suggestions?limit=${limit}`,
     {

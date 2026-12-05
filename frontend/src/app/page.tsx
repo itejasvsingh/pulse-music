@@ -1402,20 +1402,24 @@ export default function PulseApp() {
           pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
             ? "spotify_liked_12052026"
             : pl.playlistKey;
-        await upsertSeededCloudPlaylist(
+        const syncedId = await upsertSeededCloudPlaylist(
           activeUid,
           cloudKey,
           pl.title,
           pl.tracks,
           excludedTrackIds
         );
-        await db.syncMeta
-          .put({ key: metaKey, value: "1", updatedAt: Date.now() })
-          .catch(() => {});
+        if (syncedId) {
+          await db.syncMeta
+            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
       }
     }
 
-    void seedFeaturedSpotifyPlaylists().catch(() => {});
+    void seedFeaturedSpotifyPlaylists().catch((err) => {
+      console.warn("Failed to seed featured playlists", err);
+    });
     return () => {
       cancelled = true;
     };

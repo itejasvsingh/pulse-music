@@ -1,7 +1,7 @@
 import type { Track } from "./types.ts";
 
 export const SPOTIFY_LIKED_PLAYLIST_KEY = "spotify_liked_12052026";
-export const SPOTIFY_LIKED_SEED_SYNC_KEY = "spotify_liked_12052026_v3";
+export const SPOTIFY_LIKED_SEED_SYNC_KEY = "spotify_liked_12052026_v4";
 export const SPOTIFY_LIKED_PLAYLIST_TITLE = "Spotify Liked Songs";
 
 const UI_CHROME_STRINGS = new Set([
