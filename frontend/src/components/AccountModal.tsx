@@ -14,12 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   friendlyAuthError,
   isFirebaseConfigured,
+  linkAccountCredentials,
   resetPasswordEmail,
-  signInEmail,
-  signInPhonePin,
+  signInPinAccount,
   signOutUser,
-  signUpEmail,
-  signUpPhonePin,
+  signUpPinAccount,
 } from "@/lib/firebase";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { formatBytes } from "@/lib/format";
@@ -59,11 +58,19 @@ export function AccountModal({
   onClose,
 }: AccountModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [authMethod, setAuthMethod] = useState<"email" | "phone">("email");
+  const [credentialType, setCredentialType] = useState<"pin" | "password">("pin");
+  const [identifier, setIdentifier] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [pin, setPin] = useState("");
+  const [linkEmail, setLinkEmail] = useState("");
+  const [linkPhone, setLinkPhone] = useState("");
+  const [securityType, setSecurityType] = useState<"pin" | "password">("pin");
+  const [newPin, setNewPin] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [linkedEmailOverride, setLinkedEmailOverride] = useState<string | null>(null);
+  const [linkedPhoneOverride, setLinkedPhoneOverride] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -80,33 +87,36 @@ export function AccountModal({
 
   if (!open) return null;
 
+  const isCredentialValid =
+    credentialType === "pin"
+      ? /^\d{4,6}$/.test(pin.trim())
+      : password.length >= 6;
+  const isFormValid =
+    mode === "signin"
+      ? Boolean(identifier.trim()) && isCredentialValid
+      : (Boolean(email.trim()) || Boolean(phoneNumber.trim())) && isCredentialValid;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    if (authMethod === "email") {
-      if (!email.trim() || password.length < 6) return;
-    } else {
-      if (!phoneNumber.trim() || !/^\d{4,6}$/.test(pin.trim())) return;
-    }
+    if (busy || !isFormValid) return;
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      if (authMethod === "email") {
-        if (mode === "signin") {
-          await signInEmail(email.trim(), password);
-        } else {
-          await signUpEmail(email.trim(), password);
-        }
-        setPassword("");
+      if (mode === "signin") {
+        await signInPinAccount({
+          identifier: identifier.trim(),
+          ...(credentialType === "pin" ? { pin: pin.trim() } : { password }),
+        });
       } else {
-        if (mode === "signin") {
-          await signInPhonePin(phoneNumber.trim(), pin.trim());
-        } else {
-          await signUpPhonePin(phoneNumber.trim(), pin.trim());
-        }
-        setPin("");
+        await signUpPinAccount({
+          ...(email.trim() ? { email: email.trim() } : {}),
+          ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}),
+          ...(credentialType === "pin" ? { pin: pin.trim() } : { password }),
+        });
       }
+      setPassword("");
+      setPin("");
       onClose();
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -116,8 +126,8 @@ export function AccountModal({
   };
 
   const handleForgotPassword = async () => {
-    const trimmed = email.trim();
-    if (!trimmed) {
+    const trimmed = identifier.trim();
+    if (!trimmed || !trimmed.includes("@")) {
       setError("Enter your email address above first.");
       return;
     }
@@ -127,6 +137,40 @@ export function AccountModal({
     try {
       await resetPasswordEmail(trimmed);
       setInfo(`Password reset email sent to ${trimmed}. Check your inbox.`);
+    } catch (err) {
+      setError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateAccountSecurity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const nextEmail = linkEmail.trim();
+    const nextPhone = linkPhone.trim();
+    const nextPinVal = securityType === "pin" ? newPin.trim() : "";
+    const nextPasswordVal = securityType === "password" ? newPassword : "";
+
+    if (!nextEmail && !nextPhone && !nextPinVal && !nextPasswordVal) return;
+
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      const updated = await linkAccountCredentials({
+        ...(nextEmail ? { email: nextEmail } : {}),
+        ...(nextPhone ? { phoneNumber: nextPhone } : {}),
+        ...(nextPinVal ? { pin: nextPinVal } : {}),
+        ...(nextPasswordVal ? { password: nextPasswordVal } : {}),
+      });
+      if (updated.email) setLinkedEmailOverride(updated.email);
+      if (updated.phoneNumber) setLinkedPhoneOverride(updated.phoneNumber);
+      setLinkEmail("");
+      setLinkPhone("");
+      setNewPin("");
+      setNewPassword("");
+      setInfo("Account details updated.");
     } catch (err) {
       setError(friendlyAuthError(err));
     } finally {
@@ -174,15 +218,132 @@ export function AccountModal({
           </p>
         ) : user ? (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-3.5">
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 p-3.5 space-y-1">
               <p className="text-xs text-zinc-500">Signed in as</p>
-              <p className="truncate text-sm font-semibold text-zinc-900 mt-0.5">
-                {user.email || user.phoneNumber || "Phone account"}
+              <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {linkedEmailOverride || user.email || linkedPhoneOverride || user.phoneNumber || "Pulse account"}
               </p>
-              <p className="text-xs text-emerald-700 mt-1">
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-500 pt-0.5">
+                <span>
+                  Email: {linkedEmailOverride || user.email || "Not linked"}
+                </span>
+                <span>
+                  Mobile: {linkedPhoneOverride || user.phoneNumber || "Not linked"}
+                </span>
+              </div>
+              <p className="text-xs text-emerald-700 dark:text-emerald-400 pt-0.5">
                 Likes, playlists, and downloads manifest sync automatically.
               </p>
             </div>
+
+            <form
+              onSubmit={handleUpdateAccountSecurity}
+              className="rounded-2xl border border-zinc-200 dark:border-zinc-700 p-3.5 space-y-2.5"
+            >
+              <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Link email / mobile &amp; switch PIN or password
+              </p>
+
+              {!(linkedEmailOverride || user.email) && (
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={linkEmail}
+                  onChange={(e) => setLinkEmail(e.target.value)}
+                  placeholder="Link email address"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
+                />
+              )}
+
+              {!(linkedPhoneOverride || user.phoneNumber) && (
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  value={linkPhone}
+                  onChange={(e) => setLinkPhone(e.target.value)}
+                  placeholder="Link mobile (e.g. +919876543210)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
+                />
+              )}
+
+              <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-0.5 w-full">
+                <button
+                  type="button"
+                  onClick={() => setSecurityType("pin")}
+                  className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition ${
+                    securityType === "pin"
+                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-500"
+                  }`}
+                >
+                  Set / change PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSecurityType("password")}
+                  className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition ${
+                    securityType === "password"
+                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-500"
+                  }`}
+                >
+                  Set / change Password
+                </button>
+              </div>
+
+              {securityType === "pin" ? (
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4,6}"
+                  maxLength={6}
+                  autoComplete="off"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="New 4–6 digit PIN (optional)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
+                />
+              ) : (
+                <input
+                  type="password"
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (min 6 chars, optional)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
+                />
+              )}
+
+              {error && (
+                <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {error}
+                </p>
+              )}
+
+              {info && (
+                <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                  {info}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={
+                  busy ||
+                  (!linkEmail.trim() &&
+                    !linkPhone.trim() &&
+                    (securityType === "pin"
+                      ? !/^\d{4,6}$/.test(newPin.trim())
+                      : newPassword.length < 6))
+                }
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 py-2 text-xs font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
+              >
+                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save account updates
+              </button>
+            </form>
+
             <button
               type="button"
               disabled={busy}
@@ -190,12 +351,14 @@ export function AccountModal({
                 setBusy(true);
                 try {
                   await signOutUser();
+                  setLinkedEmailOverride(null);
+                  setLinkedPhoneOverride(null);
                   onClose();
                 } finally {
                   setBusy(false);
                 }
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 bg-white py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-2.5 text-sm font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-50 dark:hover:bg-zinc-800"
             >
               <LogOut className="h-4 w-4" />
               Sign out
@@ -204,42 +367,9 @@ export function AccountModal({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <p className="text-xs text-zinc-500">
-              Sign in with email or phone + PIN to sync your likes, playlists,
-              and downloads manifest across devices.
+              Sign in with email or mobile using a PIN or password. You can link
+              both and switch between PIN and password anytime.
             </p>
-
-            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod("email");
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  authMethod === "email"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Email
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod("phone");
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  authMethod === "phone"
-                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                    : "text-zinc-500"
-                }`}
-              >
-                Phone + PIN
-              </button>
-            </div>
 
             <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
               <button
@@ -274,18 +404,84 @@ export function AccountModal({
               </button>
             </div>
 
-            {authMethod === "email" ? (
+            {mode === "signin" ? (
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="Email or mobile (e.g. +919876543210)"
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+              />
+            ) : (
               <>
                 <input
                   type="email"
-                  required
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address"
+                  placeholder="Email address (optional if mobile entered)"
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
                 />
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="Mobile with country code (e.g. +919876543210)"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+                />
+              </>
+            )}
 
+            <div className="inline-flex rounded-xl bg-zinc-100 dark:bg-zinc-800 p-1 w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  setCredentialType("pin");
+                  setError(null);
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  credentialType === "pin"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                Use PIN
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCredentialType("password");
+                  setError(null);
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  credentialType === "password"
+                    ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                Use Password
+              </button>
+            </div>
+
+            {credentialType === "pin" ? (
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{4,6}"
+                required
+                minLength={4}
+                maxLength={6}
+                autoComplete="off"
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="4–6 digit PIN"
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
+              />
+            ) : (
+              <>
                 <input
                   type="password"
                   required
@@ -299,7 +495,7 @@ export function AccountModal({
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
                 />
 
-                {mode === "signin" && (
+                {mode === "signin" && identifier.includes("@") && (
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -311,32 +507,6 @@ export function AccountModal({
                     </button>
                   </div>
                 )}
-              </>
-            ) : (
-              <>
-                <input
-                  type="tel"
-                  required
-                  autoComplete="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="Phone with country code (e.g. +919876543210)"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-                />
-
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]{4,6}"
-                  required
-                  minLength={4}
-                  maxLength={6}
-                  autoComplete="off"
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="4–6 digit PIN"
-                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 focus:bg-white dark:focus:bg-zinc-900"
-                />
               </>
             )}
 
@@ -354,12 +524,7 @@ export function AccountModal({
 
             <button
               type="submit"
-              disabled={
-                busy ||
-                (authMethod === "email"
-                  ? !email.trim() || password.length < 6
-                  : !phoneNumber.trim() || !/^\d{4,6}$/.test(pin.trim()))
-              }
+              disabled={busy || !isFormValid}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 dark:bg-zinc-100 py-2.5 text-sm font-semibold text-white dark:text-zinc-900 transition hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}

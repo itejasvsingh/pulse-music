@@ -28,8 +28,11 @@ from ytmusicapi import YTMusic
 
 from phone_auth import (
     error_response as phone_error_response,
+    link_pin_account_sync,
     login_phone_pin_sync,
+    login_pin_sync,
     signup_phone_pin_sync,
+    signup_pin_sync,
 )
 
 CACHE_DIR = Path(os.getenv("PULSE_CACHE_DIR", "/tmp/pulse_cache"))
@@ -1262,6 +1265,87 @@ async def auth_phone_login(payload: PhonePinRequest):
     try:
         status, body = await asyncio.to_thread(
             login_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+class PinSignupRequest(BaseModel):
+    email: Optional[str] = None
+    phoneNumber: Optional[str] = None
+    pin: Optional[str] = None
+    password: Optional[str] = None
+
+
+class PinLoginRequest(BaseModel):
+    identifier: str
+    pin: Optional[str] = None
+    password: Optional[str] = None
+
+
+class PinLinkRequest(BaseModel):
+    email: Optional[str] = None
+    phoneNumber: Optional[str] = None
+    pin: Optional[str] = None
+    password: Optional[str] = None
+
+
+@app.post("/api/auth/pin/signup", dependencies=[Depends(verify_secret)])
+async def auth_pin_signup(payload: PinSignupRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            signup_pin_sync, payload.email, payload.phoneNumber, payload.pin, payload.password
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+@app.post("/api/auth/pin/login", dependencies=[Depends(verify_secret)])
+async def auth_pin_login(payload: PinLoginRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            login_pin_sync, payload.identifier, payload.pin, payload.password
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+@app.post("/api/auth/pin/link", dependencies=[Depends(verify_secret)])
+async def auth_pin_link(
+    payload: PinLinkRequest, authorization: str = Header(default="")
+):
+    id_token = (
+        authorization[7:].strip()
+        if authorization.lower().startswith("bearer ")
+        else ""
+    )
+    if not id_token:
+        return phone_error_response(
+            401, {"code": "INVALID_TOKEN", "detail": "Missing Firebase ID token."}
+        )
+    try:
+        status, body = await asyncio.to_thread(
+            link_pin_account_sync,
+            id_token,
+            payload.email,
+            payload.phoneNumber,
+            payload.pin,
+            payload.password,
         )
         if status != 200:
             return phone_error_response(status, body)

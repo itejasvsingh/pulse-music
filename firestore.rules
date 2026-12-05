@@ -59,6 +59,18 @@ service cloud.firestore {
     //   - Stores phone-number + bcrypt PIN hashes; strictly denied to all
     //     client reads and writes.
     //
+    // Collection: pinAccounts (server-only via Firebase Admin SDK)
+    // Document ID: {doc} (account ID)
+    // Fields:
+    //   - Stores unified email/phone + bcrypt PIN accounts; strictly denied
+    //     to all client reads and writes.
+    //
+    // Collection: pinIdentities (server-only via Firebase Admin SDK)
+    // Document ID: {doc} (normalized email/phone identifier lookup key)
+    // Fields:
+    //   - Stores identifier-to-account lookup mappings; strictly denied to all
+    //     client reads and writes.
+    //
     // ===============================================================
 
     // ===============================================================
@@ -200,6 +212,20 @@ service cloud.firestore {
     // Accessed exclusively via Firebase Admin SDK (which bypasses rules);
     // all client-side reads and writes are strictly denied.
     match /phoneAccounts/{doc} {
+      allow read, write: if false;
+    }
+
+    // Server-only collection storing unified email/phone + bcrypt PIN accounts.
+    // Accessed exclusively via Firebase Admin SDK (which bypasses rules);
+    // all client-side reads and writes are strictly denied.
+    match /pinAccounts/{doc} {
+      allow read, write: if false;
+    }
+
+    // Server-only collection storing identifier lookup mappings for PIN accounts.
+    // Accessed exclusively via Firebase Admin SDK (which bypasses rules);
+    // all client-side reads and writes are strictly denied.
+    match /pinIdentities/{doc} {
       allow read, write: if false;
     }
 

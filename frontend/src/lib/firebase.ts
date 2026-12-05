@@ -143,6 +143,125 @@ export async function signUpPhonePin(
   return callPhonePinEndpoint("/api/auth/phone/signup", phoneNumber, pin);
 }
 
+export async function signUpPinAccount(params: {
+  email?: string;
+  phoneNumber?: string;
+  pin?: string;
+  password?: string;
+}): Promise<User> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+
+  const res = await fetch("/api/auth/pin/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    code?: string;
+    detail?: string;
+  };
+  if (!res.ok || !data.token) {
+    const err = new Error(data.detail || "Account creation failed.") as Error & {
+      code?: string;
+    };
+    err.code = data.code || "PIN_AUTH_ERROR";
+    throw err;
+  }
+  const cred = await signInWithCustomToken(fb.auth, data.token);
+  return cred.user;
+}
+
+export async function signInPinAccount(params: {
+  identifier: string;
+  pin?: string;
+  password?: string;
+}): Promise<User> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+
+  const res = await fetch("/api/auth/pin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    code?: string;
+    detail?: string;
+  };
+  if (
+    !res.ok &&
+    data.code === "UNKNOWN_ACCOUNT" &&
+    params.password &&
+    params.identifier.includes("@")
+  ) {
+    // Fallback for legacy Firebase Email+Password accounts
+    return signInEmail(params.identifier.trim(), params.password);
+  }
+  if (!res.ok || !data.token) {
+    const err = new Error(data.detail || "Sign in failed.") as Error & {
+      code?: string;
+    };
+    err.code = data.code || "PIN_AUTH_ERROR";
+    throw err;
+  }
+  const cred = await signInWithCustomToken(fb.auth, data.token);
+  return cred.user;
+}
+
+export async function linkAccountCredentials(params: {
+  email?: string;
+  phoneNumber?: string;
+  pin?: string;
+  password?: string;
+}): Promise<{
+  uid: string;
+  email?: string | null;
+  phoneNumber?: string | null;
+  hasPin?: boolean;
+  hasPassword?: boolean;
+}> {
+  const fb = ensureFirebase();
+  if (!fb || !fb.auth.currentUser) {
+    throw new Error("Please sign in first.");
+  }
+  const idToken = await fb.auth.currentUser.getIdToken();
+  const res = await fetch("/api/auth/pin/link", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    uid?: string;
+    email?: string | null;
+    phoneNumber?: string | null;
+    hasPin?: boolean;
+    hasPassword?: boolean;
+    code?: string;
+    detail?: string;
+  };
+  if (!res.ok) {
+    const err = new Error(data.detail || "Failed to update account.") as Error & {
+      code?: string;
+    };
+    err.code = data.code || "LINK_ERROR";
+    throw err;
+  }
+  await fb.auth.currentUser.reload();
+  return {
+    uid: data.uid || fb.auth.currentUser.uid,
+    email: data.email ?? fb.auth.currentUser.email,
+    phoneNumber: data.phoneNumber ?? fb.auth.currentUser.phoneNumber,
+    hasPin: data.hasPin,
+    hasPassword: data.hasPassword,
+  };
+}
+
 export function friendlyAuthError(err: unknown): string {
   const code =
     typeof err === "object" && err !== null && "code" in err
@@ -165,14 +284,25 @@ export function friendlyAuthError(err: unknown): string {
     case "auth/network-request-failed":
       return "Network error — check your internet connection.";
     case "WRONG_PIN":
+    case "WRONG_PASSWORD":
+    case "NO_PIN_SET":
+    case "NO_PASSWORD_SET":
     case "UNKNOWN_PHONE":
+    case "UNKNOWN_ACCOUNT":
     case "LOCKED_OUT":
     case "WEAK_PIN":
     case "PHONE_EXISTS":
+    case "EMAIL_EXISTS":
     case "INVALID_PHONE":
+    case "INVALID_EMAIL":
     case "INVALID_PIN":
+    case "INVALID_PASSWORD":
+    case "PIN_REQUIRED":
+    case "MISSING_IDENTIFIER":
+    case "MISSING_CREDENTIAL":
+    case "INVALID_TOKEN":
     case "PHONE_AUTH_UNCONFIGURED":
-      return err instanceof Error ? err.message : "Phone authentication failed.";
+      return err instanceof Error ? err.message : "Authentication failed.";
     default:
       return err instanceof Error ? err.message : "Authentication failed.";
   }

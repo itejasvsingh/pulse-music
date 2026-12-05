@@ -482,6 +482,167 @@ class PulseBackendTests(unittest.TestCase):
             )
             self.assertEqual(res_locked.status_code, 429)
 
+    def test_pin_email_phone_linking_and_password_interchange(self) -> None:
+        collections: dict = {}
+
+        class FakeSnap:
+            def __init__(self, col_name: str, key: str):
+                self._col = collections.setdefault(col_name, {})
+                self._key = key
+                self.exists = key in self._col
+
+            def to_dict(self):
+                return dict(self._col[self._key])
+
+        class FakeDocRef:
+            def __init__(self, col_name: str, key: str):
+                self._col_name = col_name
+                self._col = collections.setdefault(col_name, {})
+                self._key = key
+
+            def get(self):
+                return FakeSnap(self._col_name, self._key)
+
+            def set(self, data):
+                self._col[self._key] = dict(data)
+
+            def update(self, fields):
+                self._col[self._key].update(fields)
+
+        class FakeCol:
+            def __init__(self, name: str):
+                self._name = name
+
+            def document(self, key: str):
+                return FakeDocRef(self._name, key)
+
+        class FakeDB:
+            def collection(self, name: str):
+                return FakeCol(name)
+
+        class FakeUserRecord:
+            def __init__(self, uid: str, email=None, phone_number=None):
+                self.uid = uid
+                self.email = email
+                self.phone_number = phone_number
+
+        users_by_uid: dict = {}
+        fake_auth = MagicMock()
+        fake_auth.create_custom_token.side_effect = lambda uid: f"tok:{uid}".encode("utf-8")
+
+        def fake_get_user(uid):
+            if uid not in users_by_uid:
+                raise KeyError(uid)
+            return users_by_uid[uid]
+
+        def fake_create_user(**kwargs):
+            rec = FakeUserRecord(
+                uid=kwargs["uid"],
+                email=kwargs.get("email"),
+                phone_number=kwargs.get("phone_number"),
+            )
+            users_by_uid[rec.uid] = rec
+            return rec
+
+        def fake_update_user(uid, **kwargs):
+            rec = users_by_uid[uid]
+            if "email" in kwargs:
+                rec.email = kwargs["email"]
+            if "phone_number" in kwargs:
+                rec.phone_number = kwargs["phone_number"]
+            return rec
+
+        def fake_get_by_email(email):
+            for rec in users_by_uid.values():
+                if rec.email == email:
+                    return rec
+            raise KeyError(email)
+
+        def fake_get_by_phone(phone):
+            for rec in users_by_uid.values():
+                if rec.phone_number == phone:
+                    return rec
+            raise KeyError(phone)
+
+        fake_auth.get_user.side_effect = fake_get_user
+        fake_auth.create_user.side_effect = fake_create_user
+        fake_auth.update_user.side_effect = fake_update_user
+        fake_auth.get_user_by_email.side_effect = fake_get_by_email
+        fake_auth.get_user_by_phone_number.side_effect = fake_get_by_phone
+
+        fake_db = FakeDB()
+        with patch("phone_auth._get_firebase_clients", return_value=(fake_auth, fake_db)):
+            # 1. Signup with email + PIN only (no password)
+            res_signup = self.client.post(
+                "/api/auth/pin/signup",
+                json={"email": "User@Example.com", "pin": "7391"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_signup.status_code, 200)
+            uid = res_signup.json()["uid"]
+            self.assertEqual(res_signup.json()["email"], "user@example.com")
+
+            # 2. Login with email + PIN
+            res_login_email = self.client.post(
+                "/api/auth/pin/login",
+                json={"identifier": "user@example.com", "pin": "7391"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_login_email.status_code, 200)
+            self.assertEqual(res_login_email.json()["uid"], uid)
+
+            # 3. Link mobile number + add a password while signed in
+            fake_auth.verify_id_token.return_value = {"uid": uid}
+            res_link = self.client.post(
+                "/api/auth/pin/link",
+                json={"phoneNumber": "+919876543210", "password": "secret-pass-99"},
+                headers={**self.headers, "Authorization": "Bearer fake-id-token"},
+            )
+            self.assertEqual(res_link.status_code, 200)
+            self.assertEqual(res_link.json()["phoneNumber"], "+919876543210")
+            self.assertTrue(res_link.json()["hasPin"])
+            self.assertTrue(res_link.json()["hasPassword"])
+
+            # 4. Login with mobile + PIN AND mobile + password -> same uid
+            res_phone_pin = self.client.post(
+                "/api/auth/pin/login",
+                json={"identifier": "+919876543210", "pin": "7391"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_phone_pin.status_code, 200)
+            self.assertEqual(res_phone_pin.json()["uid"], uid)
+
+            res_phone_pass = self.client.post(
+                "/api/auth/pin/login",
+                json={"identifier": "+919876543210", "password": "secret-pass-99"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_phone_pass.status_code, 200)
+            self.assertEqual(res_phone_pass.json()["uid"], uid)
+
+            # 5. Switch/update PIN -> old PIN fails, new PIN succeeds
+            res_repin = self.client.post(
+                "/api/auth/pin/link",
+                json={"pin": "8492"},
+                headers={**self.headers, "Authorization": "Bearer fake-id-token"},
+            )
+            self.assertEqual(res_repin.status_code, 200)
+
+            res_old_pin = self.client.post(
+                "/api/auth/pin/login",
+                json={"identifier": "user@example.com", "pin": "7391"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_old_pin.status_code, 401)
+
+            res_new_pin = self.client.post(
+                "/api/auth/pin/login",
+                json={"identifier": "user@example.com", "pin": "8492"},
+                headers=self.headers,
+            )
+            self.assertEqual(res_new_pin.status_code, 200)
+            self.assertEqual(res_new_pin.json()["uid"], uid)
+
 
 if __name__ == "__main__":
     unittest.main()
