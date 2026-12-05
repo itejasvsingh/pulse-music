@@ -568,7 +568,6 @@ export default function PulseApp() {
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.playbackRate = playbackRateRef.current;
-        audio.load();
         if (resumeAtSeconds && resumeAtSeconds > 0) {
           const applyResumeSeek = () => {
             if (reqId !== playReqSeqRef.current) return;
