@@ -608,22 +608,39 @@ function mergeYouTubeSearchResults(
 
 async function searchYouTubeWithFilter(
   query: string,
-  filter: "music_songs" | "videos"
+  filter: "music_songs" | "videos",
+  pipedTimeoutMs?: number
 ): Promise<Track[]> {
   const hasRapidApi3 = Boolean(getRapidApi3Config());
+  let pipedError: unknown;
 
-  if (hasRapidApi3) {
-    try {
-      const rapidTracks = await searchYouTubeMusicRapidAPI(query, filter);
-      if (rapidTracks.length > 0) {
-        return rapidTracks;
-      }
-    } catch {
-      // Fall back to Piped when RapidAPI fails or times out
-    }
+  try {
+    const pipedTracks = await searchPipedYouTube(
+      query,
+      filter,
+      pipedTimeoutMs ?? (hasRapidApi3 ? 2500 : 4000)
+    );
+    if (pipedTracks.length > 0) return pipedTracks;
+  } catch (error) {
+    pipedError = error;
   }
 
-  return searchPipedYouTube(query, filter, hasRapidApi3 ? 2500 : 4000);
+  if (!hasRapidApi3) {
+    if (pipedError) throw pipedError;
+    return [];
+  }
+
+  try {
+    return await searchYouTubeMusicRapidAPI(query, filter);
+  } catch (rapidError) {
+    if (pipedError) {
+      throw new AggregateError(
+        [pipedError, rapidError],
+        "Piped and RapidAPI YouTube searches failed"
+      );
+    }
+    throw rapidError;
+  }
 }
 
 export async function searchYouTube(
@@ -640,7 +657,7 @@ export async function searchYouTube(
   if (terms.length === 0 || matchingMusic.length >= 3) return musicTracks;
 
   try {
-    const videoResults = await searchPipedYouTube(query, "videos", 2500);
+    const videoResults = await searchYouTubeWithFilter(query, "videos", 2500);
     return mergeYouTubeSearchResults(
       matchingMusic,
       videoResults,

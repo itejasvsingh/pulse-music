@@ -84,7 +84,7 @@ test("searchYouTubeMusicRapidAPI maps response, decodes HTML, and caches query",
   }
 });
 
-test("searchYouTube prefers RapidAPI and only supplements sparse song results", async () => {
+test("searchYouTube prefers Piped and uses RapidAPI only as a fallback", async () => {
   const origFetch = globalThis.fetch;
   const origHost = process.env.RAPIDAPI3_HOST;
   const origKey = process.env.RAPIDAPI3_KEY;
@@ -92,134 +92,98 @@ test("searchYouTube prefers RapidAPI and only supplements sparse song results", 
   clearRapidApiSearchCache();
 
   try {
-    // 1. RapidAPI configured and succeeds -> Piped is NOT called
     process.env.RAPIDAPI3_HOST = "youtube-music-api3.p.rapidapi.com";
     process.env.RAPIDAPI3_KEY = "test-rapidapi3-key";
-    let pipedCalled = false;
     let rapidCalled = false;
-
     globalThis.fetch = async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("youtube-music-api3.p.rapidapi.com")) {
         rapidCalled = true;
-        return new Response(
-          JSON.stringify({
-            results: [
-              {
-                videoId: "xyz98765432",
-                title: "RapidAPI Primary Song",
-                artist: "RapidAPI Artist",
-                duration_seconds: 200,
-              },
-              {
-                videoId: "abc98765432",
-                title: "Primary Song (Live)",
-                artist: "Another Artist",
-                duration_seconds: 210,
-              },
-              {
-                videoId: "def98765432",
-                title: "Primary Song Acoustic",
-                artist: "Third Artist",
-                duration_seconds: 190,
-              },
-            ],
-          }),
-          { status: 200 }
-        );
+        throw new Error("RapidAPI must not be used when Piped has results");
       }
-      pipedCalled = true;
-      return new Response(JSON.stringify({ items: [] }), { status: 200 });
-    };
-
-    const primaryResult = await searchYouTube("primary song");
-    assert.equal(rapidCalled, true);
-    assert.equal(pipedCalled, false);
-    assert.equal(primaryResult.length, 3);
-    assert.equal(primaryResult[0].id, "xyz98765432");
-    assert.equal(primaryResult[0].source, "youtube");
-
-    // 2. RapidAPI fails -> falls back to Piped
-    clearRapidApiSearchCache();
-    pipedCalled = false;
-    rapidCalled = false;
-
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-        return new Response(null, { status: 500 });
-      }
-      pipedCalled = true;
+      const filter = new URL(url).searchParams.get("filter");
       return new Response(
         JSON.stringify({
-          items: [
-            {
-              url: "/watch?v=abc12345678",
-              title: "Piped Fallback Song",
-              uploaderName: "Piped Artist",
-              duration: 180,
-            },
-          ],
+          items:
+            filter === "music_songs"
+              ? [
+                  {
+                    url: "/watch?v=abc12345678",
+                    title: "Primary Song One",
+                    uploaderName: "Piped Artist",
+                    duration: 180,
+                  },
+                  {
+                    url: "/watch?v=def12345678",
+                    title: "Primary Song Two",
+                    uploaderName: "Piped Artist",
+                    duration: 190,
+                  },
+                  {
+                    url: "/watch?v=ghi12345678",
+                    title: "Primary Song Three",
+                    uploaderName: "Piped Artist",
+                    duration: 200,
+                  },
+                ]
+              : [],
         }),
         { status: 200 }
       );
     };
 
-    const fallbackOnError = await searchYouTube("rapid fail query");
-    assert.equal(rapidCalled, true);
-    assert.equal(pipedCalled, true);
-    assert.equal(fallbackOnError.length, 1);
-    assert.equal(fallbackOnError[0].id, "abc12345678");
+    const pipedResult = await searchYouTube("primary song");
+    assert.equal(rapidCalled, false);
+    assert.equal(pipedResult.length, 3);
+    assert.equal(pipedResult[0].id, "abc12345678");
+    assert.equal(pipedResult[0].source, "youtube");
 
-    // 3. RapidAPI returns empty -> falls back to Piped
-    clearRapidApiSearchCache();
-    pipedCalled = false;
-    rapidCalled = false;
-
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-        return new Response(JSON.stringify({ results: [] }), { status: 200 });
-      }
-      pipedCalled = true;
-      return new Response(
-        JSON.stringify({
-          items: [
-            {
-              url: "/watch?v=def12345678",
-              title: "Piped Empty Fallback",
-              uploaderName: "Piped Artist",
-              duration: 190,
-            },
-          ],
-        }),
-        { status: 200 }
-      );
+    const rapidResults = {
+      results: [
+        {
+          videoId: "xyz98765432",
+          title: "RapidAPI Primary Song",
+          artist: "RapidAPI Artist",
+          duration_seconds: 200,
+        },
+        {
+          videoId: "uvw98765432",
+          title: "Primary Song (Live)",
+          artist: "Another Artist",
+          duration_seconds: 210,
+        },
+        {
+          videoId: "rst98765432",
+          title: "Primary Song Acoustic",
+          artist: "Third Artist",
+          duration_seconds: 190,
+        },
+      ],
     };
 
-    const fallbackOnEmpty = await searchYouTube("rapid empty query");
-    assert.equal(rapidCalled, true);
-    assert.equal(pipedCalled, true);
-    assert.equal(fallbackOnEmpty.length, 1);
-    assert.equal(fallbackOnEmpty[0].id, "def12345678");
+    for (const pipedMode of ["failure", "empty"] as const) {
+      clearRapidApiSearchCache();
+      rapidCalled = false;
+      globalThis.fetch = async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+          rapidCalled = true;
+          return new Response(JSON.stringify(rapidResults), { status: 200 });
+        }
+        if (pipedMode === "failure") return new Response(null, { status: 503 });
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      };
 
-    // 4. Env vars unset -> skips RapidAPI and preserves Piped error behavior
+      const fallbackResult = await searchYouTube(`fallback ${pipedMode} query`);
+      assert.equal(rapidCalled, true);
+      assert.equal(fallbackResult.length, 3);
+      assert.equal(fallbackResult[0].id, "xyz98765432");
+    }
+
     delete process.env.RAPIDAPI3_HOST;
     delete process.env.RAPIDAPI3_KEY;
-    rapidCalled = false;
-
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-      }
-      return new Response(null, { status: 503 });
-    };
-
+    globalThis.fetch = async () => new Response(null, { status: 503 });
     await assert.rejects(() => searchYouTube("no env vars"));
-    assert.equal(rapidCalled, false);
   } finally {
     globalThis.fetch = origFetch;
     restoreEnv("RAPIDAPI3_HOST", origHost);
@@ -281,7 +245,10 @@ test("searchYouTube supplements sparse music results with standard video uploads
 
     const results = await searchYouTube("ullam paadum 2 states");
     assert.ok(pipedFilters.length > 0);
-    assert.deepEqual(new Set(pipedFilters), new Set(["videos"]));
+    assert.deepEqual(
+      new Set(pipedFilters),
+      new Set(["music_songs", "videos"])
+    );
     assert.ok(
       results.some(
         (track) =>
@@ -291,6 +258,61 @@ test("searchYouTube supplements sparse music results with standard video uploads
     );
     assert.equal(results[0].id, "Ullam123456");
     assert.ok(results.some((track) => track.id === "xyz98765432"));
+  } finally {
+    globalThis.fetch = origFetch;
+    restoreEnv("RAPIDAPI3_HOST", origHost);
+    restoreEnv("RAPIDAPI3_KEY", origKey);
+    clearRapidApiSearchCache();
+  }
+});
+
+test("sparse music search falls back to RapidAPI standard videos when Piped fails", async () => {
+  const origFetch = globalThis.fetch;
+  const origHost = process.env.RAPIDAPI3_HOST;
+  const origKey = process.env.RAPIDAPI3_KEY;
+
+  clearRapidApiSearchCache();
+  process.env.RAPIDAPI3_HOST = "youtube-music-api3.p.rapidapi.com";
+  process.env.RAPIDAPI3_KEY = "test-rapidapi3-key";
+
+  const rapidFilters: string[] = [];
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        const type = new URL(url).searchParams.get("type") ?? "";
+        rapidFilters.push(type);
+        const results =
+          type === "video"
+            ? [
+                {
+                  videoId: "Ullam987654",
+                  title: "Ullam Paadum Wedding Song | 2 States Lyrics",
+                  artist: "T-Series",
+                  duration_seconds: 225,
+                },
+              ]
+            : [
+                {
+                  videoId: "xyz98765432",
+                  title: "Ullam Paadum Album Version",
+                  artist: "Tamil Film Songs",
+                  duration_seconds: 200,
+                },
+              ];
+        return new Response(JSON.stringify({ results }), { status: 200 });
+      }
+
+      const filter = new URL(url).searchParams.get("filter");
+      return filter === "videos"
+        ? new Response(null, { status: 503 })
+        : new Response(JSON.stringify({ items: [] }), { status: 200 });
+    };
+
+    const results = await searchYouTube("ullam paadum 2 states");
+    assert.ok(rapidFilters.includes("video"));
+    assert.ok(results.some((track) => track.id === "Ullam987654"));
   } finally {
     globalThis.fetch = origFetch;
     restoreEnv("RAPIDAPI3_HOST", origHost);
