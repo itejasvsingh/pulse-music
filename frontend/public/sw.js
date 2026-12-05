@@ -1,8 +1,9 @@
-const CACHE_NAME = "pulse-shell-v4";
+const CACHE_NAME = "pulse-shell-v5";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
   "/manifest.json",
+  "/icon-180.png",
   "/icon-192.png",
   "/icon-512.png",
   "/icon-192-maskable.png",

@@ -49,3 +49,23 @@ export function isStrictTrackMatch(
 
   return true;
 }
+
+export function isExactTrackMatch(
+  a: { title: string; artist: string; duration: number },
+  b: { title: string; artist: string; duration: number }
+): boolean {
+  const titleA = normalizeTrackText(a.title);
+  const titleB = normalizeTrackText(b.title);
+  if (!titleA || titleA !== titleB) return false;
+
+  const tokensA = normalizeTrackText(a.artist).split(" ").filter(Boolean);
+  const tokensB = new Set(normalizeTrackText(b.artist).split(" ").filter(Boolean));
+  if (tokensA.length === 0 || tokensB.size === 0) return false;
+  if (!tokensA.some((tok) => tokensB.has(tok))) return false;
+
+  if (a.duration > 0 && b.duration > 0) {
+    if (Math.abs(a.duration - b.duration) > 5) return false;
+  }
+
+  return true;
+}

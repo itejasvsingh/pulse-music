@@ -58,10 +58,12 @@ import {
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
 import { formatBytes } from "@/lib/format";
+import { isExactTrackMatch } from "@/lib/matcher";
 import {
   downloadTrackForOffline,
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
+  prefetchStreamUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
@@ -69,16 +71,19 @@ import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 type TabId = "discover" | "downloads" | "likes" | "playlists";
-type SearchSource = "saavn" | "youtube" | "all";
-type YtFilter = "music_songs" | "videos";
+
+const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;
+const SUGGEST_CACHE_MAX = 100;
+const suggestCache = new Map<
+  string,
+  { suggestions: string[]; expiresAt: number }
+>();
 
 export default function PulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("discover");
 
   // Discover state
   const [query, setQuery] = useState("");
-  const [source, setSource] = useState<SearchSource>("saavn");
-  const [ytFilter, setYtFilter] = useState<YtFilter>("music_songs");
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -209,8 +214,12 @@ export default function PulseApp() {
   } | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
   const ytRetryStageRef = useRef<Record<string, number>>({});
+  const prefetchedNextForRef = useRef<string>("");
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
+  const searchCacheRef = useRef<
+    Map<string, { tracks: Track[]; expiresAt: number }>
+  >(new Map());
   const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
   const sleepTimerRef = useRef<SleepTimerState>(null);
   const playbackRateRef = useRef<number>(1);
@@ -237,10 +246,11 @@ export default function PulseApp() {
     []
   );
   const offlineRecords = useLiveQuery(
-    () => db.offlineDownloads.orderBy("downloadedAt").reverse().toArray(),
+    () => db.offlineMeta.orderBy("downloadedAt").reverse().toArray(),
     [],
     []
   );
+  const offlineRecordsRef = useRef(offlineRecords);
   const recentRecords = useLiveQuery(
     () => db.recentlyPlayed.orderBy("playedAt").reverse().toArray(),
     [],
@@ -269,6 +279,23 @@ export default function PulseApp() {
     () => new Set(offlineRecords.map((r) => r.id)),
     [offlineRecords]
   );
+  const searchResultsView = useMemo(() => {
+    if (searchResults.length === 0 || offlineRecords.length === 0) {
+      return searchResults;
+    }
+    const byId = new Map(offlineRecords.map((r) => [r.id, r]));
+    return searchResults.map((track) => {
+      const exactById = byId.get(track.id);
+      if (exactById) return toTrack(exactById);
+      if (track.duration > 0) {
+        const match = offlineRecords.find(
+          (rec) => rec.duration > 0 && isExactTrackMatch(rec, track)
+        );
+        if (match) return toTrack(match);
+      }
+      return track;
+    });
+  }, [searchResults, offlineRecords]);
   const missingManifestTracks = useMemo(
     () =>
       user
@@ -287,6 +314,7 @@ export default function PulseApp() {
   useEffect(() => {
     currentTrackRef.current = currentTrack;
     offlineIdSetRef.current = offlineIdSet;
+    offlineRecordsRef.current = offlineRecords;
     saavnQualityRef.current = saavnQuality;
     sleepTimerRef.current = sleepTimer;
     playbackRateRef.current = playbackRate;
@@ -298,6 +326,7 @@ export default function PulseApp() {
   }, [
     currentTrack,
     offlineIdSet,
+    offlineRecords,
     saavnQuality,
     sleepTimer,
     playbackRate,
@@ -425,50 +454,88 @@ export default function PulseApp() {
     );
   }, [user, selectedPlaylistId]);
 
-  // Search handler with AbortController + sequence guard
-  const runSearch = useCallback(
-    async (q: string, src: SearchSource, ytF: YtFilter) => {
-      const trimmed = q.trim();
-      if (!trimmed) return;
-      searchControllerRef.current?.abort();
-      const controller = new AbortController();
-      searchControllerRef.current = controller;
-      const seq = ++searchSeqRef.current;
-
-      setShowSuggestions(false);
-      setSearching(true);
-      setSearchError(null);
-      try {
-        const res = await fetch(
-          `/api/music/search?q=${encodeURIComponent(trimmed)}&source=${src}&ytFilter=${ytF}`,
-          { signal: controller.signal }
-        );
-        const data = await res.json();
-        if (seq !== searchSeqRef.current) return;
-        if (!res.ok) {
-          throw new Error(data?.error || "Search failed");
-        }
-        setSearchResults(data.tracks ?? []);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (seq !== searchSeqRef.current) return;
-        setSearchError(
-          err instanceof Error ? err.message : "Could not search tracks"
-        );
-      } finally {
-        if (seq === searchSeqRef.current) {
-          setSearching(false);
+  const findOfflineMatchForDeezer = useCallback(
+    (dt: DeezerTrack): Track | null => {
+      for (const rec of offlineRecordsRef.current) {
+        if (rec.duration > 0 && dt.duration > 0 && isExactTrackMatch(rec, dt)) {
+          return toTrack(rec);
         }
       }
+      return null;
     },
     []
   );
 
-  // Live debounced autocomplete suggestions
+  // Search handler with AbortController + sequence guard + 10-min in-memory cache
+  const runSearch = useCallback(async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    const cacheKey = trimmed.toLowerCase();
+    const cached = searchCacheRef.current.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      searchControllerRef.current?.abort();
+      setShowSuggestions(false);
+      setSearchError(null);
+      setSearching(false);
+      setSearchResults(cached.tracks);
+      return;
+    }
+
+    searchControllerRef.current?.abort();
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
+    const seq = ++searchSeqRef.current;
+
+    setShowSuggestions(false);
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const res = await fetch(
+        `/api/music/search?q=${encodeURIComponent(trimmed)}&source=all`,
+        { signal: controller.signal }
+      );
+      const data = await res.json();
+      if (seq !== searchSeqRef.current) return;
+      if (!res.ok) {
+        throw new Error(data?.error || "Search failed");
+      }
+      const tracks: Track[] = data.tracks ?? [];
+      const cache = searchCacheRef.current;
+      const now = Date.now();
+      for (const [k, v] of cache) {
+        if (now >= v.expiresAt) cache.delete(k);
+      }
+      if (cache.size >= 30) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey !== undefined) cache.delete(oldestKey);
+      }
+      cache.set(cacheKey, { tracks, expiresAt: now + 10 * 60 * 1000 });
+      setSearchResults(tracks);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (seq !== searchSeqRef.current) return;
+      setSearchError(
+        err instanceof Error ? err.message : "Could not search tracks"
+      );
+    } finally {
+      if (seq === searchSeqRef.current) {
+        setSearching(false);
+      }
+    }
+  }, []);
+
+  // Live debounced autocomplete suggestions (350ms, 10-min module cache)
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       return;
+    }
+
+    const cacheKey = trimmed.toLowerCase();
+    const cached = suggestCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      const id = setTimeout(() => setSuggestions(cached.suggestions), 0);
+      return () => clearTimeout(id);
     }
 
     const controller = new AbortController();
@@ -480,11 +547,24 @@ export default function PulseApp() {
         );
         if (!res.ok) return;
         const data = (await res.json()) as { suggestions?: string[] };
-        setSuggestions(data.suggestions ?? []);
+        const items = data.suggestions ?? [];
+        const now = Date.now();
+        for (const [k, v] of suggestCache) {
+          if (now >= v.expiresAt) suggestCache.delete(k);
+        }
+        if (suggestCache.size >= SUGGEST_CACHE_MAX) {
+          const oldestKey = suggestCache.keys().next().value;
+          if (oldestKey !== undefined) suggestCache.delete(oldestKey);
+        }
+        suggestCache.set(cacheKey, {
+          suggestions: items,
+          expiresAt: now + SUGGEST_CACHE_TTL_MS,
+        });
+        setSuggestions(items);
       } catch {
         // Ignore aborted or offline suggestion requests
       }
-    }, 200);
+    }, 350);
 
     return () => {
       clearTimeout(timer);
@@ -533,27 +613,39 @@ export default function PulseApp() {
         userPausedRef.current = false;
         wasInterruptedRef.current = false;
 
-        // Lazy-resolve Deezer metadata tracks on demand
+        // Lazy-resolve Deezer metadata tracks on demand (preferring local offline copies)
         if (track.id.startsWith("dz:")) {
           const dt = deezerMetaByIdRef.current.get(track.id);
           if (!dt) throw new Error("Track not available");
-          setResolvingDeezerId(dt.deezerId);
-          const resolvedTrack = await resolveDeezerTrack(dt);
-          if (reqId === playReqSeqRef.current) {
-            setResolvingDeezerId(null);
-          }
-          if (!resolvedTrack) {
-            setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
-            throw new Error(`"${dt.title}" is not available`);
-          }
-          track = resolvedTrack;
-          setQueue((prev) => {
-            const next = [...prev];
-            if (next[index]?.id === `dz:${dt.deezerId}`) {
-              next[index] = resolvedTrack;
+          const offlineMatch = findOfflineMatchForDeezer(dt);
+          if (offlineMatch) {
+            track = offlineMatch;
+            setQueue((prev) => {
+              const next = [...prev];
+              if (next[index]?.id === `dz:${dt.deezerId}`) {
+                next[index] = offlineMatch;
+              }
+              return next;
+            });
+          } else {
+            setResolvingDeezerId(dt.deezerId);
+            const resolvedTrack = await resolveDeezerTrack(dt);
+            if (reqId === playReqSeqRef.current) {
+              setResolvingDeezerId(null);
             }
-            return next;
-          });
+            if (!resolvedTrack) {
+              setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
+              throw new Error(`"${dt.title}" is not available`);
+            }
+            track = resolvedTrack;
+            setQueue((prev) => {
+              const next = [...prev];
+              if (next[index]?.id === `dz:${dt.deezerId}`) {
+                next[index] = resolvedTrack;
+              }
+              return next;
+            });
+          }
         }
 
         const resolved = await resolvePlayableAudio(track, saavnQuality);
@@ -564,6 +656,7 @@ export default function PulseApp() {
         cleanupRef.current = resolved.cleanup;
         activeFallbackUrlRef.current = resolved.fallbackUrl ?? null;
         ytRetryStageRef.current[track.id] = 0;
+        prefetchedNextForRef.current = "";
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.playbackRate = playbackRateRef.current;
@@ -609,9 +702,14 @@ export default function PulseApp() {
         if (reqId !== playReqSeqRef.current) return;
         setResolvingDeezerId(null);
         if (track.source === "youtube" && !track.id.startsWith("dz:")) {
+          userPausedRef.current = true;
+          wasInterruptedRef.current = false;
           audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
           setYtEmbedTrack(track);
           setIsPlaying(true);
+          showToast("Playing in YouTube player: works only while the screen is on.");
         } else {
           setIsPlaying(false);
           const msg =
@@ -624,7 +722,7 @@ export default function PulseApp() {
         }
       }
     },
-    [saavnQuality, showToast]
+    [findOfflineMatchForDeezer, saavnQuality, showToast]
   );
 
   const deezerToPlaceholder = useCallback((dt: DeezerTrack): Track => {
@@ -683,8 +781,12 @@ export default function PulseApp() {
       setIsLoadingTrack(true);
       await loadAndPlayIndex(initialQueue, 0);
 
-      // Populate related tracks in the background if online
-      if (typeof navigator !== "undefined" && navigator.onLine) {
+      // Populate related tracks in the background only if online and not already downloaded
+      if (
+        !offlineIdSetRef.current.has(track.id) &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine
+      ) {
         try {
           const res = await fetch(
             `/api/music/related?id=${encodeURIComponent(track.id)}&source=${track.source}`
@@ -919,7 +1021,46 @@ export default function PulseApp() {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
+    const onTimeUpdate = () => {
+      const nowTime = audio.currentTime || 0;
+      setCurrentTime(nowTime);
+
+      const active = currentTrackRef.current;
+      if (!active || shuffleRef.current || repeatModeRef.current === "one") {
+        return;
+      }
+      const totalDur =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : active.duration || 0;
+      const remaining = totalDur - nowTime;
+      if (
+        totalDur > 0 &&
+        remaining > 0 &&
+        remaining <= 45 &&
+        prefetchedNextForRef.current !== active.id
+      ) {
+        const curQueue = queueRef.current;
+        const curIdx = queueIndexRef.current;
+        const nextIdx =
+          curIdx + 1 < curQueue.length
+            ? curIdx + 1
+            : repeatModeRef.current === "all"
+            ? 0
+            : -1;
+        if (nextIdx >= 0) {
+          const nextTrack = curQueue[nextIdx];
+          if (
+            nextTrack &&
+            !nextTrack.id.startsWith("dz:") &&
+            !offlineIdSetRef.current.has(nextTrack.id)
+          ) {
+            prefetchedNextForRef.current = active.id;
+            prefetchStreamUrl(nextTrack, saavnQualityRef.current);
+          }
+        }
+      }
+    };
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
@@ -1003,8 +1144,18 @@ export default function PulseApp() {
       handleNext();
     };
     const onError = () => {
+      if (!audio.currentSrc && !audio.getAttribute("src")) return;
       const active = currentTrackRef.current;
       if (!active) return;
+      const stopForYtEmbed = (trackToEmbed: Track) => {
+        userPausedRef.current = true;
+        wasInterruptedRef.current = false;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        setYtEmbedTrack(trackToEmbed);
+        setIsPlaying(true);
+      };
       if (active.source === "youtube") {
         evictCachedStreamUrl(active, saavnQualityRef.current);
         const stage = ytRetryStageRef.current[active.id] ?? 0;
@@ -1029,30 +1180,20 @@ export default function PulseApp() {
                 audio.src = renderUrl;
                 audio.load();
                 void audio.play().catch(() => {
-                  setYtEmbedTrack(active);
-                  setIsPlaying(true);
+                  showToast("Playing in YouTube player: works only while the screen is on.");
+                  stopForYtEmbed(active);
                 });
                 return;
               }
-              const code = audio.error?.code;
-              showToast(
-                `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
-              );
-              audio.pause();
-              setYtEmbedTrack(active);
-              setIsPlaying(true);
+              showToast("Playing in YouTube player: works only while the screen is on.");
+              stopForYtEmbed(active);
             }
           );
           return;
         }
 
-        const code = audio.error?.code;
-        showToast(
-          `YouTube audio stream failed${code ? ` (code ${code})` : ""} — switching to player`
-        );
-        audio.pause();
-        setYtEmbedTrack(active);
-        setIsPlaying(true);
+        showToast("Playing in YouTube player: works only while the screen is on.");
+        stopForYtEmbed(active);
       } else {
         setIsPlaying(false);
         showToast("Audio stream failed to load");
@@ -1099,23 +1240,35 @@ export default function PulseApp() {
       if (target.id.startsWith("dz:")) {
         const dt = deezerMetaByIdRef.current.get(target.id);
         if (!dt) return;
-        const resolvedTrack = await resolveDeezerTrack(dt);
-        if (cancelled) return;
-        if (!resolvedTrack) {
-          setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
-          return;
-        }
-        target = resolvedTrack;
-        setQueue((prev) => {
-          const copy = [...prev];
-          if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
-            copy[nextIdx] = resolvedTrack;
+        const offlineMatch = findOfflineMatchForDeezer(dt);
+        if (offlineMatch) {
+          target = offlineMatch;
+          setQueue((prev) => {
+            const copy = [...prev];
+            if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
+              copy[nextIdx] = offlineMatch;
+            }
+            return copy;
+          });
+        } else {
+          const resolvedTrack = await resolveDeezerTrack(dt);
+          if (cancelled) return;
+          if (!resolvedTrack) {
+            setUnavailableDeezerIds((prev) => new Set(prev).add(dt.deezerId));
+            return;
           }
-          return copy;
-        });
+          target = resolvedTrack;
+          setQueue((prev) => {
+            const copy = [...prev];
+            if (copy[nextIdx]?.id === `dz:${dt.deezerId}`) {
+              copy[nextIdx] = resolvedTrack;
+            }
+            return copy;
+          });
+        }
       }
 
-      // Avoid eager YouTube API prefetch on rapid skip; YouTube prefetch runs 3s after playing starts
+      // Avoid eager YouTube API prefetch on rapid skip; onTimeUpdate prefetches <= 45s before track end
       if (target.source === "youtube" && !offlineIdSetRef.current.has(target.id)) {
         return;
       }
@@ -1129,23 +1282,34 @@ export default function PulseApp() {
       preloader.src = resolved.url;
       preloader.load();
 
-      // Also resolve the 2nd ahead Deezer track silently
+      // Also resolve the 2nd ahead Deezer track silently (preferring offline)
       if (secondTrack && secondTrack.id.startsWith("dz:")) {
         const dt2 = deezerMetaByIdRef.current.get(secondTrack.id);
         if (dt2) {
-          resolveDeezerTrack(dt2)
-            .then((r2) => {
-              if (!cancelled && r2) {
-                setQueue((prev) => {
-                  const copy = [...prev];
-                  if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
-                    copy[nextIdx + 1] = r2;
-                  }
-                  return copy;
-                });
+          const offlineMatch2 = findOfflineMatchForDeezer(dt2);
+          if (offlineMatch2) {
+            setQueue((prev) => {
+              const copy = [...prev];
+              if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
+                copy[nextIdx + 1] = offlineMatch2;
               }
-            })
-            .catch(() => {});
+              return copy;
+            });
+          } else {
+            resolveDeezerTrack(dt2)
+              .then((r2) => {
+                if (!cancelled && r2) {
+                  setQueue((prev) => {
+                    const copy = [...prev];
+                    if (copy[nextIdx + 1]?.id === `dz:${dt2.deezerId}`) {
+                      copy[nextIdx + 1] = r2;
+                    }
+                    return copy;
+                  });
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
     };
@@ -1155,7 +1319,7 @@ export default function PulseApp() {
     return () => {
       cancelled = true;
     };
-  }, [queue, queueIndex, saavnQuality]);
+  }, [findOfflineMatchForDeezer, queue, queueIndex, saavnQuality]);
 
   // Restore last playback session paused on app open
   useEffect(() => {
@@ -1279,18 +1443,23 @@ export default function PulseApp() {
     };
   }, []);
 
-  // iOS Lock Screen & AirPods MediaSession API
+  // iOS Lock Screen & AirPods MediaSession API (split to prevent notification flicker)
   useEffect(() => {
-    if (!currentTrack || !("mediaSession" in navigator)) return;
+    if (!("mediaSession" in navigator)) return;
+    if (!currentTrack) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+      return;
+    }
 
     const artwork: MediaImage[] = currentTrack.image
       ? [
           {
             src: currentTrack.image,
             sizes: currentTrack.source === "youtube" ? "480x360" : "500x500",
-            type: "image/jpeg",
           },
           { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
         ]
       : [
           { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -1303,8 +1472,19 @@ export default function PulseApp() {
       album: currentTrack.album || "Pulse",
       artwork,
     });
+  }, [currentTrack]);
 
-    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = currentTrackRef.current
+      ? isPlaying
+        ? "playing"
+        : "paused"
+      : "none";
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
 
     navigator.mediaSession.setActionHandler("play", () => {
       userPausedRef.current = false;
@@ -1328,6 +1508,17 @@ export default function PulseApp() {
         audioRef.current?.pause();
       }
     });
+    navigator.mediaSession.setActionHandler("stop", () => {
+      userPausedRef.current = true;
+      wasInterruptedRef.current = false;
+      if (ytEmbedTrack) {
+        sendYtCommand("pauseVideo");
+        setIsPlaying(false);
+      } else {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+      }
+    });
     navigator.mediaSession.setActionHandler("nexttrack", () => {
       handleNext();
     });
@@ -1340,8 +1531,6 @@ export default function PulseApp() {
       }
     });
   }, [
-    currentTrack,
-    isPlaying,
     ytEmbedTrack,
     sendYtCommand,
     handleNext,
@@ -1529,8 +1718,11 @@ export default function PulseApp() {
   );
 
   const handleClearAllDownloads = useCallback(async () => {
-    const existing = await db.offlineDownloads.toArray();
-    await db.offlineDownloads.clear();
+    const existing = await db.offlineMeta.toArray();
+    await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
+      await db.offlineDownloads.clear();
+      await db.offlineMeta.clear();
+    });
     if (user) {
       await Promise.all(
         existing.map((r) =>
@@ -1551,7 +1743,7 @@ export default function PulseApp() {
       while (queueList.length > 0) {
         const next = queueList.shift();
         if (!next) break;
-        const already = await db.offlineDownloads.get(next.id);
+        const already = await db.offlineMeta.get(next.id);
         if (already) continue;
         try {
           setDownloadProgress((prev) => ({ ...prev, [next.id]: 1 }));
@@ -1574,7 +1766,10 @@ export default function PulseApp() {
 
   const handleDeleteOffline = useCallback(
     async (track: Track) => {
-      await db.offlineDownloads.delete(track.id);
+      await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
+        await db.offlineDownloads.delete(track.id);
+        await db.offlineMeta.delete(track.id);
+      });
       if (user) {
         await deleteCloudDownloadManifest(user.uid, track.id).catch(() => {});
       }
@@ -1676,7 +1871,7 @@ export default function PulseApp() {
         db.likedTracks.toArray(),
         db.playlists.toArray(),
         db.playlistTracks.toArray(),
-        db.offlineDownloads.toArray(),
+        db.offlineMeta.toArray(),
       ]);
       likes = localLikes.map(toTrack);
       exportPlaylists = localPls.map((pl) => ({
@@ -2000,7 +2195,7 @@ export default function PulseApp() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                runSearch(query, source, ytFilter);
+                runSearch(query);
               }}
               className="relative z-20"
             >
@@ -2048,7 +2243,7 @@ export default function PulseApp() {
                         e.preventDefault();
                         setQuery(item);
                         setShowSuggestions(false);
-                        runSearch(item, source, ytFilter);
+                        runSearch(item);
                       }}
                       className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm text-zinc-800 transition hover:bg-zinc-50 active:bg-zinc-100"
                     >
@@ -2062,69 +2257,6 @@ export default function PulseApp() {
                 </div>
               )}
             </form>
-
-            {/* Segmented Source Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl bg-zinc-100 p-1">
-                  {(
-                    [
-                      { id: "saavn", label: "Saavn" },
-                      { id: "youtube", label: "YouTube" },
-                      { id: "all", label: "All" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setSource(opt.id);
-                        if (query.trim()) runSearch(query, opt.id, ytFilter);
-                      }}
-                      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                        source === opt.id
-                          ? "bg-white text-zinc-900 shadow-xs"
-                          : "text-zinc-500 hover:text-zinc-800"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {source !== "saavn" && (
-                  <div className="inline-flex rounded-xl bg-zinc-100 p-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setYtFilter("music_songs");
-                        if (query.trim())
-                          runSearch(query, source, "music_songs");
-                      }}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        ytFilter === "music_songs"
-                          ? "bg-white text-zinc-900 shadow-xs"
-                          : "text-zinc-500"
-                      }`}
-                    >
-                      Songs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setYtFilter("videos");
-                        if (query.trim()) runSearch(query, source, "videos");
-                      }}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        ytFilter === "videos"
-                          ? "bg-white text-zinc-900 shadow-xs"
-                          : "text-zinc-500"
-                      }`}
-                    >
-                      Remixes / Videos
-                    </button>
-                  </div>
-                )}
-              </div>
 
             {/* Search States */}
             {searching && (
@@ -2150,6 +2282,7 @@ export default function PulseApp() {
                   onSelectArtist={(id) => setSelectedArtistId(id)}
                   onPlayTrack={handlePlayDeezerTrack}
                   onPrefetchTrack={(dt) => {
+                    if (findOfflineMatchForDeezer(dt)) return;
                     resolveDeezerTrack(dt).catch(() => {});
                   }}
                   onPlayAll={handlePlayAllDeezer}
@@ -2167,6 +2300,7 @@ export default function PulseApp() {
                   onSelectArtist={(id) => setSelectedArtistId(id)}
                   onPlayTrack={handlePlayDeezerTrack}
                   onPrefetchTrack={(dt) => {
+                    if (findOfflineMatchForDeezer(dt)) return;
                     resolveDeezerTrack(dt).catch(() => {});
                   }}
                   onPlayAll={handlePlayAllDeezer}
@@ -2174,9 +2308,9 @@ export default function PulseApp() {
               )
             )}
 
-            {!searching && searchResults.length > 0 && (
+            {!searching && searchResultsView.length > 0 && (
               <div className="space-y-1">
-                {searchResults.map((track) => (
+                {searchResultsView.map((track) => (
                   <TrackRow
                     key={`${track.source}-${track.id}`}
                     track={track}

@@ -644,20 +644,37 @@ export async function downloadTrackForOffline(
   }
 
   const sizeBytes = audioBlob.size + (artworkBlob?.size ?? 0);
-  await db.offlineDownloads.put({
-    id: track.id,
-    source: track.source,
-    title: track.title,
-    artist: track.artist,
-    album: track.album,
-    image: track.image,
-    duration: track.duration,
-    audioBlob,
-    artworkBlob,
-    sizeBytes,
-    downloadedAt: Date.now(),
+  const downloadedAt = Date.now();
+  await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
+    await db.offlineDownloads.put({
+      id: track.id,
+      source: track.source,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      image: track.image,
+      duration: track.duration,
+      audioBlob,
+      artworkBlob,
+      sizeBytes,
+      downloadedAt,
+    });
+    await db.offlineMeta.put({
+      id: track.id,
+      source: track.source,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      image: track.image,
+      duration: track.duration,
+      sizeBytes,
+      downloadedAt,
+    });
   });
 
   onProgress?.(100);
+  if (typeof navigator === "undefined" || navigator.onLine !== false) {
+    void fetchTrackLyrics(track).catch(() => {});
+  }
   return { usedSaavnFallback: false };
 }

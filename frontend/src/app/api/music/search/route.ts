@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isExactTrackMatch } from "@/lib/matcher";
 import {
   extractYouTubeUrlId,
   getYouTubeTrackById,
@@ -20,7 +21,7 @@ function interleaveTracks(a: Track[], b: Track[]): Track[] {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const query = searchParams.get("q")?.trim() ?? "";
-  const source = searchParams.get("source") ?? "saavn";
+  const source = searchParams.get("source") ?? "all";
   const ytFilter =
     searchParams.get("ytFilter") === "videos" ? "videos" : "music_songs";
 
@@ -49,9 +50,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (source === "all") {
+      const ytWithTimeout = Promise.race([
+        searchYouTube(query, ytFilter),
+        new Promise<Track[]>((_, reject) =>
+          setTimeout(() => reject(new Error("YouTube search timed out")), 4000)
+        ),
+      ]);
       const [saavnRes, ytRes] = await Promise.allSettled([
         searchSaavn(query, 12),
-        searchYouTube(query, ytFilter),
+        ytWithTimeout,
       ]);
       const saavnTracks =
         saavnRes.status === "fulfilled" ? saavnRes.value : [];
@@ -64,7 +71,10 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const tracks = interleaveTracks(saavnTracks, ytTracks);
+      const dedupedYt = ytTracks.filter(
+        (yt) => !saavnTracks.some((sv) => isExactTrackMatch(sv, yt))
+      );
+      const tracks = interleaveTracks(saavnTracks, dedupedYt);
       return NextResponse.json({ query, source, tracks });
     }
 

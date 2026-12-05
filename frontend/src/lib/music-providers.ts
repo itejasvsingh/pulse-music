@@ -227,16 +227,6 @@ export async function findStrictYouTubeTrack(
   return null;
 }
 
-function parseDurationString(val?: string | number): number {
-  if (typeof val === "number") return val;
-  if (!val) return 0;
-  const parts = val.split(":").map(Number);
-  if (parts.some(Number.isNaN)) return 0;
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] || 0;
-}
-
 export function extractYouTubeUrlId(input: string): string | null {
   const trimmed = input.trim();
   try {
@@ -300,8 +290,10 @@ export async function getYouTubeTrackById(videoId: string): Promise<Track> {
   };
 }
 
+// Verified working 2026-12-05: private.coffee, ducks.party. Public Piped instances get blocked often; re-check if YouTube search returns nothing.
 const PIPED_FALLBACK_INSTANCES = [
   "https://api.piped.private.coffee",
+  "https://pipedapi.ducks.party",
   "https://pipedapi.kavin.rocks",
   "https://pipedapi.moomoo.me",
 ];
@@ -331,46 +323,6 @@ export async function searchYouTube(
   query: string,
   filter: "music_songs" | "videos" = "music_songs"
 ): Promise<Track[]> {
-  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
-  if (backendUrl) {
-    const { headers } = getBackendConfig();
-    const mode = filter === "videos" ? "video" : "music";
-    let res: Response;
-    try {
-      res = await fetch(
-        `${backendUrl}/api/search?q=${encodeURIComponent(query)}&mode=${mode}`,
-        {
-          headers,
-          signal: AbortSignal.timeout(10000),
-          cache: "no-store",
-        }
-      );
-    } catch {
-      throw new Error("YouTube backend unreachable");
-    }
-    if (!res.ok) {
-      throw new Error("YouTube backend unreachable");
-    }
-    const json = await res.json();
-    const results = (json?.results ?? []) as Array<{
-      video_id: string;
-      title: string;
-      artist: string;
-      thumbnail: string;
-      duration: string | number;
-    }>;
-    return results.map((r) => ({
-      id: r.video_id,
-      source: "youtube" as const,
-      title: r.title,
-      artist: r.artist,
-      album: "YouTube",
-      image: r.thumbnail,
-      duration: parseDurationString(r.duration),
-    }));
-  }
-
-  // Fallback to Piped search when YTDLP_BACKEND_URL is not configured
   const data = await fetchPipedSearchFallback<{
     items?: Array<{
       url?: string;
@@ -439,42 +391,6 @@ export async function getYouTubeStream(videoId: string): Promise<string> {
 }
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
-  const backendUrl = process.env.YTDLP_BACKEND_URL?.replace(/\/+$/, "") || "";
-  if (backendUrl) {
-    try {
-      const { headers } = getBackendConfig();
-      const res = await fetch(
-        `${backendUrl}/api/radio/${encodeURIComponent(videoId)}`,
-        {
-          headers,
-          signal: AbortSignal.timeout(8000),
-          cache: "no-store",
-        }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const tracks = (json?.tracks ?? []) as Array<{
-          video_id: string;
-          title: string;
-          artist: string;
-          thumbnail: string;
-          duration: string | number;
-        }>;
-        return tracks.slice(0, 15).map((r) => ({
-          id: r.video_id,
-          source: "youtube" as const,
-          title: r.title,
-          artist: r.artist,
-          album: "YouTube",
-          image: r.thumbnail,
-          duration: parseDurationString(r.duration),
-        }));
-      }
-    } catch {
-      // Fall through to Piped relatedStreams
-    }
-  }
-
   try {
     const data = await fetchPipedSearchFallback<{
       relatedStreams?: Array<{

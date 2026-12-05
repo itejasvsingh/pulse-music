@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isStrictTrackMatch, normalizeTrackText } from "./matcher.ts";
+import {
+  isExactTrackMatch,
+  isStrictTrackMatch,
+  normalizeTrackText,
+} from "./matcher.ts";
 
 test("normalizeTrackText strips official/lyrics/feat tags", () => {
   assert.equal(
@@ -66,6 +70,30 @@ test("isStrictTrackMatch enforces +-5s duration rule", () => {
       "Starboy",
       "The Weeknd",
       236
+    ),
+    false
+  );
+});
+
+test("isExactTrackMatch requires equal normalized title, shared artist token, and +-5s duration", () => {
+  assert.equal(
+    isExactTrackMatch(
+      { title: "Love", artist: "Taylor Swift", duration: 200 },
+      { title: "Love Story", artist: "Taylor Swift", duration: 200 }
+    ),
+    false
+  );
+  assert.equal(
+    isExactTrackMatch(
+      { title: "Kesariya", artist: "Arijit Singh", duration: 268 },
+      { title: "Kesariya (Official Video)", artist: "Pritam, Arijit Singh", duration: 270 }
+    ),
+    true
+  );
+  assert.equal(
+    isExactTrackMatch(
+      { title: "Kesariya", artist: "Arijit Singh", duration: 268 },
+      { title: "Kesariya", artist: "Arijit Singh", duration: 280 }
     ),
     false
   );

@@ -176,7 +176,7 @@ export async function mergeLocalLibraryToFirestore(uid: string): Promise<boolean
       db.likedTracks.toArray(),
       db.playlists.toArray(),
       db.playlistTracks.toArray(),
-      db.offlineDownloads.toArray(),
+      db.offlineMeta.toArray(),
     ]);
 
   if (

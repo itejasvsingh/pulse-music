@@ -46,6 +46,18 @@ export interface OfflineDownloadRecord {
   downloadedAt: number;
 }
 
+export interface OfflineMetaRecord {
+  id: string;
+  source: TrackSource;
+  title: string;
+  artist: string;
+  album: string;
+  image: string;
+  duration: number;
+  sizeBytes: number;
+  downloadedAt: number;
+}
+
 export interface PlaybackSessionRecord {
   key: string; // "last"
   queue: Track[];
@@ -99,6 +111,7 @@ class PulseDatabase extends Dexie {
   playlists!: Table<PlaylistRecord, number>;
   playlistTracks!: Table<PlaylistTrackRecord, number>;
   offlineDownloads!: Table<OfflineDownloadRecord, string>;
+  offlineMeta!: Table<OfflineMetaRecord, string>;
   playbackSession!: Table<PlaybackSessionRecord, string>;
   syncMeta!: Table<SyncMetaRecord, string>;
   deezerResolved!: Table<DeezerResolvedRecord, string>;
@@ -162,6 +175,38 @@ class PulseDatabase extends Dexie {
       recentlyPlayed: "id, playedAt",
       lyricsCache: "trackId, updatedAt",
     });
+    this.version(7)
+      .stores({
+        likedTracks: "id, source, addedAt",
+        playlists: "++id, name, createdAt",
+        playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+        offlineDownloads: "id, source, downloadedAt",
+        offlineMeta: "id, downloadedAt",
+        playbackSession: "key, updatedAt",
+        syncMeta: "key, updatedAt",
+        deezerResolved: "deezerId, resolvedAt",
+        homeCache: "key, updatedAt",
+        recentlyPlayed: "id, playedAt",
+        lyricsCache: "trackId, updatedAt",
+      })
+      .upgrade(async (tx) => {
+        const metaTable = tx.table<OfflineMetaRecord, string>("offlineMeta");
+        await tx
+          .table<OfflineDownloadRecord, string>("offlineDownloads")
+          .each(async (rec) => {
+            await metaTable.put({
+              id: rec.id,
+              source: rec.source,
+              title: rec.title,
+              artist: rec.artist,
+              album: rec.album,
+              image: rec.image,
+              duration: rec.duration,
+              sizeBytes: rec.sizeBytes,
+              downloadedAt: rec.downloadedAt,
+            });
+          });
+      });
   }
 }
 
@@ -191,7 +236,7 @@ export const db = new PulseDatabase();
 
 export function toTrack(
   rec: Pick<
-    LikedTrackRecord | PlaylistTrackRecord | OfflineDownloadRecord,
+    LikedTrackRecord | PlaylistTrackRecord | OfflineDownloadRecord | OfflineMetaRecord,
     "id" | "source" | "title" | "artist" | "album" | "image" | "duration"
   >
 ): Track {
