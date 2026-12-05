@@ -8,19 +8,36 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
-import { AccountModal } from "@/components/AccountModal";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab } from "@/components/DiscoverTab";
 import { DownloadsTab } from "@/components/DownloadsTab";
-import { ImportPlaylistModal } from "@/components/ImportPlaylistModal";
 import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
-import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
 import { PlaylistsTab } from "@/components/PlaylistsTab";
+
+const AccountModal = dynamic(
+  () => import("@/components/AccountModal").then((m) => m.AccountModal),
+  { ssr: false }
+);
+const ImportPlaylistModal = dynamic(
+  () =>
+    import("@/components/ImportPlaylistModal").then(
+      (m) => m.ImportPlaylistModal
+    ),
+  { ssr: false }
+);
+const PlaylistPickerModal = dynamic(
+  () =>
+    import("@/components/PlaylistPickerModal").then(
+      (m) => m.PlaylistPickerModal
+    ),
+  { ssr: false }
+);
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import { db, recordRecentlyPlayed, toTrack } from "@/lib/db";

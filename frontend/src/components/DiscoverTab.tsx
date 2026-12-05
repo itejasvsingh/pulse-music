@@ -1,12 +1,17 @@
 "use client";
 
 import { ArrowUpLeft, Search, X } from "lucide-react";
-import { ArtistView } from "@/components/ArtistView";
+import dynamic from "next/dynamic";
 import { HomeFeed } from "@/components/HomeFeed";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import type { DeezerTrack, Track } from "@/lib/types";
+
+const ArtistView = dynamic(
+  () => import("@/components/ArtistView").then((m) => m.ArtistView),
+  { ssr: false, loading: () => <TrackListSkeleton count={6} /> }
+);
 
 interface DiscoverTabProps {
   query: string;
