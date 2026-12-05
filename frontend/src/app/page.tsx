@@ -62,8 +62,6 @@ import {
   downloadTrackForOffline,
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
-  hasCachedStreamUrl,
-  prefetchStreamUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
 } from "@/lib/offline";
@@ -196,9 +194,7 @@ export default function PulseApp() {
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
   const ytRetryStageRef = useRef<Record<string, number>>({});
-  const nextPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queueRef = useRef<Track[]>(queue);
-  const queueIndexRef = useRef<number>(queueIndex);
+  const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
   const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
 
@@ -268,11 +264,9 @@ export default function PulseApp() {
 
   useEffect(() => {
     currentTrackRef.current = currentTrack;
-    queueRef.current = queue;
-    queueIndexRef.current = queueIndex;
     offlineIdSetRef.current = offlineIdSet;
     saavnQualityRef.current = saavnQuality;
-  }, [currentTrack, queue, queueIndex, offlineIdSet, saavnQuality]);
+  }, [currentTrack, offlineIdSet, saavnQuality]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -448,7 +442,7 @@ export default function PulseApp() {
 
   // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
-    async (list: Track[], index: number) => {
+    async (list: Track[], index: number, resumeAtSeconds?: number) => {
       let track = list[index];
       const audio = audioRef.current;
       if (!track || !audio) return;
@@ -505,6 +499,9 @@ export default function PulseApp() {
         setIsOfflinePlayback(resolved.isOffline);
         audio.src = resolved.url;
         audio.load();
+        if (resumeAtSeconds && resumeAtSeconds > 0) {
+          audio.currentTime = resumeAtSeconds;
+        }
         await audio.play();
         if (reqId === playReqSeqRef.current) {
           setIsPlaying(true);
@@ -680,6 +677,12 @@ export default function PulseApp() {
     if (audio.paused) {
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
+      if (!audio.src) {
+        const resumeAt = restoredResumePosRef.current;
+        restoredResumePosRef.current = 0;
+        await loadAndPlayIndex(queue, queueIndex, resumeAt);
+        return;
+      }
       try {
         await audio.play();
         setIsPlaying(true);
@@ -692,7 +695,7 @@ export default function PulseApp() {
       audio.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack, isPlaying, sendYtCommand, ytEmbedTrack]);
+  }, [currentTrack, isPlaying, loadAndPlayIndex, queue, queueIndex, sendYtCommand, ytEmbedTrack]);
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
@@ -816,37 +819,8 @@ export default function PulseApp() {
         );
         playTapTimeRef.current = null;
       }
-
-      if (nextPrefetchTimerRef.current) {
-        clearTimeout(nextPrefetchTimerRef.current);
-        nextPrefetchTimerRef.current = null;
-      }
-      if (active?.source === "youtube") {
-        const nextTrack = queueRef.current[queueIndexRef.current + 1];
-        const q = saavnQualityRef.current;
-        if (
-          nextTrack &&
-          nextTrack.source === "youtube" &&
-          !offlineIdSetRef.current.has(nextTrack.id) &&
-          !hasCachedStreamUrl(nextTrack, q)
-        ) {
-          const playingId = active.id;
-          nextPrefetchTimerRef.current = setTimeout(() => {
-            if (
-              currentTrackRef.current?.id === playingId &&
-              !audio.paused
-            ) {
-              prefetchStreamUrl(nextTrack, q);
-            }
-          }, 3000);
-        }
-      }
     };
     const onPause = () => {
-      if (nextPrefetchTimerRef.current) {
-        clearTimeout(nextPrefetchTimerRef.current);
-        nextPrefetchTimerRef.current = null;
-      }
       if (!userPausedRef.current && !audio.ended) {
         wasInterruptedRef.current = true;
       }
@@ -922,10 +896,6 @@ export default function PulseApp() {
     audio.addEventListener("error", onError);
 
     return () => {
-      if (nextPrefetchTimerRef.current) {
-        clearTimeout(nextPrefetchTimerRef.current);
-        nextPrefetchTimerRef.current = null;
-      }
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("play", onPlay);
@@ -1036,18 +1006,33 @@ export default function PulseApp() {
         const audio = audioRef.current;
         if (track && audio) {
           try {
-            const resolved = await resolvePlayableAudio(
-              track,
-              session.saavnQuality || "160kbps"
-            );
-            if (cancelled) {
-              resolved.cleanup();
-              return;
+            if (track.source === "youtube") {
+              const offline = await db.offlineDownloads.get(track.id);
+              if (cancelled) return;
+              if (offline?.audioBlob) {
+                const audioUrl = URL.createObjectURL(offline.audioBlob);
+                cleanupRef.current = () => URL.revokeObjectURL(audioUrl);
+                setIsOfflinePlayback(true);
+                audio.src = audioUrl;
+                audio.currentTime = session.position || 0;
+              } else {
+                // Defer YouTube API resolution until the user explicitly taps Play
+                restoredResumePosRef.current = session.position || 0;
+              }
+            } else {
+              const resolved = await resolvePlayableAudio(
+                track,
+                session.saavnQuality || "160kbps"
+              );
+              if (cancelled) {
+                resolved.cleanup();
+                return;
+              }
+              cleanupRef.current = resolved.cleanup;
+              setIsOfflinePlayback(resolved.isOffline);
+              audio.src = resolved.url;
+              audio.currentTime = session.position || 0;
             }
-            cleanupRef.current = resolved.cleanup;
-            setIsOfflinePlayback(resolved.isOffline);
-            audio.src = resolved.url;
-            audio.currentTime = session.position || 0;
           } catch {
             // Ignore restore audio error
           }
@@ -2028,11 +2013,6 @@ export default function PulseApp() {
                     downloadStatus={downloadStatus[track.id]}
                     downloadError={downloadErrors[track.id]}
                     onPlay={playTrackWithRadio}
-                    onPointerDown={(t) => {
-                      if (t.source === "youtube") {
-                        prefetchStreamUrl(t, saavnQuality);
-                      }
-                    }}
                     onPlayNext={handlePlayNext}
                     onAddToQueue={handleAddToQueue}
                     onToggleLike={handleToggleLike}

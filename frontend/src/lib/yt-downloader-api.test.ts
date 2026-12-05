@@ -2,11 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clearRapidApiCache,
+  clearRapidApiCooldowns,
   resolveViaRapidApi,
 } from "./yt-downloader-api.ts";
 
+function resetRapidApiEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("RAPIDAPI_")) {
+      delete process.env[key];
+    }
+  }
+}
+
 test("resolveViaRapidApi caches resolved URL for 25m and avoids duplicate fetches", async () => {
   clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
   process.env.RAPIDAPI_KEY = "test-key";
   process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
   process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
@@ -35,9 +47,130 @@ test("resolveViaRapidApi caches resolved URL for 25m and avoids duplicate fetche
   } finally {
     globalThis.fetch = origFetch;
     clearRapidApiCache();
-    delete process.env.RAPIDAPI_KEY;
-    delete process.env.RAPIDAPI_YT_HOST;
-    delete process.env.RAPIDAPI_YT_ENDPOINT;
-    delete process.env.RAPIDAPI_YT_PARAM;
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("Provider 1 429 fails over to Provider 2 and honors cooldown on next call", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "shared-key";
+  process.env.RAPIDAPI_YT_HOST = "primary.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  process.env.RAPIDAPI_YT_2_HOST = "backup.rapidapi.com";
+  process.env.RAPIDAPI_YT_2_ENDPOINT = "/download";
+  process.env.RAPIDAPI_YT_2_PARAM = "url";
+  process.env.RAPIDAPI_YT_2_EXTRA = "format=mp3&quality=192";
+
+  const seenHosts: string[] = [];
+  const seenUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const parsed = new URL(String(input));
+    seenHosts.push(parsed.host);
+    seenUrls.push(parsed.toString());
+    if (parsed.host === "primary.rapidapi.com") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({
+        download_url: "https://cdn.backup.example.com/audio.mp3",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await resolveViaRapidApi("trackA11111");
+    assert.equal(first?.url, "https://cdn.backup.example.com/audio.mp3");
+    assert.deepEqual(seenHosts, ["primary.rapidapi.com", "backup.rapidapi.com"]);
+    assert.ok(seenUrls[1].includes("format=mp3"));
+    assert.ok(seenUrls[1].includes("quality=192"));
+
+    // Next call for a different video should skip primary.rapidapi.com due to 429 cooldown
+    const second = await resolveViaRapidApi("trackB22222");
+    assert.equal(second?.url, "https://cdn.backup.example.com/audio.mp3");
+    assert.deepEqual(seenHosts, [
+      "primary.rapidapi.com",
+      "backup.rapidapi.com",
+      "backup.rapidapi.com",
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
+  }
+});
+
+test("progress_url polling waits through progress < 1000 and resolves download_url", async () => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+
+  process.env.RAPIDAPI_KEY = "test-key";
+  process.env.RAPIDAPI_YT_HOST = "async-loader.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/ajax/download.php";
+  process.env.RAPIDAPI_YT_PARAM = "url";
+  process.env.RAPIDAPI_YT_EXTRA = '{"format":"mp3"}';
+
+  let pollCount = 0;
+  let pollHadRapidApiHeader = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ) => {
+    const urlStr = String(input);
+    if (urlStr.startsWith("https://async-loader.rapidapi.com/")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          progress_url: "https://progress.cdn-example.com/status/job123",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    pollCount += 1;
+    const headers = new Headers(init?.headers);
+    if (headers.has("x-rapidapi-key")) {
+      pollHadRapidApiHeader = true;
+    }
+
+    if (pollCount === 1) {
+      return new Response(
+        JSON.stringify({ success: 0, progress: 450, text: "Converting..." }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        success: 1,
+        progress: 1000,
+        text: "Finished",
+        download_url: "https://media.cdn-example.com/file/abc",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await resolveViaRapidApi("asyncVid123");
+    assert.equal(pollCount, 2);
+    assert.equal(pollHadRapidApiHeader, false);
+    assert.equal(res?.url, "https://media.cdn-example.com/file/abc");
+    assert.equal(res?.mimeType, "audio/mpeg");
+  } finally {
+    globalThis.fetch = origFetch;
+    clearRapidApiCache();
+    clearRapidApiCooldowns();
+    resetRapidApiEnv();
   }
 });

@@ -35,6 +35,10 @@ npm run dev
    - `RAPIDAPI_YT_ENDPOINT` (optional; full endpoint URL or path, e.g. `https://youtube-mp310.p.rapidapi.com/download/mp3` or `/dl`)
    - `RAPIDAPI_YT_METHOD` (optional; `GET` default, or `POST`)
    - `RAPIDAPI_YT_PARAM` (optional; query/body param name, `url` default, or `id` if the provider expects raw 11-char video ID)
+   - `RAPIDAPI_YT_EXTRA` (optional; extra query string like `format=mp3` or JSON string merged into query/body)
+   - `RAPIDAPI_YT_KEY` (optional; per-provider RapidAPI key override, defaults to `RAPIDAPI_KEY`)
+   - Backup providers `RAPIDAPI_YT_2_*` through `RAPIDAPI_YT_5_*` (automatic failover on HTTP `429` or provider errors):
+     - Example backup provider: `RAPIDAPI_YT_2_HOST=youtube-mp3-audio-video-downloader.p.rapidapi.com`, `RAPIDAPI_YT_2_ENDPOINT=/download-mp3`, `RAPIDAPI_YT_2_PARAM=url`, `RAPIDAPI_YT_2_EXTRA=format=mp3` (also supports two-step `progress_url` polling)
 
 ## Optional YouTube Backend Hosting
 
