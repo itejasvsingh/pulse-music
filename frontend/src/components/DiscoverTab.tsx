@@ -1,9 +1,11 @@
 "use client";
 
-import { ArrowUpLeft, Loader2, Search, X } from "lucide-react";
+import { ArrowUpLeft, Search, X } from "lucide-react";
 import { ArtistView } from "@/components/ArtistView";
 import { HomeFeed } from "@/components/HomeFeed";
+import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
+import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import type { DeezerTrack, Track } from "@/lib/types";
 
 interface DiscoverTabProps {
@@ -143,11 +145,7 @@ export function DiscoverTab({
           )}
       </form>
 
-      {searching && (
-        <div className="flex items-center justify-center py-16 text-zinc-400">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
-      )}
+      {searching && <TrackListSkeleton count={7} />}
 
       {!searching && searchError && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -184,10 +182,11 @@ export function DiscoverTab({
       )}
 
       {!searching && searchResultsView.length > 0 && (
-        <div className="space-y-1">
-          {searchResultsView.map((track) => (
+        <VirtualizedTrackList
+          items={searchResultsView}
+          getKey={(track) => `${track.source}-${track.id}`}
+          renderItem={(track) => (
             <TrackRow
-              key={`${track.source}-${track.id}`}
               track={track}
               isActive={currentTrackId === track.id}
               isPlaying={isPlaying}
@@ -204,8 +203,8 @@ export function DiscoverTab({
               onCancelDownload={onCancelDownload}
               onAddToPlaylist={onAddToPlaylist}
             />
-          ))}
-        </div>
+          )}
+        />
       )}
     </div>
   );

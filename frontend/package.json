@@ -10,6 +10,7 @@
     "test": "node --test src/lib/matcher.test.ts src/lib/piped.test.ts src/lib/yt-downloader-api.test.ts src/lib/lyrics.test.ts src/lib/playlist-import.test.ts src/lib/bulkDownload.test.ts src/lib/music-providers.test.ts"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.14.32",
     "dexie": "^4.4.7",
     "firebase": "^13.4.0",
     "framer-motion": "^15.0.1",

@@ -7,9 +7,10 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { MotionConfig } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { AccountModal } from "@/components/AccountModal";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab } from "@/components/DiscoverTab";
@@ -103,6 +104,9 @@ export default function PulseApp() {
   const [cloudDownloads, setCloudDownloads] = useState<CloudDownloadManifest[]>(
     []
   );
+  const [optimisticLikes, setOptimisticLikes] = useState<
+    Record<string, boolean>
+  >({});
   const [toast, setToast] = useState<string | null>(null);
 
   // Player state
@@ -230,10 +234,14 @@ export default function PulseApp() {
     [user, cloudPlaylists, playlists]
   );
 
-  const likedIdSet = useMemo(
-    () => new Set(activeLikes.map((r) => r.id)),
-    [activeLikes]
-  );
+  const likedIdSet = useMemo(() => {
+    const next = new Set(activeLikes.map((r) => r.id));
+    for (const [id, liked] of Object.entries(optimisticLikes)) {
+      if (liked) next.add(id);
+      else next.delete(id);
+    }
+    return next;
+  }, [activeLikes, optimisticLikes]);
   const offlineIdSet = useMemo(
     () => new Set(offlineRecords.map((r) => r.id)),
     [offlineRecords]
@@ -1435,30 +1443,39 @@ export default function PulseApp() {
     }
   }, [currentTime, duration, currentTrack]);
 
-  // Library actions
+  // Library actions (optimistic UI with quiet rollback on failure)
   const handleToggleLike = useCallback(
     async (track: Track) => {
       const currentlyLiked = likedIdSet.has(track.id);
-      if (user) {
-        await toggleCloudLike(user.uid, track, currentlyLiked);
-        showToast(currentlyLiked ? "Removed from Likes" : "Saved to Likes");
-        return;
-      }
-      if (currentlyLiked) {
-        await db.likedTracks.delete(track.id);
-        showToast("Removed from Likes");
-      } else {
-        await db.likedTracks.put({
-          id: track.id,
-          source: track.source,
-          title: track.title,
-          artist: track.artist,
-          album: track.album,
-          image: track.image,
-          duration: track.duration,
-          addedAt: Date.now(),
+      const nextLiked = !currentlyLiked;
+      setOptimisticLikes((prev) => ({ ...prev, [track.id]: nextLiked }));
+      showToast(currentlyLiked ? "Removed from Likes" : "Saved to Likes");
+
+      try {
+        if (user) {
+          await toggleCloudLike(user.uid, track, currentlyLiked);
+        } else if (currentlyLiked) {
+          await db.likedTracks.delete(track.id);
+        } else {
+          await db.likedTracks.put({
+            id: track.id,
+            source: track.source,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            image: track.image,
+            duration: track.duration,
+            addedAt: Date.now(),
+          });
+        }
+      } catch {
+        showToast("Could not update Likes — reverted");
+      } finally {
+        setOptimisticLikes((prev) => {
+          const copy = { ...prev };
+          delete copy[track.id];
+          return copy;
         });
-        showToast("Saved to Likes");
       }
     },
     [likedIdSet, showToast, user]
@@ -1751,24 +1768,42 @@ export default function PulseApp() {
       reordered.splice(targetIdx, 0, moved);
 
       if (user && typeof selectedPlaylistId === "string") {
-        await reorderCloudPlaylistTracks(
-          user.uid,
-          selectedPlaylistId,
-          reordered.map((t) => t.id)
-        );
+        const prevCloud = cloudPlaylistTracks;
+        const nextCloud = [...prevCloud];
+        const [movedCloud] = nextCloud.splice(idx, 1);
+        if (movedCloud) {
+          nextCloud.splice(targetIdx, 0, movedCloud);
+          setCloudPlaylistTracks(
+            nextCloud.map((t, i) => ({ ...t, order: i }))
+          );
+        }
+        try {
+          await reorderCloudPlaylistTracks(
+            user.uid,
+            selectedPlaylistId,
+            reordered.map((t) => t.id)
+          );
+        } catch {
+          setCloudPlaylistTracks(prevCloud);
+          showToast("Could not reorder playlist");
+        }
       } else if (typeof selectedPlaylistId === "number") {
         const numericId = selectedPlaylistId;
-        await db.transaction("rw", db.playlistTracks, async () => {
-          for (let i = 0; i < reordered.length; i++) {
-            await db.playlistTracks
-              .where("[playlistId+id]")
-              .equals([numericId, reordered[i].id])
-              .modify({ order: i });
-          }
-        });
+        try {
+          await db.transaction("rw", db.playlistTracks, async () => {
+            for (let i = 0; i < reordered.length; i++) {
+              await db.playlistTracks
+                .where("[playlistId+id]")
+                .equals([numericId, reordered[i].id])
+                .modify({ order: i });
+            }
+          });
+        } catch {
+          showToast("Could not reorder playlist");
+        }
       }
     },
-    [selectedPlaylistId, selectedPlaylistTracks, user]
+    [cloudPlaylistTracks, selectedPlaylistId, selectedPlaylistTracks, showToast, user]
   );
 
   const cycleRepeat = () => {
@@ -2017,12 +2052,21 @@ export default function PulseApp() {
         )}
       </main>
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-xs font-medium text-white shadow-lg">
-          {toast}
-        </div>
-      )}
+      {/* Toast Notification (non-blocking) */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast}
+            initial={{ opacity: 0, y: -10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={PULSE_SNAPPY_SPRING}
+            className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-medium text-white dark:text-zinc-900 shadow-lg"
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Persistent Mini-Player docked above Bottom Nav */}
       {currentTrack && (

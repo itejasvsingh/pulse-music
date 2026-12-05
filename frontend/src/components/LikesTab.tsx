@@ -2,6 +2,7 @@
 
 import { Download, Heart, Play } from "lucide-react";
 import { TrackRow } from "@/components/TrackRow";
+import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import type { Track } from "@/lib/types";
 
 interface LikesTabProps {
@@ -83,10 +84,11 @@ export function LikesTab({
           </p>
         </div>
       ) : (
-        <div className="space-y-1">
-          {activeLikes.map((track, idx) => (
+        <VirtualizedTrackList
+          items={activeLikes}
+          getKey={(track) => track.id}
+          renderItem={(track, idx) => (
             <TrackRow
-              key={track.id}
               track={track}
               isActive={currentTrackId === track.id}
               isPlaying={isPlaying}
@@ -103,8 +105,8 @@ export function LikesTab({
               onCancelDownload={onCancelDownload}
               onAddToPlaylist={onAddToPlaylist}
             />
-          ))}
-        </div>
+          )}
+        />
       )}
     </div>
   );

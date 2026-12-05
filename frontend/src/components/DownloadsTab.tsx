@@ -2,6 +2,7 @@
 
 import { CloudDownload, Download, HardDrive, Loader2, Play } from "lucide-react";
 import { TrackRow } from "@/components/TrackRow";
+import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import { toTrack, type OfflineMetaRecord } from "@/lib/db";
 import { formatBytes } from "@/lib/format";
 import type { Track } from "@/lib/types";
@@ -146,12 +147,13 @@ export function DownloadsTab({
           </p>
         </div>
       ) : (
-        <div className="space-y-1">
-          {offlineRecords.map((rec, idx) => {
+        <VirtualizedTrackList
+          items={offlineRecords}
+          getKey={(rec) => rec.id}
+          renderItem={(rec, idx) => {
             const track = toTrack(rec);
             return (
               <TrackRow
-                key={rec.id}
                 track={track}
                 isActive={currentTrackId === track.id}
                 isPlaying={isPlaying}
@@ -164,8 +166,8 @@ export function DownloadsTab({
                 onRemove={onDeleteOffline}
               />
             );
-          })}
-        </div>
+          }}
+        />
       )}
     </div>
   );

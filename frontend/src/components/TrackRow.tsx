@@ -15,8 +15,10 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
+import { motion } from "framer-motion";
 import { useState } from "react";
 import { formatDuration } from "@/lib/format";
+import { PULSE_PRESS_CLASS, PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
 
 interface TrackRowProps {
@@ -141,13 +143,19 @@ export function TrackRow({
           type="button"
           onClick={() => onToggleLike(track)}
           aria-label={isLiked ? "Unlike track" : "Like track"}
-          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-200/60 active:scale-95"
+          className={`flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 ${PULSE_PRESS_CLASS}`}
         >
-          <Heart
-            className={`h-4 w-4 ${
-              isLiked ? "fill-rose-500 text-rose-500" : "text-zinc-400"
-            }`}
-          />
+          <motion.span
+            animate={isLiked ? { scale: [1, 1.28, 1] } : { scale: 1 }}
+            transition={PULSE_SNAPPY_SPRING}
+            className="inline-flex"
+          >
+            <Heart
+              className={`h-4 w-4 ${
+                isLiked ? "fill-rose-500 text-rose-500" : "text-zinc-400"
+              }`}
+            />
+          </motion.span>
         </button>
 
         <button

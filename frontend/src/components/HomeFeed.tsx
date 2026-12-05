@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, Music2, Play, Shuffle, WifiOff } from "lucide-react";
+import { TrackListSkeleton } from "@/components/Skeletons";
 import { useEffect, useState } from "react";
 import { db } from "@/lib/db";
 import { formatDuration } from "@/lib/format";
@@ -255,9 +256,7 @@ export function HomeFeed({
           </div>
 
           {genreLoading ? (
-            <div className="flex justify-center py-10 text-zinc-400">
-              <Loader2 className="h-6 w-6 animate-spin" />
-            </div>
+            <TrackListSkeleton count={6} />
           ) : (
             <div className="space-y-1">
               {genreTracks.map((t, idx) => (

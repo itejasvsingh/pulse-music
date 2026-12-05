@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { TrackRow } from "@/components/TrackRow";
+import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import type { PlaylistTrackRecord } from "@/lib/db";
 import type { Track } from "@/lib/types";
 
@@ -180,10 +181,11 @@ export function PlaylistsTab({
               This playlist is empty. Add songs from Discover or Likes.
             </p>
           ) : (
-            <div className="space-y-1">
-              {selectedPlaylistTracks.map((track, idx) => (
+            <VirtualizedTrackList
+              items={selectedPlaylistTracks}
+              getKey={(track) => `${selectedPlaylistId}-${track.id}`}
+              renderItem={(track, idx) => (
                 <TrackRow
-                  key={`${selectedPlaylistId}-${track.id}`}
                   track={track}
                   isActive={currentTrackId === track.id}
                   isPlaying={isPlaying}
@@ -209,8 +211,8 @@ export function PlaylistsTab({
                   }
                   onRemove={() => onRemoveTrackFromPlaylist(track)}
                 />
-              ))}
-            </div>
+              )}
+            />
           )}
         </>
       ) : (
