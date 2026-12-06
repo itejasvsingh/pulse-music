@@ -6,12 +6,10 @@ import {
   ChevronRight,
   Download,
   Link2,
-  Loader2,
   ListMusic,
   Pencil,
   Play,
   Plus,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { TrackRow } from "@/components/TrackRow";
@@ -32,11 +30,6 @@ interface PlaylistsTabProps {
   activePlaylists: PlaylistItem[];
   allPlaylistTracks: PlaylistTrackRecord[];
   isSignedIn: boolean;
-  canMigrateToSaavn: boolean;
-  isMigratingToSaavn: boolean;
-  migrationProgress: { searched: number; total: number } | null;
-  migrationSummary: string | null;
-  onMigrateToSaavn: () => void;
   newPlaylistName: string;
   onNewPlaylistNameChange: (name: string) => void;
   editingPlaylistName: string | null;
@@ -72,11 +65,6 @@ export function PlaylistsTab({
   activePlaylists,
   allPlaylistTracks,
   isSignedIn,
-  canMigrateToSaavn,
-  isMigratingToSaavn,
-  migrationProgress,
-  migrationSummary,
-  onMigrateToSaavn,
   newPlaylistName,
   onNewPlaylistNameChange,
   editingPlaylistName,
@@ -229,53 +217,9 @@ export function PlaylistsTab({
         </>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-              Playlists
-            </h2>
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {canMigrateToSaavn && (
-                <button
-                  type="button"
-                  onClick={onMigrateToSaavn}
-                  disabled={isMigratingToSaavn}
-                  aria-busy={isMigratingToSaavn}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-full border border-cyan-200 bg-cyan-50 px-3.5 text-xs font-semibold text-cyan-900 transition hover:bg-cyan-100 disabled:cursor-wait disabled:opacity-70 dark:border-cyan-900 dark:bg-cyan-950/50 dark:text-cyan-100 dark:hover:bg-cyan-950"
-                >
-                  {isMigratingToSaavn ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isMigratingToSaavn
-                    ? `Searching Saavn${migrationProgress?.total ? ` ${migrationProgress.searched}/${migrationProgress.total}` : "…"}`
-                    : "Sync & Replace with Saavn"}
-                </button>
-              )}
-            </div>
-          </div>
-          {canMigrateToSaavn && (
-            <>
-              <p
-                className="text-xs text-zinc-500 dark:text-zinc-400"
-                aria-live="polite"
-              >
-                Only confident title and artist matches are replaced; other tracks stay as they are.
-              </p>
-              {(isMigratingToSaavn || migrationSummary) && (
-                <p
-                  className="text-xs text-zinc-600 dark:text-zinc-300"
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
-                >
-                  {isMigratingToSaavn
-                    ? `Searching Saavn: ${migrationProgress?.searched ?? 0} of ${migrationProgress?.total ?? "…"} queries.`
-                    : migrationSummary}
-                </p>
-              )}
-            </>
-          )}
+          <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            Playlists
+          </h2>
 
           <form
             onSubmit={async (e) => {

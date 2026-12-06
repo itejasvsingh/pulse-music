@@ -381,6 +381,51 @@ export async function putAccountOwnedCloudPlaylistInDexie(
   );
 }
 
+export async function getAccountOwnedPlaylistsFromDexie(
+  accountUid: string
+): Promise<
+  Array<{
+    id: string;
+    name: string;
+    createdAt: number;
+    tracks: Array<Track & { addedAt?: number; order?: number }>;
+  }>
+> {
+  const playlists = await db.playlists
+    .filter((record) => record.accountUid === accountUid && Boolean(record.cloudPlaylistId))
+    .toArray();
+  const results: Array<{
+    id: string;
+    name: string;
+    createdAt: number;
+    tracks: Array<Track & { addedAt?: number; order?: number }>;
+  }> = [];
+  for (const pl of playlists) {
+    if (pl.id === undefined || !pl.cloudPlaylistId) continue;
+    const rawTracks = await db.playlistTracks
+      .where("playlistId")
+      .equals(pl.id)
+      .toArray();
+    rawTracks.sort((a, b) => {
+      if (typeof a.order === "number" && typeof b.order === "number") {
+        return a.order - b.order;
+      }
+      return (b.addedAt || 0) - (a.addedAt || 0);
+    });
+    results.push({
+      id: pl.cloudPlaylistId,
+      name: pl.name,
+      createdAt: pl.createdAt,
+      tracks: rawTracks.map((t) => ({
+        ...toTrack(t),
+        addedAt: t.addedAt,
+        order: t.order,
+      })),
+    });
+  }
+  return results;
+}
+
 export function toTrack(
   rec: Pick<
     LikedTrackRecord | PlaylistTrackRecord | OfflineDownloadRecord | OfflineMetaRecord,

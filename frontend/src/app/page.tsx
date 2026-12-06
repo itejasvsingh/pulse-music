@@ -47,6 +47,7 @@ import {
 } from "@/lib/account-seed";
 import {
   db,
+  getAccountOwnedPlaylistsFromDexie,
   putAccountOwnedCloudPlaylistInDexie,
   recordRecentlyPlayed,
   toTrack,
@@ -81,11 +82,8 @@ import { isExactTrackMatch } from "@/lib/matcher";
 import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
-  getTargetSaavnPlaylistLabel,
   migratePlaylistsToSaavn,
-  SAAVN_PLAYLIST_TARGET_LABELS,
   selectTargetSaavnPlaylists,
-  type SaavnMigrationProgress,
 } from "@/lib/saavn-playlist-migration";
 import {
   evictCachedStreamUrl,
@@ -161,13 +159,6 @@ export default function PulseApp() {
     uid: string;
     allowed: boolean;
   } | null>(null);
-  const [isMigratingSaavnPlaylists, setIsMigratingSaavnPlaylists] =
-    useState(false);
-  const [saavnMigrationProgress, setSaavnMigrationProgress] =
-    useState<SaavnMigrationProgress | null>(null);
-  const [saavnMigrationSummary, setSaavnMigrationSummary] = useState<
-    string | null
-  >(null);
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
@@ -1359,30 +1350,40 @@ export default function PulseApp() {
 
   const ensurePrimarySeedPlaylists = useCallback(async (activeUid: string) => {
     const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
-    const existingCloud = await getCloudPlaylistSnapshot(activeUid).catch(
-      () => []
-    );
-    const hasAnyCloudPlaylist = existingCloud.length > 0;
+    const [dexiePlaylists, existingCloud] = await Promise.all([
+      getAccountOwnedPlaylistsFromDexie(activeUid).catch(() => []),
+      getCloudPlaylistSnapshot(activeUid).catch(() => []),
+    ]);
+    const combinedPlaylists = [...dexiePlaylists, ...existingCloud];
+    const hasAnyPlaylist = combinedPlaylists.length > 0;
 
     const missingIds: string[] = [];
     for (const id of defaultIds) {
       const metaKey = `spotify_${id}:${activeUid}`;
-      const already = hasAnyCloudPlaylist
-        ? await db.syncMeta.get(metaKey).catch(() => undefined)
-        : undefined;
+      const existsInLocal = dexiePlaylists.some(
+        (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
+      );
+      const already =
+        hasAnyPlaylist && existsInLocal
+          ? await db.syncMeta.get(metaKey).catch(() => undefined)
+          : undefined;
       if (!already) missingIds.push(id);
     }
 
-    const likedCloud = existingCloud.find(
+    const likedMatches = combinedPlaylists.filter(
       (pl) =>
         pl.id === "spotify_liked_12052026" ||
         pl.id === "playlist_spotify_liked_12052026" ||
         pl.name.trim().toLowerCase() === "spotify liked songs"
     );
-    const likedNeedsExpansion = !likedCloud || likedCloud.tracks.length <= 58;
+    const maxLikedCount = likedMatches.reduce(
+      (max, pl) => Math.max(max, pl.tracks.length),
+      0
+    );
+    const likedNeedsExpansion = maxLikedCount <= 58;
     const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
     const likedAlready =
-      hasAnyCloudPlaylist && !likedNeedsExpansion
+      hasAnyPlaylist && !likedNeedsExpansion
         ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
         : undefined;
 
@@ -1455,26 +1456,45 @@ export default function PulseApp() {
         pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
           ? "spotify_liked_12052026"
           : pl.playlistKey;
-      const syncedId = await upsertSeededCloudPlaylist(
-        activeUid,
-        cloudKey,
-        pl.title,
-        pl.tracks,
-        excludedTrackIds
+      const eligibleTracks = pl.tracks.filter(
+        (t) => !excludedTrackIds.has(t.id)
       );
-      if (syncedId) {
-        await putAccountOwnedCloudPlaylistInDexie(
+      if (eligibleTracks.length === 0) continue;
+
+      // Persist to Dexie first so Firestore transport errors never block local expansion
+      await putAccountOwnedCloudPlaylistInDexie(
+        activeUid,
+        { id: cloudKey, name: pl.title, createdAt: Date.now() },
+        eligibleTracks.map((track, order) => ({
+          ...track,
+          addedAt: Date.now() + order,
+          order,
+        }))
+      ).catch((err) => {
+        console.error(
+          `[Pulse] Failed to save seeded playlist "${pl.title}" to Dexie:`,
+          err
+        );
+      });
+
+      try {
+        const syncedId = await upsertSeededCloudPlaylist(
           activeUid,
-          { id: syncedId, name: pl.title, createdAt: Date.now() },
-          pl.tracks.map((track, order) => ({
-            ...track,
-            addedAt: Date.now() + order,
-            order,
-          }))
-        ).catch(() => {});
-        await db.syncMeta
-          .put({ key: metaKey, value: "1", updatedAt: Date.now() })
-          .catch(() => {});
+          cloudKey,
+          pl.title,
+          eligibleTracks,
+          excludedTrackIds
+        );
+        if (syncedId) {
+          await db.syncMeta
+            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
+      } catch (err) {
+        console.error(
+          `[Pulse Firebase] Failed to sync seeded playlist "${pl.title}" to Firestore:`,
+          err
+        );
       }
     }
   }, []);
@@ -2164,11 +2184,8 @@ export default function PulseApp() {
     }
 
     saavnMigrationRunningRef.current = true;
-    setIsMigratingSaavnPlaylists(true);
-    setSaavnMigrationProgress(null);
-    setSaavnMigrationSummary("Preparing the Gym and Spotify playlists.");
     try {
-      const profile = await getUserProfile(migrationUser.uid);
+      const profile = await getUserProfile(migrationUser.uid).catch(() => null);
       if (
         !canMigrateSaavnPlaylistsForAccount(
           migrationUser,
@@ -2176,31 +2193,37 @@ export default function PulseApp() {
         )
       ) {
         setSaavnAccountCheck({ uid: migrationUser.uid, allowed: false });
-        throw new Error("This action is only available to the 8130595547 account.");
+        return;
       }
 
       const pendingMerge =
         cloudMergePromisesRef.current.get(migrationUser.uid);
       if (pendingMerge) {
-        await pendingMerge;
+        await pendingMerge.catch(() => false);
       } else {
-        await mergeLocalLibraryToFirestore(migrationUser.uid);
+        await mergeLocalLibraryToFirestore(migrationUser.uid).catch(() => false);
       }
 
-      let cloudPlaylists = selectTargetSaavnPlaylists(
-        await getCloudPlaylistSnapshot(migrationUser.uid)
+      await ensurePrimarySeedPlaylists(migrationUser.uid);
+
+      const [dexieOwned, cloudSnapshot] = await Promise.all([
+        getAccountOwnedPlaylistsFromDexie(migrationUser.uid).catch(() => []),
+        getCloudPlaylistSnapshot(migrationUser.uid).catch(() => []),
+      ]);
+      const mergedMap = new Map<string, (typeof dexieOwned)[number]>();
+      for (const pl of [...dexieOwned, ...cloudSnapshot]) {
+        const existing = mergedMap.get(pl.id);
+        if (!existing || pl.tracks.length > existing.tracks.length) {
+          mergedMap.set(pl.id, pl);
+        }
+      }
+      const targetPlaylists = selectTargetSaavnPlaylists(
+        Array.from(mergedMap.values())
       );
-      if (cloudPlaylists.length === 0) {
-        await ensurePrimarySeedPlaylists(migrationUser.uid);
-        cloudPlaylists = selectTargetSaavnPlaylists(
-          await getCloudPlaylistSnapshot(migrationUser.uid)
-        );
-      }
-      if (cloudPlaylists.length === 0) {
-        throw new Error("None of the target playlists were found.");
+      if (targetPlaylists.length === 0) {
+        return;
       }
 
-      let failedSearchCount = 0;
       const searchSaavnViaApi = async (
         query: string,
         limit: number
@@ -2220,22 +2243,18 @@ export default function PulseApp() {
       };
 
       const migrated = await migratePlaylistsToSaavn(
-        cloudPlaylists,
-        searchSaavnViaApi,
-        {
-          onProgress: setSaavnMigrationProgress,
-          onSearchError: () => {
-            failedSearchCount += 1;
-          },
-        }
+        targetPlaylists,
+        searchSaavnViaApi
       );
       const latestCloudPlaylists = selectTargetSaavnPlaylists(
-        await getCloudPlaylistSnapshot(migrationUser.uid)
+        await getCloudPlaylistSnapshot(migrationUser.uid).catch(() => [])
       );
+      const latestBase =
+        latestCloudPlaylists.length > 0 ? latestCloudPlaylists : targetPlaylists;
       const migratedById = new Map(
         migrated.map((playlist) => [playlist.id, playlist])
       );
-      const latestMergedPlaylists = latestCloudPlaylists.map((playlist) => {
+      const latestMergedPlaylists = latestBase.map((playlist) => {
         const migratedPlaylist = migratedById.get(playlist.id);
         return migratedPlaylist
           ? applySaavnReplacementsToLatestPlaylist(
@@ -2257,15 +2276,7 @@ export default function PulseApp() {
           addedAt: track.addedAt ?? Date.now() + order,
           order,
         }));
-        await replaceCloudPlaylistContents(migrationUser.uid, {
-          id: playlist.id,
-          name: playlist.name,
-          createdAt: playlist.createdAt,
-          tracks: playlist.tracks.map((track, order) => ({
-            ...track,
-            order,
-          })),
-        });
+        // Persist to Dexie first so Firestore transport failures never block local Saavn upgrades
         await putAccountOwnedCloudPlaylistInDexie(
           migrationUser.uid,
           {
@@ -2274,68 +2285,60 @@ export default function PulseApp() {
             createdAt: playlist.createdAt,
           },
           tracks
-        );
-      }
+        ).catch((err) => {
+          console.error(
+            `[Pulse] Failed to save Saavn-upgraded playlist "${playlist.name}" to Dexie:`,
+            err
+          );
+        });
 
-      const replacedCount = latestMergedPlaylists.reduce(
-        (total, playlist) => total + playlist.replacements.length,
-        0
-      );
-      const playlistCounts = latestMergedPlaylists.map((playlist) => {
-        const label =
-          getTargetSaavnPlaylistLabel(playlist) ?? playlist.name;
-        return `${label}: ${playlist.replacements.length}`;
-      });
-      const foundLabels = new Set(
-        latestMergedPlaylists
-          .map(getTargetSaavnPlaylistLabel)
-          .filter((label): label is string => label !== null)
-      );
-      const missingLabels = SAAVN_PLAYLIST_TARGET_LABELS.filter(
-        (label) => !foundLabels.has(label)
-      );
-      const summaryParts = [
-        `Saavn replacements — ${playlistCounts.join("; ")}; Total: ${replacedCount}.`,
-      ];
-      if (missingLabels.length > 0) {
-        summaryParts.push(`Not found: ${missingLabels.join(", ")}.`);
+        await replaceCloudPlaylistContents(migrationUser.uid, {
+          id: playlist.id,
+          name: playlist.name,
+          createdAt: playlist.createdAt,
+          tracks: playlist.tracks.map((track, order) => ({
+            ...track,
+            order,
+          })),
+        }).catch((err) => {
+          console.error(
+            `[Pulse Firebase] Failed to sync Saavn-upgraded playlist "${playlist.name}" to Firestore:`,
+            err
+          );
+        });
       }
-      if (failedSearchCount > 0) {
-        summaryParts.push(
-          `${failedSearchCount} search variants failed; remaining unmatched tracks were left unchanged.`
-        );
-      }
-      const summary = summaryParts.join(" ");
-      setSaavnMigrationSummary(summary);
-      showToast(
-        replacedCount > 0
-          ? `Updated ${replacedCount} ${replacedCount === 1 ? "track" : "tracks"} to Saavn`
-          : "No confident Saavn matches found"
-      );
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Saavn playlist migration failed";
-      setSaavnMigrationSummary(`Saavn playlist migration failed: ${message}`);
-      showToast(`Saavn update stopped; retry if needed. ${message}`);
+      console.error("[Pulse] Automatic Saavn playlist migration failed:", error);
     } finally {
       saavnMigrationRunningRef.current = false;
-      setIsMigratingSaavnPlaylists(false);
-      setSaavnMigrationProgress(null);
     }
-  }, [canMigrateSaavnPlaylists, ensurePrimarySeedPlaylists, showToast, user]);
+  }, [canMigrateSaavnPlaylists, ensurePrimarySeedPlaylists, user]);
 
-  // Auto-run Saavn playlist migration once on sign-in for the 8130595547 account
+  // Auto-run Saavn playlist migration once on sign-in AND on PlaylistsTab mount for 8130595547
   useEffect(() => {
     if (!user?.uid || !canMigrateSaavnPlaylists) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v1:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v2:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)
       .then(async (already) => {
-        if (already || cancelled) return;
+        if (already && activeTab !== "playlists") return;
+        if (already && activeTab === "playlists") {
+          const dexiePlaylists = await getAccountOwnedPlaylistsFromDexie(
+            activeUid
+          ).catch(() => []);
+          const hasUnexpandedLiked = dexiePlaylists.some(
+            (pl) =>
+              (pl.id === "spotify_liked_12052026" ||
+                pl.name.trim().toLowerCase() === "spotify liked songs") &&
+              pl.tracks.length <= 58
+          );
+          if (!hasUnexpandedLiked && dexiePlaylists.length >= 3) return;
+        }
+        if (cancelled) return;
         await ensurePrimarySeedPlaylists(activeUid);
         if (cancelled) return;
         await handleMigrateSaavnPlaylists();
@@ -2351,6 +2354,7 @@ export default function PulseApp() {
       cancelled = true;
     };
   }, [
+    activeTab,
     canMigrateSaavnPlaylists,
     ensurePrimarySeedPlaylists,
     handleMigrateSaavnPlaylists,
@@ -2569,11 +2573,6 @@ export default function PulseApp() {
             activePlaylists={activePlaylists}
             allPlaylistTracks={allPlaylistTracks}
             isSignedIn={Boolean(user)}
-            canMigrateToSaavn={canMigrateSaavnPlaylists}
-            isMigratingToSaavn={isMigratingSaavnPlaylists}
-            migrationProgress={saavnMigrationProgress}
-            migrationSummary={saavnMigrationSummary}
-            onMigrateToSaavn={handleMigrateSaavnPlaylists}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}

@@ -19,6 +19,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getFirestore,
   initializeFirestore,
   limit,
   onSnapshot,
@@ -68,11 +69,16 @@ function ensureFirebase(): { app: FirebaseApp; auth: Auth; firestore: Firestore 
     cachedAuth = getAuth(cachedApp);
   }
   if (!cachedFirestore) {
-    cachedFirestore = initializeFirestore(cachedApp, {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    });
+    try {
+      cachedFirestore = initializeFirestore(cachedApp, {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      cachedFirestore = getFirestore(cachedApp);
+    }
   }
   return { app: cachedApp, auth: cachedAuth, firestore: cachedFirestore };
 }
