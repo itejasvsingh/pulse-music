@@ -206,7 +206,6 @@ export default function PulseApp() {
   const activeFallbackUrlRef = useRef<string | null>(null);
   const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
   const saavnMigrationRunningRef = useRef(false);
-  const attemptedSaavnPlaylistsRef = useRef<Set<string>>(new Set());
   const selectedPlaylistIdRef = useRef<string | number | null>(null);
   useEffect(() => {
     selectedPlaylistIdRef.current = selectedPlaylistId;
@@ -2206,7 +2205,8 @@ export default function PulseApp() {
     [cloudPlaylistTracks, selectedPlaylistId, selectedPlaylistTracks, showToast, user]
   );
 
-  const handleMigrateSaavnPlaylists = useCallback(async (): Promise<boolean> => {
+  const handleMigrateSaavnPlaylists = useCallback(
+    async (forceRecheck = false): Promise<boolean> => {
     const migrationUser = user;
     if (
       !migrationUser ||
@@ -2240,6 +2240,24 @@ export default function PulseApp() {
 
       const seedOk = await ensurePrimarySeedPlaylists(migrationUser.uid);
 
+      const migrationMetaKey = `saavn_migration_v4:${migrationUser.uid}`;
+      const attemptedIds = new Set<string>();
+      if (!forceRecheck) {
+        const meta = await db.syncMeta.get(migrationMetaKey).catch(() => undefined);
+        if (meta?.value) {
+          try {
+            const parsed = JSON.parse(meta.value) as unknown;
+            if (Array.isArray(parsed)) {
+              for (const id of parsed) {
+                if (typeof id === "string") attemptedIds.add(id);
+              }
+            }
+          } catch {
+            // Ignore malformed syncMeta
+          }
+        }
+      }
+
       const [dexieOwned, cloudSnapshot] = await Promise.all([
         getAccountOwnedPlaylistsFromDexie(migrationUser.uid).catch(() => []),
         getCloudPlaylistSnapshot(migrationUser.uid).catch(() => []),
@@ -2270,6 +2288,9 @@ export default function PulseApp() {
           name: pl.name,
           total: pl.tracks.length,
           nonSaavn: pl.tracks.filter((t) => t.source !== "saavn").length,
+          unattemptedNonSaavn: pl.tracks.filter(
+            (t) => t.source !== "saavn" && !attemptedIds.has(t.id)
+          ).length,
         }))
       );
       if (targetPlaylists.length === 0) {
@@ -2297,19 +2318,19 @@ export default function PulseApp() {
 
       let allCloudSynced = seedOk;
       for (const targetPl of targetPlaylists) {
-        attemptedSaavnPlaylistsRef.current.add(targetPl.id);
-        const nonSaavnCount = targetPl.tracks.filter(
-          (t) => t.source !== "saavn"
-        ).length;
-        if (nonSaavnCount === 0) {
+        const unattemptedTracks = targetPl.tracks.filter(
+          (t) =>
+            t.source !== "saavn" && (forceRecheck || !attemptedIds.has(t.id))
+        );
+        if (unattemptedTracks.length === 0) {
           console.log(
-            `[Pulse Saavn] "${targetPl.name}" already 100% Saavn (${targetPl.tracks.length} tracks)`
+            `[Pulse Saavn] "${targetPl.name}" has 0 unattempted non-Saavn tracks (${targetPl.tracks.length} total)`
           );
           continue;
         }
 
         const [migratedPlaylist] = await migratePlaylistsToSaavn(
-          [targetPl],
+          [{ ...targetPl, tracks: unattemptedTracks }],
           searchSaavnViaApi
         );
         const latestCloudPlaylists = selectTargetSaavnPlaylists(
@@ -2365,6 +2386,16 @@ export default function PulseApp() {
               order,
             })),
           });
+          for (const t of unattemptedTracks) {
+            attemptedIds.add(t.id);
+          }
+          await db.syncMeta
+            .put({
+              key: migrationMetaKey,
+              value: JSON.stringify(Array.from(attemptedIds)),
+              updatedAt: Date.now(),
+            })
+            .catch(() => {});
         } catch (err) {
           allCloudSynced = false;
           console.error(
@@ -2388,15 +2419,8 @@ export default function PulseApp() {
     if (!user?.uid) return;
     setCloudSyncStatus("syncing");
     if (canMigrateSaavnPlaylists) {
-      const ok = await handleMigrateSaavnPlaylists();
+      const ok = await handleMigrateSaavnPlaylists(true);
       if (ok) {
-        await db.syncMeta
-          .put({
-            key: `saavn_auto_migration_v9:${user.uid}`,
-            value: "1",
-            updatedAt: Date.now(),
-          })
-          .catch(() => {});
         showToast("Synced playlists to cloud");
       } else {
         showToast("Cloud sync failed; tap Retry to try again");
@@ -2418,17 +2442,30 @@ export default function PulseApp() {
     }
   }, [canMigrateSaavnPlaylists, handleMigrateSaavnPlaylists, showToast, user]);
 
-  // Auto-run Saavn playlist migration once on sign-in AND on PlaylistsTab mount for 8130595547
+  // Auto-run Saavn playlist migration on sign-in for 8130595547 whenever unattempted non-Saavn tracks exist
   useEffect(() => {
     if (!user?.uid || !canMigrateSaavnPlaylists) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v9:${activeUid}`;
+    const migrationMetaKey = `saavn_migration_v4:${activeUid}`;
 
     void db.syncMeta
-      .get(autoKey)
-      .then(async (already) => {
+      .get(migrationMetaKey)
+      .then(async (meta) => {
+        const attemptedIds = new Set<string>();
+        if (meta?.value) {
+          try {
+            const parsed = JSON.parse(meta.value) as unknown;
+            if (Array.isArray(parsed)) {
+              for (const id of parsed) {
+                if (typeof id === "string") attemptedIds.add(id);
+              }
+            }
+          } catch {
+            // Ignore malformed syncMeta
+          }
+        }
         const [cloud, dexieOwned] = await Promise.all([
           getCloudPlaylistSnapshot(activeUid).catch(() => []),
           getAccountOwnedPlaylistsFromDexie(activeUid).catch(() => []),
@@ -2437,10 +2474,10 @@ export default function PulseApp() {
           ...dexieOwned,
           ...cloud,
         ]);
-        const hasUnattemptedNonSaavn = targetCombined.some(
-          (pl) =>
-            !attemptedSaavnPlaylistsRef.current.has(pl.id) &&
-            pl.tracks.some((t) => t.source !== "saavn")
+        const hasUnattemptedNonSaavn = targetCombined.some((pl) =>
+          pl.tracks.some(
+            (t) => t.source !== "saavn" && !attemptedIds.has(t.id)
+          )
         );
         const cloudLiked = cloud.find(
           (pl) =>
@@ -2451,28 +2488,22 @@ export default function PulseApp() {
         const needsExpansionOrCloudSync =
           cloud.length < 3 || !cloudLiked || cloudLiked.tracks.length <= 58;
         console.log("[Pulse Saavn] Guard check:", {
-          autoKey,
-          hasSyncMetaFlag: Boolean(already),
+          migrationMetaKey,
+          attemptedTrackCount: attemptedIds.size,
           hasUnattemptedNonSaavn,
           needsExpansionOrCloudSync,
           running: saavnMigrationRunningRef.current,
-          activeTab,
         });
-        if (already && !needsExpansionOrCloudSync && !hasUnattemptedNonSaavn) {
+        if (!needsExpansionOrCloudSync && !hasUnattemptedNonSaavn) {
           if (!cancelled) {
             setCloudSyncStatus((prev) => (prev === "idle" ? "synced" : prev));
           }
           return;
         }
         if (cancelled) return;
-        const seedOk = await ensurePrimarySeedPlaylists(activeUid);
+        await ensurePrimarySeedPlaylists(activeUid);
         if (cancelled) return;
-        const migrateOk = await handleMigrateSaavnPlaylists();
-        if (!cancelled && seedOk && migrateOk) {
-          await db.syncMeta
-            .put({ key: autoKey, value: "1", updatedAt: Date.now() })
-            .catch(() => {});
-        }
+        await handleMigrateSaavnPlaylists(false);
       })
       .catch(() => {
         if (!cancelled) setCloudSyncStatus("failed");
@@ -2482,7 +2513,6 @@ export default function PulseApp() {
       cancelled = true;
     };
   }, [
-    activeTab,
     canMigrateSaavnPlaylists,
     ensurePrimarySeedPlaylists,
     handleMigrateSaavnPlaylists,
