@@ -147,42 +147,62 @@ function NowPlayingScrubber({
           {formatDuration(displayedTime)}
         </div>
       )}
-      <input
-        type="range"
-        aria-label="Seek audio position"
-        min={0}
-        max={visualDuration}
-        step={0.5}
-        value={Math.min(displayedTime, visualDuration)}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          scrubbingRef.current = true;
-          latestScrubRef.current = time;
-          setScrubTime(time);
-          setIsScrubbing(true);
-        }}
-        onTouchStart={(e) => {
-          e.stopPropagation();
-          scrubbingRef.current = true;
-          latestScrubRef.current = time;
-          setScrubTime(time);
-          setIsScrubbing(true);
-        }}
-        onChange={(e) => {
-          const val = Number(e.target.value);
-          latestScrubRef.current = val;
-          setScrubTime(val);
-          if (!scrubbingRef.current && effectiveDuration > 0) {
-            onSeek(val);
-          }
-        }}
-        onPointerUp={commitScrub}
-        onPointerCancel={commitScrub}
-        onTouchEnd={commitScrub}
-        onTouchCancel={commitScrub}
-        onBlur={commitScrub}
-        className="pulse-slider w-full h-9 touch-none"
-      />
+      <div className="relative flex h-9 w-full items-center">
+        {/* Visual Spotify/Apple-style progress track + filled bar + thumb ball */}
+        <div className="pointer-events-none relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${scrubPct}%`,
+              background: "var(--accent-gradient)",
+            }}
+          />
+        </div>
+        <div
+          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white dark:bg-white shadow-md ring-2 ring-cyan-500 transition-transform duration-150 ${
+            isScrubbing ? "h-5 w-5 scale-110" : "h-3.5 w-3.5"
+          }`}
+          style={{ left: `${scrubPct}%` }}
+        />
+
+        {/* Native range input overlaid invisibly for 100% reliable mobile touch dragging */}
+        <input
+          type="range"
+          aria-label="Seek audio position"
+          min={0}
+          max={visualDuration}
+          step={0.5}
+          value={Math.min(displayedTime, visualDuration)}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            scrubbingRef.current = true;
+            latestScrubRef.current = time;
+            setScrubTime(time);
+            setIsScrubbing(true);
+          }}
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            scrubbingRef.current = true;
+            latestScrubRef.current = time;
+            setScrubTime(time);
+            setIsScrubbing(true);
+          }}
+          onChange={(e) => {
+            const val = Number(e.target.value);
+            latestScrubRef.current = val;
+            setScrubTime(val);
+            if (!scrubbingRef.current && effectiveDuration > 0) {
+              onSeek(val);
+            }
+          }}
+          onPointerUp={commitScrub}
+          onPointerCancel={commitScrub}
+          onTouchEnd={commitScrub}
+          onTouchCancel={commitScrub}
+          onBlur={commitScrub}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 touch-none"
+        />
+      </div>
       <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
         <span>{formatDuration(displayedTime)}</span>
         <span>{formatDuration(effectiveDuration)}</span>
