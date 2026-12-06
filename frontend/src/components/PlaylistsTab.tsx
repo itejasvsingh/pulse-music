@@ -249,7 +249,7 @@ export function PlaylistsTab({
                   )}
                   {isMigratingToSaavn
                     ? `Searching Saavn${migrationProgress?.total ? ` ${migrationProgress.searched}/${migrationProgress.total}` : "…"}`
-                    : "Match 3 playlists with Saavn"}
+                    : "Sync & Replace with Saavn"}
                 </button>
               )}
             </div>

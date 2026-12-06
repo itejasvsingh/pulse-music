@@ -1,4 +1,10 @@
 export const TARGET_SEED_PHONE_DIGITS = "8130595547";
+export const PRIMARY_SEED_UID = "vzUTml8MJ0XX53ANCYqQl7C0dZD2";
+export const PRIMARY_SEED_EMAILS = new Set([
+  "phone_8130595547@phone.pulse.app",
+  "tejasvsingh001@gmail.com",
+]);
+export const STARTER_PLAYLIST_NAME = "My Favorites";
 
 export const SEEDED_PLAYLIST_DOC_IDS = [
   "spotify_7m28qlewqtdvwwj0t9qzrj",
@@ -55,6 +61,20 @@ export function isMatchingPhoneAccount(
   return candidates.some(
     (digits) => Boolean(digits) && (digits === target || digits.endsWith(target))
   );
+}
+
+export function isPrimarySeedAccount(
+  user:
+    | { uid?: string | null; email?: string | null; phoneNumber?: string | null }
+    | null
+    | undefined,
+  profilePhone?: string | null
+): boolean {
+  if (!user) return false;
+  if (user.uid === PRIMARY_SEED_UID) return true;
+  const email = user.email?.trim().toLowerCase() || "";
+  if (email && PRIMARY_SEED_EMAILS.has(email)) return true;
+  return isMatchingPhoneAccount(user, TARGET_SEED_PHONE_DIGITS, profilePhone);
 }
 
 export function findExistingCloudPlaylistId(

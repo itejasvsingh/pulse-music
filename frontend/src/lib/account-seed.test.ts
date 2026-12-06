@@ -5,7 +5,9 @@ import {
   findExistingCloudPlaylistId,
   getNonTargetSeededPlaylistIdsToRemove,
   isMatchingPhoneAccount,
+  isPrimarySeedAccount,
   normalizePlaylistKey,
+  PRIMARY_SEED_UID,
 } from "./account-seed.ts";
 
 test("isMatchingPhoneAccount matches synthetic phone email, phoneNumber, or profilePhone for 8130595547", () => {
@@ -26,6 +28,27 @@ test("isMatchingPhoneAccount matches synthetic phone email, phoneNumber, or prof
     false
   );
   assert.equal(isMatchingPhoneAccount(null), false);
+});
+
+test("isPrimarySeedAccount matches uid, primary emails, and phone 8130595547", () => {
+  assert.equal(isPrimarySeedAccount({ uid: PRIMARY_SEED_UID }), true);
+  assert.equal(
+    isPrimarySeedAccount({ email: "tejasvsingh001@gmail.com" }),
+    true
+  );
+  assert.equal(
+    isPrimarySeedAccount({ email: "phone_8130595547@phone.pulse.app" }),
+    true
+  );
+  assert.equal(
+    isPrimarySeedAccount({ uid: "other-uid", email: "other@example.com" }, "8130595547"),
+    true
+  );
+  assert.equal(
+    isPrimarySeedAccount({ uid: "other-uid", email: "other@example.com" }, "9999999999"),
+    false
+  );
+  assert.equal(isPrimarySeedAccount(null), false);
 });
 
 test("normalizePlaylistKey and findExistingCloudPlaylistId deduplicate deterministically", () => {

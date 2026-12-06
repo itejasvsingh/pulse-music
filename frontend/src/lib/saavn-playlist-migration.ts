@@ -1,7 +1,4 @@
-import {
-  isMatchingPhoneAccount,
-  TARGET_SEED_PHONE_DIGITS,
-} from "./account-seed.ts";
+import { isPrimarySeedAccount } from "./account-seed.ts";
 import { normalizeTrackText } from "./matcher.ts";
 import { DEFAULT_SPOTIFY_PLAYLIST_IDS } from "./spotify-public.ts";
 import type { Track } from "./types";
@@ -42,11 +39,16 @@ const MAX_SEARCH_RETRIES = 3;
 export const SAAVN_PLAYLIST_TARGET_LABELS = [
   "Gym",
   ...DEFAULT_SPOTIFY_PLAYLIST_IDS.map((id) => `Spotify ${id}`),
+  "Spotify Liked Songs",
 ];
 const TARGET_GYM_PLAYLIST_NAMES = new Set([
   "gym",
   "gym mix",
   "gym playlist",
+]);
+const TARGET_LIKED_PLAYLIST_IDS = new Set([
+  "spotify_liked_12052026",
+  "playlist_spotify_liked_12052026",
 ]);
 const GENERIC_ARTISTS = new Set([
   "unknown",
@@ -79,8 +81,15 @@ export function selectTargetSaavnPlaylists<
 export function getTargetSaavnPlaylistLabel(
   playlist: Pick<MigratablePlaylist<Track>, "id" | "name">
 ): string | null {
-  if (TARGET_GYM_PLAYLIST_NAMES.has(normalizePlaylistName(playlist.name))) {
+  const normName = normalizePlaylistName(playlist.name);
+  if (TARGET_GYM_PLAYLIST_NAMES.has(normName)) {
     return "Gym";
+  }
+  if (
+    TARGET_LIKED_PLAYLIST_IDS.has(playlist.id.toLowerCase()) ||
+    normName === "spotify liked songs"
+  ) {
+    return "Spotify Liked Songs";
   }
   const spotifyId = getSpotifyPlaylistId(playlist.id);
   const canonicalSpotifyId = DEFAULT_SPOTIFY_PLAYLIST_IDS.find(
@@ -179,10 +188,13 @@ async function searchWithRetry(
 }
 
 export function canMigrateSaavnPlaylistsForAccount(
-  user: { email?: string | null; phoneNumber?: string | null } | null | undefined,
+  user:
+    | { uid?: string | null; email?: string | null; phoneNumber?: string | null }
+    | null
+    | undefined,
   profilePhone?: string | null
 ): boolean {
-  return isMatchingPhoneAccount(user, TARGET_SEED_PHONE_DIGITS, profilePhone);
+  return isPrimarySeedAccount(user, profilePhone);
 }
 
 export function findConfidentSaavnMatch(

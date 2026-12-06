@@ -53,7 +53,7 @@ test("Saavn playlist migration is enabled only for the target phone account", ()
   assert.equal(canMigrateSaavnPlaylistsForAccount(null), false);
 });
 
-test("migration selects only the Gym playlist and the two requested Spotify IDs", () => {
+test("migration selects Gym, the two Spotify IDs, and Spotify Liked Songs", () => {
   const playlists = [
     { id: "gym-local-id", name: "Gym", createdAt: 1, tracks: [] },
     {
@@ -68,8 +68,14 @@ test("migration selects only the Gym playlist and the two requested Spotify IDs"
       createdAt: 3,
       tracks: [],
     },
-    { id: "other", name: "Other playlist", createdAt: 4, tracks: [] },
-    { id: "gym-remix", name: "Gym Remix", createdAt: 5, tracks: [] },
+    {
+      id: "spotify_liked_12052026",
+      name: "Spotify Liked Songs",
+      createdAt: 4,
+      tracks: [],
+    },
+    { id: "other", name: "Other playlist", createdAt: 5, tracks: [] },
+    { id: "gym-remix", name: "Gym Remix", createdAt: 6, tracks: [] },
   ];
 
   const selected = selectTargetSaavnPlaylists(playlists);
@@ -79,6 +85,7 @@ test("migration selects only the Gym playlist and the two requested Spotify IDs"
       "gym-local-id",
       "spotify_7m28QleWQtDVWWJ0t9QzRJ",
       "playlist_spotify_3iAkQBNdvmvmXJ5ppEoRYY",
+      "spotify_liked_12052026",
     ]
   );
   assert.deepEqual(

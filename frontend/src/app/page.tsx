@@ -42,8 +42,8 @@ const PlaylistPickerModal = dynamic(
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import {
-  isMatchingPhoneAccount,
-  TARGET_SEED_PHONE_DIGITS,
+  isPrimarySeedAccount,
+  STARTER_PLAYLIST_NAME,
 } from "@/lib/account-seed";
 import {
   db,
@@ -77,7 +77,6 @@ import {
   type CloudPlaylist,
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
-import { searchSaavn } from "@/lib/music-providers";
 import { isExactTrackMatch } from "@/lib/matcher";
 import {
   applySaavnReplacementsToLatestPlaylist,
@@ -1358,133 +1357,173 @@ export default function PulseApp() {
     };
   }, []);
 
-  // Seed featured Spotify playlists only for the 8130595547 account.
+  const ensurePrimarySeedPlaylists = useCallback(async (activeUid: string) => {
+    const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
+    const existingCloud = await getCloudPlaylistSnapshot(activeUid).catch(
+      () => []
+    );
+    const hasAnyCloudPlaylist = existingCloud.length > 0;
+
+    const missingIds: string[] = [];
+    for (const id of defaultIds) {
+      const metaKey = `spotify_${id}:${activeUid}`;
+      const already = hasAnyCloudPlaylist
+        ? await db.syncMeta.get(metaKey).catch(() => undefined)
+        : undefined;
+      if (!already) missingIds.push(id);
+    }
+
+    const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
+    const likedAlready = hasAnyCloudPlaylist
+      ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
+      : undefined;
+
+    if (missingIds.length === 0 && likedAlready) return;
+
+    const removedMeta = await db.syncMeta
+      .get(`removed_seed_tracks:${activeUid}`)
+      .catch(() => undefined);
+    let excludedTrackIds = new Set<string>();
+    if (removedMeta?.value) {
+      try {
+        const arr = JSON.parse(removedMeta.value) as unknown;
+        if (Array.isArray(arr)) {
+          excludedTrackIds = new Set(
+            arr.filter((v): v is string => typeof v === "string")
+          );
+        }
+      } catch {
+        // Ignore malformed syncMeta
+      }
+    }
+
+    const resolvedLists: Array<{
+      id: string;
+      playlistKey: string;
+      title: string;
+      tracks: Track[];
+    }> = [];
+
+    if (missingIds.length > 0) {
+      const res = await fetch(
+        `/api/music/import-spotify?ids=${encodeURIComponent(missingIds.join(","))}`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          playlists?: Array<{
+            id: string;
+            playlistKey: string;
+            title: string;
+            tracks: Track[];
+          }>;
+        };
+        resolvedLists.push(...(data.playlists ?? []));
+      }
+    }
+
+    if (!likedAlready) {
+      const likedRes = await fetch("/api/music/seed-liked");
+      if (likedRes.ok) {
+        const likedData = (await likedRes.json()) as {
+          playlistKey: string;
+          title: string;
+          tracks: Track[];
+        };
+        if (likedData?.tracks?.length > 0) {
+          resolvedLists.push({
+            id: likedData.playlistKey,
+            playlistKey: SPOTIFY_LIKED_SEED_SYNC_KEY,
+            title: likedData.title,
+            tracks: likedData.tracks,
+          });
+        }
+      }
+    }
+
+    for (const pl of resolvedLists) {
+      if (pl.tracks.length === 0) continue;
+      const metaKey = `${pl.playlistKey}:${activeUid}`;
+      const cloudKey =
+        pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
+          ? "spotify_liked_12052026"
+          : pl.playlistKey;
+      const syncedId = await upsertSeededCloudPlaylist(
+        activeUid,
+        cloudKey,
+        pl.title,
+        pl.tracks,
+        excludedTrackIds
+      );
+      if (syncedId) {
+        await putAccountOwnedCloudPlaylistInDexie(
+          activeUid,
+          { id: syncedId, name: pl.title, createdAt: Date.now() },
+          pl.tracks.map((track, order) => ({
+            ...track,
+            addedAt: Date.now() + order,
+            order,
+          }))
+        ).catch(() => {});
+        await db.syncMeta
+          .put({ key: metaKey, value: "1", updatedAt: Date.now() })
+          .catch(() => {});
+      }
+    }
+  }, []);
+
+  // Seed featured Spotify playlists for the 8130595547 account, or a starter playlist for other users.
   useEffect(() => {
     if (!user?.uid) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUser = user;
     const activeUid = user.uid;
-    const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
 
-    async function seedFeaturedSpotifyPlaylists() {
+    async function seedPlaylistsForAccount() {
       const profile = await getUserProfile(activeUid).catch(() => null);
       if (cancelled) return;
 
-      const isTargetAccount = isMatchingPhoneAccount(
+      const isTargetAccount = isPrimarySeedAccount(
         activeUser,
-        TARGET_SEED_PHONE_DIGITS,
         profile?.phoneNumber
       );
 
       if (!isTargetAccount) {
+        const starterInitKey = `starter_playlist_init_v1:${activeUid}`;
+        const initialized = await db.syncMeta
+          .get(starterInitKey)
+          .catch(() => undefined);
+        if (!initialized && !cancelled) {
+          const [existingCloud, localCount] = await Promise.all([
+            getCloudPlaylistSnapshot(activeUid).catch(() => []),
+            db.playlists.count().catch(() => 0),
+          ]);
+          if (existingCloud.length === 0 && localCount === 0 && !cancelled) {
+            const now = Date.now();
+            await db.playlists
+              .add({ name: STARTER_PLAYLIST_NAME, createdAt: now })
+              .catch(() => {});
+            await createCloudPlaylist(activeUid, STARTER_PLAYLIST_NAME).catch(
+              () => {}
+            );
+          }
+          await db.syncMeta
+            .put({ key: starterInitKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
         return;
       }
 
-      const missingIds: string[] = [];
-      for (const id of defaultIds) {
-        const metaKey = `spotify_${id}:${activeUid}`;
-        const already = await db.syncMeta.get(metaKey).catch(() => undefined);
-        if (!already) missingIds.push(id);
-      }
-      const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
-      const likedAlready = await db.syncMeta
-        .get(likedMetaKey)
-        .catch(() => undefined);
-      if (missingIds.length === 0 && likedAlready) return;
-      if (cancelled) return;
-
-      const removedMeta = await db.syncMeta
-        .get(`removed_seed_tracks:${activeUid}`)
-        .catch(() => undefined);
-      let excludedTrackIds = new Set<string>();
-      if (removedMeta?.value) {
-        try {
-          const arr = JSON.parse(removedMeta.value) as unknown;
-          if (Array.isArray(arr)) {
-            excludedTrackIds = new Set(
-              arr.filter((v): v is string => typeof v === "string")
-            );
-          }
-        } catch {
-          // Ignore malformed syncMeta
-        }
-      }
-
-      const resolvedLists: Array<{
-        id: string;
-        playlistKey: string;
-        title: string;
-        tracks: Track[];
-      }> = [];
-
-      if (missingIds.length > 0) {
-        const res = await fetch(
-          `/api/music/import-spotify?ids=${encodeURIComponent(missingIds.join(","))}`
-        );
-        if (res.ok && !cancelled) {
-          const data = (await res.json()) as {
-            playlists?: Array<{
-              id: string;
-              playlistKey: string;
-              title: string;
-              tracks: Track[];
-            }>;
-          };
-          resolvedLists.push(...(data.playlists ?? []));
-        }
-      }
-
-      if (!likedAlready && !cancelled) {
-        const likedRes = await fetch("/api/music/seed-liked");
-        if (likedRes.ok && !cancelled) {
-          const likedData = (await likedRes.json()) as {
-            playlistKey: string;
-            title: string;
-            tracks: Track[];
-          };
-          if (likedData?.tracks?.length > 0) {
-            resolvedLists.push({
-              id: likedData.playlistKey,
-              playlistKey: SPOTIFY_LIKED_SEED_SYNC_KEY,
-              title: likedData.title,
-              tracks: likedData.tracks,
-            });
-          }
-        }
-      }
-
-      if (resolvedLists.length === 0 || cancelled) return;
-
-      for (const pl of resolvedLists) {
-        if (cancelled || pl.tracks.length === 0) continue;
-        const metaKey = `${pl.playlistKey}:${activeUid}`;
-        const cloudKey =
-          pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
-            ? "spotify_liked_12052026"
-            : pl.playlistKey;
-        const syncedId = await upsertSeededCloudPlaylist(
-          activeUid,
-          cloudKey,
-          pl.title,
-          pl.tracks,
-          excludedTrackIds
-        );
-        if (syncedId) {
-          await db.syncMeta
-            .put({ key: metaKey, value: "1", updatedAt: Date.now() })
-            .catch(() => {});
-        }
-      }
+      await ensurePrimarySeedPlaylists(activeUid);
     }
 
-    void seedFeaturedSpotifyPlaylists().catch((err) => {
-      console.warn("Failed to seed featured playlists", err);
+    void seedPlaylistsForAccount().catch((err) => {
+      console.warn("Failed to seed playlists", err);
     });
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [ensurePrimarySeedPlaylists, user]);
 
   // Persist playback session to IndexedDB (debounced)
   useEffect(() => {
@@ -2133,18 +2172,41 @@ export default function PulseApp() {
         await mergeLocalLibraryToFirestore(migrationUser.uid);
       }
 
-      const cloudPlaylists = selectTargetSaavnPlaylists(
+      let cloudPlaylists = selectTargetSaavnPlaylists(
         await getCloudPlaylistSnapshot(migrationUser.uid)
       );
       if (cloudPlaylists.length === 0) {
-        throw new Error("None of the three target playlists were found.");
+        await ensurePrimarySeedPlaylists(migrationUser.uid);
+        cloudPlaylists = selectTargetSaavnPlaylists(
+          await getCloudPlaylistSnapshot(migrationUser.uid)
+        );
+      }
+      if (cloudPlaylists.length === 0) {
+        throw new Error("None of the target playlists were found.");
       }
 
       let failedSearchCount = 0;
+      const searchSaavnViaApi = async (
+        query: string,
+        limit: number
+      ): Promise<Track[]> => {
+        const res = await fetch(
+          `/api/music/search?q=${encodeURIComponent(query)}&source=saavn`
+        );
+        if (!res.ok) {
+          const err = new Error(`Saavn search failed (${res.status})`) as Error & {
+            status?: number;
+          };
+          err.status = res.status;
+          throw err;
+        }
+        const data = (await res.json()) as { tracks?: Track[] };
+        return (data.tracks ?? []).slice(0, limit);
+      };
+
       const migrated = await migratePlaylistsToSaavn(
         cloudPlaylists,
-        (query, limit) =>
-          searchSaavn(query, limit, { reportTransientFailures: true }),
+        searchSaavnViaApi,
         {
           onProgress: setSaavnMigrationProgress,
           onSearchError: () => {
@@ -2245,7 +2307,40 @@ export default function PulseApp() {
       setIsMigratingSaavnPlaylists(false);
       setSaavnMigrationProgress(null);
     }
-  }, [canMigrateSaavnPlaylists, showToast, user]);
+  }, [canMigrateSaavnPlaylists, ensurePrimarySeedPlaylists, showToast, user]);
+
+  // Auto-run Saavn playlist migration once on sign-in for the 8130595547 account
+  useEffect(() => {
+    if (!user?.uid || !canMigrateSaavnPlaylists) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    let cancelled = false;
+    const activeUid = user.uid;
+    const autoKey = `saavn_auto_migration_v1:${activeUid}`;
+
+    void db.syncMeta
+      .get(autoKey)
+      .then(async (already) => {
+        if (already || cancelled) return;
+        await ensurePrimarySeedPlaylists(activeUid);
+        if (cancelled) return;
+        await handleMigrateSaavnPlaylists();
+        if (!cancelled) {
+          await db.syncMeta
+            .put({ key: autoKey, value: "1", updatedAt: Date.now() })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    canMigrateSaavnPlaylists,
+    ensurePrimarySeedPlaylists,
+    handleMigrateSaavnPlaylists,
+    user,
+  ]);
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
