@@ -4,6 +4,7 @@ import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
   findConfidentSaavnMatch,
+  findExactTitleArtistSaavnMatch,
   findLooserSaavnMatch,
   getTargetSaavnPlaylistLabel,
   migratePlaylistsToSaavn,
@@ -415,4 +416,28 @@ test("findLooserSaavnMatch matches title containment and +-10s duration while re
     findLooserSaavnMatch(original, [wrongArtist, tooFarDuration, rightArtistLoose])?.id,
     "saavn-right"
   );
+});
+
+test("Pass 3 (findExactTitleArtistSaavnMatch) accepts 25s duration gap on exact stripped title + artist, rejects different artist", async () => {
+  const original = track(
+    "yt-intro",
+    "youtube",
+    "Husn (Official Music Video)",
+    "Anuv Jain",
+    243
+  );
+  const wrongArtist = track("saavn-diff-artist", "saavn", "Husn", "Other Singer", 218);
+  const gap25s = track("saavn-25s-gap", "saavn", "Husn", "Anuv Jain", 218);
+
+  assert.equal(findLooserSaavnMatch(original, [wrongArtist, gap25s]), null);
+  assert.equal(findExactTitleArtistSaavnMatch(original, [wrongArtist]), null);
+  assert.equal(findExactTitleArtistSaavnMatch(original, [wrongArtist, gap25s])?.id, "saavn-25s-gap");
+
+  const [migrated] = await migratePlaylistsToSaavn(
+    [{ id: "gym", name: "Gym", createdAt: 1, tracks: [original] }],
+    async () => [wrongArtist, gap25s],
+    { delay: async () => {}, retryDelay: async () => {} }
+  );
+  assert.equal(migrated.tracks[0].id, "saavn-25s-gap");
+  assert.equal(migrated.tracks[0].source, "saavn");
 });

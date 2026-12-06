@@ -81,6 +81,7 @@ import {
 import { isExactTrackMatch } from "@/lib/matcher";
 import {
   findConfidentSaavnMatch,
+  findExactTitleArtistSaavnMatch,
   findLooserSaavnMatch,
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
@@ -2318,7 +2319,7 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v3:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v4:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)
@@ -2406,7 +2407,8 @@ export default function PulseApp() {
                     const candidates = data.tracks ?? [];
                     const match =
                       findConfidentSaavnMatch(row, candidates) ??
-                      findLooserSaavnMatch(row, candidates);
+                      findLooserSaavnMatch(row, candidates) ??
+                      findExactTitleArtistSaavnMatch(row, candidates);
                     if (match) return match;
                   }
                 } catch {
