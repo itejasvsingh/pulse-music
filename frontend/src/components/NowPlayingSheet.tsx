@@ -5,7 +5,6 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   ChevronDown,
-  Gauge,
   GripVertical,
   Heart,
   Languages,
@@ -24,14 +23,13 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   WifiOff,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
-import { EQ_PRESETS, type EqPresetId } from "@/lib/audio-eq";
+import { type EqPresetId } from "@/lib/audio-eq";
 import { formatDuration } from "@/lib/format";
 import { PULSE_SPRING } from "@/lib/motion";
 import {
@@ -521,7 +519,6 @@ export function NowPlayingSheet({
   downloadProgress,
   queue,
   queueIndex,
-  playbackRate,
   sleepTimer,
   autoPlayRadio,
   onClose,
@@ -534,14 +531,11 @@ export function NowPlayingSheet({
   onToggleLike,
   onDownload,
   onAddToPlaylist,
-  onCyclePlaybackRate,
   onSetSleepTimer,
   onToggleAutoPlayRadio,
   onSelectQueueIndex,
   onReorderQueue,
   onRemoveFromQueue,
-  eqPreset = "flat",
-  onChangeEqPreset,
   onNavigateToArtist,
   onNavigateToAlbum,
   onOpenShareCard,
@@ -590,7 +584,6 @@ export function NowPlayingSheet({
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
-  const [eqMenuOpen, setEqMenuOpen] = useState(false);
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedState, setTranslatedState] = useState<{
     trackId: string;
@@ -1232,7 +1225,7 @@ export function NowPlayingSheet({
               </div>
             </div>
 
-            {/* Compact Action Row: Add to Playlist, Speed, EQ, Sleep Timer, Share */}
+            {/* Compact Action Row: Add to Playlist, Share, Sleep Timer */}
             <div className="relative flex flex-wrap items-center justify-between gap-1.5">
               <button
                 type="button"
@@ -1242,39 +1235,6 @@ export function NowPlayingSheet({
                 <ListPlus className="h-3.5 w-3.5" />
                 Playlist
               </button>
-
-              <button
-                type="button"
-                onClick={onCyclePlaybackRate}
-                aria-label="Cycle playback speed"
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                  playbackRate !== 1
-                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-                }`}
-              >
-                <Gauge className="h-3.5 w-3.5" />
-                {playbackRate}x
-              </button>
-
-              {onChangeEqPreset && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEqMenuOpen((prev) => !prev);
-                    setSleepMenuOpen(false);
-                  }}
-                  aria-label="EQ presets"
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                    eqPreset !== "flat"
-                      ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  EQ
-                </button>
-              )}
 
               {onOpenShareCard && (
                 <button
@@ -1294,10 +1254,7 @@ export function NowPlayingSheet({
 
               <button
                 type="button"
-                onClick={() => {
-                  setSleepMenuOpen((prev) => !prev);
-                  setEqMenuOpen(false);
-                }}
+                onClick={() => setSleepMenuOpen((prev) => !prev)}
                 aria-label="Sleep timer"
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                   sleepTimer !== null
@@ -1308,35 +1265,6 @@ export function NowPlayingSheet({
                 <Moon className="h-3.5 w-3.5" />
                 {sleepLabel}
               </button>
-
-              {eqMenuOpen && onChangeEqPreset && (
-                <div className="absolute left-0 right-0 bottom-11 z-20 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2.5 shadow-lg space-y-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {EQ_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          onChangeEqPreset(preset.id);
-                          setEqMenuOpen(false);
-                        }}
-                        className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-                          eqPreset === preset.id
-                            ? "pulse-accent-btn"
-                            : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  {!isOfflinePlayback && (
-                    <p className="text-[10px] text-zinc-400">
-                      EQ applies to downloaded offline tracks; online streaming uses Flat to preserve playback.
-                    </p>
-                  )}
-                </div>
-              )}
 
               {sleepMenuOpen && (
                 <div className="absolute right-0 bottom-10 z-20 flex items-center gap-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg">
