@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { memo, useState } from "react";
+import { memo, useRef, useState, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { formatDuration } from "@/lib/format";
 import { PULSE_PRESS_CLASS, PULSE_SNAPPY_SPRING } from "@/lib/motion";
@@ -65,6 +65,11 @@ export const TrackRow = memo(function TrackRow({
   onRemove,
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [swipeX, setSwipeX] = useState(0);
+  const [swiping, setSwiping] = useState(false);
+  const swipeStartRef = useRef<{ x: number; y: number; base: number } | null>(
+    null
+  );
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
   const rawArtworkSrc = useOfflineArtworkUrl(track.id, track.image, isDownloaded);
   const youtubeFallbackSrc =
@@ -81,17 +86,85 @@ export const TrackRow = memo(function TrackRow({
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
 
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (!onRemove || menuOpen || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    swipeStartRef.current = { x: t.clientX, y: t.clientY, base: swipeX };
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    if (!onRemove || !swipeStartRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - swipeStartRef.current.x;
+    const dy = t.clientY - swipeStartRef.current.y;
+    if (!swiping) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) {
+        swipeStartRef.current = null;
+        return;
+      }
+      if (dx < -10 || (swipeStartRef.current.base < 0 && dx > 10)) {
+        setSwiping(true);
+      } else {
+        return;
+      }
+    }
+    const next = Math.max(-140, Math.min(0, swipeStartRef.current.base + dx));
+    setSwipeX(next);
+  };
+
+  const handleTouchEnd = () => {
+    if (!swipeStartRef.current) return;
+    swipeStartRef.current = null;
+    if (!swiping) return;
+    setSwiping(false);
+    if (swipeX <= -120 && onRemove) {
+      setSwipeX(0);
+      onRemove(track);
+      return;
+    }
+    setSwipeX(swipeX <= -48 ? -84 : 0);
+  };
+
   return (
     <div
       data-menu-open={menuOpen ? "true" : undefined}
-      className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors ${
-        menuOpen ? "z-40" : ""
-      } ${
-        isActive
-          ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
-          : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      className={`relative rounded-2xl ${menuOpen ? "z-40" : ""} ${
+        swipeX < 0 ? "overflow-hidden" : ""
       }`}
     >
+      {onRemove && swipeX < 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setSwipeX(0);
+            onRemove(track);
+          }}
+          className="absolute inset-y-0 right-0 flex w-[84px] items-center justify-center gap-1 bg-rose-600 text-xs font-semibold text-white active:bg-rose-700"
+        >
+          <Trash2 className="h-4 w-4" />
+          Delete
+        </button>
+      )}
+      <div
+        style={
+          swipeX !== 0
+            ? {
+                transform: `translateX(${swipeX}px)`,
+                transition: swiping ? "none" : "transform 180ms ease-out",
+              }
+            : { transition: swiping ? "none" : "transform 180ms ease-out" }
+        }
+        className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors ${
+          swipeX < 0 ? "bg-white dark:bg-zinc-950" : ""
+        } ${
+          isActive
+            ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
+            : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
+        }`}
+      >
       {/* Tap artwork + info to play */}
       <button
         type="button"
@@ -392,17 +465,7 @@ export const TrackRow = memo(function TrackRow({
             <ArrowDown className="h-3.5 w-3.5" />
           </button>
         )}
-
-        {onRemove && (
-          <button
-            type="button"
-            onClick={() => onRemove(track)}
-            aria-label="Remove"
-            className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        )}
+      </div>
       </div>
     </div>
   );

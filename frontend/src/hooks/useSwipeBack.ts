@@ -1,9 +1,9 @@
 import { useRef, type TouchEvent } from "react";
 
 /**
- * Horizontal swipe-back gesture handler for mobile sub-views.
- * Triggers `onBack` when the user swipes horizontally (>70px, >1.5x vertical delta),
- * ignoring gestures that start inside inputs or horizontally scrollable containers.
+ * Standard mobile horizontal swipe-right-to-go-back gesture handler.
+ * Triggers `onBack` when the user swipes right (>65px, >1.4x vertical delta),
+ * ignoring gestures inside inputs, range sliders, horizontal scrollers, or swipeable rows.
  */
 export function useSwipeBack(onBack: () => void, enabled: boolean) {
   const startRef = useRef<{ x: number; y: number } | null>(null);
@@ -33,7 +33,7 @@ export function useSwipeBack(onBack: () => void, enabled: boolean) {
     const dy = touch.clientY - startRef.current.y;
     startRef.current = null;
 
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    if (dx > 65 && dx > Math.abs(dy) * 1.4) {
       onBack();
     }
   };

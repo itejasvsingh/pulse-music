@@ -182,6 +182,8 @@ export default function PulseApp() {
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const playReqSeqRef = useRef<number>(0);
   const currentTrackRef = useRef<Track | null>(null);
+  const lastTimeUiUpdateRef = useRef<number>(0);
+  const nowPlayingOpenRef = useRef<boolean>(false);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -196,6 +198,9 @@ export default function PulseApp() {
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  useEffect(() => {
+    nowPlayingOpenRef.current = nowPlayingOpen;
+  }, [nowPlayingOpen]);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -1157,6 +1162,10 @@ export default function PulseApp() {
 
     const onTimeUpdate = () => {
       if (isSilentUnlock()) return;
+      const nowMs = performance.now();
+      const minInterval = nowPlayingOpenRef.current ? 180 : 500;
+      if (nowMs - lastTimeUiUpdateRef.current < minInterval) return;
+      lastTimeUiUpdateRef.current = nowMs;
       const nowTime = audio.currentTime || 0;
       setCurrentTime(nowTime);
     };
@@ -2846,7 +2855,7 @@ export default function PulseApp() {
           currentTrack ? "pb-40" : "pb-24"
         }`}
       >
-        {activeTab === "discover" && (
+        <div className={activeTab === "discover" ? "block" : "hidden"}>
           <DiscoverTab
             query={query}
             onQueryChange={setQuery}
@@ -2889,7 +2898,7 @@ export default function PulseApp() {
             onCancelDownload={handleCancelDownload}
             onAddToPlaylist={setPickerTrack}
           />
-        )}
+        </div>
 
         {activeTab === "downloads" && (
           <DownloadsTab
