@@ -261,6 +261,54 @@ function NowPlayingScrubber({
     }
   };
 
+  useEffect(() => {
+    const onWinPointerMove = (e: PointerEvent) => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
+      moveScrubTo(e.clientX, e.clientY);
+    };
+    const onWinPointerUp = (e: PointerEvent) => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
+      finishScrub();
+    };
+    const onWinMouseMove = (e: MouseEvent) => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
+      moveScrubTo(e.clientX, e.clientY);
+    };
+    const onWinMouseUp = () => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
+      finishScrub();
+    };
+    const onWinTouchMove = (e: globalThis.TouchEvent) => {
+      if (!dragRef.current.active || e.touches.length !== 1) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      moveScrubTo(t.clientX, t.clientY);
+    };
+    const onWinTouchEnd = () => {
+      if (!dragRef.current.active) return;
+      finishScrub();
+    };
+
+    window.addEventListener("pointermove", onWinPointerMove);
+    window.addEventListener("pointerup", onWinPointerUp);
+    window.addEventListener("pointercancel", onWinPointerUp);
+    window.addEventListener("mousemove", onWinMouseMove);
+    window.addEventListener("mouseup", onWinMouseUp);
+    window.addEventListener("touchmove", onWinTouchMove, { passive: false });
+    window.addEventListener("touchend", onWinTouchEnd);
+    window.addEventListener("touchcancel", onWinTouchEnd);
+    return () => {
+      window.removeEventListener("pointermove", onWinPointerMove);
+      window.removeEventListener("pointerup", onWinPointerUp);
+      window.removeEventListener("pointercancel", onWinPointerUp);
+      window.removeEventListener("mousemove", onWinMouseMove);
+      window.removeEventListener("mouseup", onWinMouseUp);
+      window.removeEventListener("touchmove", onWinTouchMove);
+      window.removeEventListener("touchend", onWinTouchEnd);
+      window.removeEventListener("touchcancel", onWinTouchEnd);
+    };
+  });
+
   return (
     <div
       className="relative space-y-1.5 select-none"
@@ -818,6 +866,17 @@ export function NowPlayingSheet({
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0.08, bottom: 0.55 }}
           dragSnapToOrigin
+          onPointerDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (
+              target?.closest(
+                "[role='slider'], [data-no-sheet-drag], input, textarea, select, button"
+              )
+            ) {
+              return;
+            }
+            sheetDragControls.start(e);
+          }}
           onDragEnd={(_, info) => {
             if (info.offset.y > 110 || info.velocity.y > 500) {
               onClose();
