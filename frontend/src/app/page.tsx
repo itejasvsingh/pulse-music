@@ -416,7 +416,7 @@ export default function PulseApp() {
         }
       })
       .catch(() => {});
-  }, [offlineRecords.length]);
+  }, [offlineRecords.length, totalOfflineBytes]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -3010,6 +3010,7 @@ export default function PulseApp() {
                 await handleDeleteOffline(track).catch(() => {});
                 showToast("Removed from playlist & downloads");
               } else {
+                void db.streamCache.delete(track.id).catch(() => {});
                 showToast("Removed from playlist");
               }
             }}

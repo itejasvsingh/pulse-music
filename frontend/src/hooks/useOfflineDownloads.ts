@@ -228,10 +228,17 @@ export function useOfflineDownloads({
     for (const r of existing) {
       revokeOfflineArtworkUrl(r.id);
     }
-    await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
-      await db.offlineDownloads.clear();
-      await db.offlineMeta.clear();
-    });
+    await db.transaction(
+      "rw",
+      db.offlineDownloads,
+      db.offlineMeta,
+      db.streamCache,
+      async () => {
+        await db.offlineDownloads.clear();
+        await db.offlineMeta.clear();
+        await db.streamCache.clear();
+      }
+    );
     if (user) {
       await Promise.all(
         existing.map((r) =>
@@ -276,10 +283,17 @@ export function useOfflineDownloads({
   const handleDeleteOffline = useCallback(
     async (track: Track) => {
       revokeOfflineArtworkUrl(track.id);
-      await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
-        await db.offlineDownloads.delete(track.id);
-        await db.offlineMeta.delete(track.id);
-      });
+      await db.transaction(
+        "rw",
+        db.offlineDownloads,
+        db.offlineMeta,
+        db.streamCache,
+        async () => {
+          await db.offlineDownloads.delete(track.id);
+          await db.offlineMeta.delete(track.id);
+          await db.streamCache.delete(track.id);
+        }
+      );
       if (user) {
         await deleteCloudDownloadManifest(user.uid, track.id).catch(() => {});
       }
