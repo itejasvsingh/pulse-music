@@ -54,6 +54,7 @@ import {
 } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
+  cleanupProbePlaylist,
   createCloudPlaylist,
   deleteCloudPlaylist,
   formatUserIdentifier,
@@ -62,7 +63,6 @@ import {
   getUserProfile,
   importCloudLibrary,
   mergeLocalLibraryToFirestore,
-  probeCloudPlaylistWrite,
   replaceCloudPlaylistContents,
   removeCloudPlaylistTrack,
   renameCloudPlaylist,
@@ -81,9 +81,6 @@ import {
 } from "@/lib/firebase";
 import { isExactTrackMatch } from "@/lib/matcher";
 import {
-  findConfidentSaavnMatch,
-  findExactTitleArtistSaavnMatch,
-  findLooserSaavnMatch,
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
   migratePlaylistsToSaavn,
@@ -97,14 +94,7 @@ import {
   resolvePlayableAudio,
 } from "@/lib/offline";
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
-import { normalizeTrackText } from "@/lib/matcher";
-import {
-  parseExportifyCsv,
-  SPOTIFY_LIKED_PLAYLIST_KEY,
-  SPOTIFY_LIKED_PLAYLIST_TITLE,
-  SPOTIFY_LIKED_SEED_SYNC_KEY,
-} from "@/lib/spotify-liked-seed";
-import { PRE_RESOLVED_SPOTIFY_LIKED_TRACKS } from "@/lib/spotify-liked-seed-tracks";
+import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -170,11 +160,9 @@ export default function PulseApp() {
     uid: string;
     allowed: boolean;
   } | null>(null);
-  const [isImportingLikedCsv, setIsImportingLikedCsv] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<
     "idle" | "syncing" | "synced" | "failed"
   >("idle");
-  const [isTestingCloudWrite, setIsTestingCloudWrite] = useState(false);
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
@@ -200,51 +188,17 @@ export default function PulseApp() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [saavnQuality, setSaavnQuality] = useState<SaavnQuality>("160kbps");
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    if (typeof window === "undefined") return "system";
-    try {
-      const saved = localStorage.getItem("pulse_theme");
-      if (saved === "light" || saved === "dark" || saved === "system") {
-        return saved;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return "system";
-  });
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
-  const [showA2hsHint, setShowA2hsHint] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof navigator === "undefined") {
-      return false;
-    }
-    try {
-      if (localStorage.getItem("pulse_a2hs_dismissed") === "1") return false;
-      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-      const isStandalone =
-        window.matchMedia("(display-mode: standalone)").matches ||
-        Boolean((navigator as { standalone?: boolean }).standalone);
-      return isMobile && !isStandalone;
-    } catch {
-      return false;
-    }
-  });
+  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [ytEmbedTrack, setYtEmbedTrack] = useState<Track | null>(null);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(null);
-  const [autoPlayRadio, setAutoPlayRadio] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      const saved = window.localStorage.getItem("pulse_autoplay_radio");
-      return saved === null ? true : saved === "true";
-    } catch {
-      return true;
-    }
-  });
+  const [autoPlayRadio, setAutoPlayRadio] = useState<boolean>(true);
+  const themeHydratedRef = useRef(false);
   const [storageEstimate, setStorageEstimate] = useState<{
     usage: number;
     quota: number;
@@ -530,14 +484,55 @@ export default function PulseApp() {
     };
 
     apply();
-    try {
-      localStorage.setItem("pulse_theme", themeMode);
-    } catch {
-      // Ignore storage errors
+    if (themeHydratedRef.current) {
+      try {
+        localStorage.setItem("pulse_theme", themeMode);
+      } catch {
+        // Ignore storage errors
+      }
     }
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [themeMode]);
+
+  // Hydrate client-only browser preferences after mount to prevent hydration mismatch (#418)
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const savedTheme = localStorage.getItem("pulse_theme");
+        if (
+          savedTheme === "light" ||
+          savedTheme === "dark" ||
+          savedTheme === "system"
+        ) {
+          setThemeMode(savedTheme);
+        }
+        const savedAutoPlay = window.localStorage.getItem(
+          "pulse_autoplay_radio"
+        );
+        if (savedAutoPlay !== null) {
+          setAutoPlayRadio(savedAutoPlay === "true");
+        }
+        if (localStorage.getItem("pulse_a2hs_dismissed") !== "1") {
+          const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+          const isStandalone =
+            window.matchMedia("(display-mode: standalone)").matches ||
+            Boolean((navigator as { standalone?: boolean }).standalone);
+          setShowA2hsHint(isMobile && !isStandalone);
+        }
+      } catch {
+        // Ignore storage errors
+      } finally {
+        themeHydratedRef.current = true;
+      }
+      setIsOnline(navigator.onLine);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Track online/offline status for unobtrusive offline banner
   useEffect(() => {
@@ -1376,20 +1371,31 @@ export default function PulseApp() {
     const missingIds: string[] = [];
     for (const id of defaultIds) {
       const metaKey = `spotify_${id}:${activeUid}`;
+      const existsInCloud = existingCloud.some(
+        (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
+      );
       const existsInLocal = dexiePlaylists.some(
         (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
       );
       const already =
-        hasAnyPlaylist && existsInLocal
+        hasAnyPlaylist && existsInCloud && existsInLocal
           ? await db.syncMeta.get(metaKey).catch(() => undefined)
           : undefined;
       if (!already) missingIds.push(id);
     }
 
+    const likedCloud = existingCloud.find(
+      (pl) =>
+        pl.id === "spotify_liked_12052026" ||
+        pl.id === "playlist_spotify_liked_12052026" ||
+        pl.name.trim().toLowerCase() === "spotify liked songs"
+    );
+    const likedNeedsCloudExpansion = !likedCloud || likedCloud.tracks.length <= 58;
     const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
-    const likedAlready = hasAnyPlaylist
-      ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
-      : undefined;
+    const likedAlready =
+      hasAnyPlaylist && !likedNeedsCloudExpansion
+        ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
+        : undefined;
 
     if (missingIds.length === 0 && likedAlready) return true;
 
@@ -1519,6 +1525,17 @@ export default function PulseApp() {
     const activeUid = user.uid;
 
     async function seedPlaylistsForAccount() {
+      // Remove any leftover _probe / "Pulse Sync Probe" test playlist from Dexie & Firestore
+      await db.playlists
+        .filter(
+          (p) =>
+            p.cloudPlaylistId === "_probe" ||
+            p.name.trim() === "Pulse Sync Probe"
+        )
+        .delete()
+        .catch(() => {});
+      void cleanupProbePlaylist(activeUid);
+
       const profile = await getUserProfile(activeUid).catch(() => null);
       if (cancelled) return;
 
@@ -2343,7 +2360,7 @@ export default function PulseApp() {
       if (ok) {
         await db.syncMeta
           .put({
-            key: `saavn_auto_migration_v4:${user.uid}`,
+            key: `saavn_auto_migration_v5:${user.uid}`,
             value: "1",
             updatedAt: Date.now(),
           })
@@ -2375,12 +2392,21 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v4:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v5:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)
       .then(async (already) => {
-        if (already) {
+        const cloud = await getCloudPlaylistSnapshot(activeUid).catch(() => []);
+        const cloudLiked = cloud.find(
+          (pl) =>
+            pl.id === "spotify_liked_12052026" ||
+            pl.id === "playlist_spotify_liked_12052026" ||
+            pl.name.trim().toLowerCase() === "spotify liked songs"
+        );
+        const needsExpansionOrCloudSync =
+          cloud.length < 3 || !cloudLiked || cloudLiked.tracks.length <= 58;
+        if (already && !needsExpansionOrCloudSync) {
           if (!cancelled) {
             setCloudSyncStatus((prev) => (prev === "idle" ? "synced" : prev));
           }
@@ -2410,153 +2436,6 @@ export default function PulseApp() {
     handleMigrateSaavnPlaylists,
     user,
   ]);
-
-  const handleImportLikedCsv = useCallback(
-    async (file: File) => {
-      if (!user?.uid || !canMigrateSaavnPlaylists || isImportingLikedCsv) {
-        return;
-      }
-      setIsImportingLikedCsv(true);
-      try {
-        const csvText = await file.text();
-        const rows = parseExportifyCsv(csvText);
-        if (rows.length === 0) {
-          showToast("No tracks found in CSV file");
-          return;
-        }
-
-        const removedMeta = await db.syncMeta
-          .get(`removed_seed_tracks:${user.uid}`)
-          .catch(() => undefined);
-        let excludedTrackIds = new Set<string>();
-        if (removedMeta?.value) {
-          try {
-            const arr = JSON.parse(removedMeta.value) as unknown;
-            if (Array.isArray(arr)) {
-              excludedTrackIds = new Set(
-                arr.filter((v): v is string => typeof v === "string")
-              );
-            }
-          } catch {
-            // Ignore malformed syncMeta
-          }
-        }
-
-        const snapshotByKey = new Map<string, Track>();
-        for (const t of PRE_RESOLVED_SPOTIFY_LIKED_TRACKS) {
-          const key = `${normalizeTrackText(t.title)}::${normalizeTrackText(t.artist)}`;
-          if (key !== "::" && !snapshotByKey.has(key)) {
-            snapshotByKey.set(key, t);
-          }
-        }
-
-        const finalTracks: Track[] = [];
-        const seenIds = new Set<string>();
-        let saavnCount = 0;
-        let youtubeCount = 0;
-
-        for (let i = 0; i < rows.length; i += 4) {
-          const batch = rows.slice(i, i + 4);
-          const resolvedBatch = await Promise.all(
-            batch.map(async (row): Promise<Track | null> => {
-              const query = `${normalizeTrackText(row.title)} ${normalizeTrackText(row.artist)}`.trim();
-              if (query) {
-                try {
-                  const res = await fetch(
-                    `/api/music/search?q=${encodeURIComponent(query)}&source=saavn`
-                  );
-                  if (res.ok) {
-                    const data = (await res.json()) as { tracks?: Track[] };
-                    const candidates = data.tracks ?? [];
-                    const match =
-                      findConfidentSaavnMatch(row, candidates) ??
-                      findLooserSaavnMatch(row, candidates) ??
-                      findExactTitleArtistSaavnMatch(row, candidates);
-                    if (match) return match;
-                  }
-                } catch {
-                  // Fall back to pre-resolved YouTube snapshot
-                }
-              }
-              const key = `${normalizeTrackText(row.title)}::${normalizeTrackText(row.artist)}`;
-              return snapshotByKey.get(key) ?? null;
-            })
-          );
-          for (const track of resolvedBatch) {
-            if (!track || excludedTrackIds.has(track.id) || seenIds.has(track.id)) {
-              continue;
-            }
-            seenIds.add(track.id);
-            finalTracks.push(track);
-            if (track.source === "saavn") saavnCount += 1;
-            else youtubeCount += 1;
-          }
-        }
-
-        if (finalTracks.length === 0) {
-          showToast("No matching tracks resolved from CSV");
-          return;
-        }
-
-        const now = Date.now();
-        await putAccountOwnedCloudPlaylistInDexie(
-          user.uid,
-          {
-            id: SPOTIFY_LIKED_PLAYLIST_KEY,
-            name: SPOTIFY_LIKED_PLAYLIST_TITLE,
-            createdAt: now,
-          },
-          finalTracks.map((track, order) => ({
-            ...track,
-            addedAt: now + order,
-            order,
-          }))
-        );
-
-        await replaceCloudPlaylistContents(user.uid, {
-          id: SPOTIFY_LIKED_PLAYLIST_KEY,
-          name: SPOTIFY_LIKED_PLAYLIST_TITLE,
-          createdAt: now,
-          tracks: finalTracks.map((track, order) => ({
-            ...track,
-            addedAt: now + order,
-            order,
-          })),
-        }).catch((err) => {
-          console.error(
-            "[Pulse Firebase] Failed to save imported Liked Songs CSV to Firestore:",
-            err
-          );
-        });
-
-        await db.syncMeta
-          .put({
-            key: `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${user.uid}`,
-            value: "1",
-            updatedAt: now,
-          })
-          .catch(() => {});
-
-        showToast(
-          `Imported ${finalTracks.length} tracks (${saavnCount} Saavn, ${youtubeCount} YouTube)`
-        );
-      } finally {
-        setIsImportingLikedCsv(false);
-      }
-    },
-    [canMigrateSaavnPlaylists, isImportingLikedCsv, showToast, user]
-  );
-
-  const handleTestCloudWrite = useCallback(async () => {
-    if (!user?.uid || !canMigrateSaavnPlaylists || isTestingCloudWrite) return;
-    setIsTestingCloudWrite(true);
-    try {
-      const result = await probeCloudPlaylistWrite(user.uid);
-      showToast(result.detail);
-    } finally {
-      setIsTestingCloudWrite(false);
-    }
-  }, [canMigrateSaavnPlaylists, isTestingCloudWrite, showToast, user]);
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
@@ -2770,14 +2649,8 @@ export default function PulseApp() {
             activePlaylists={activePlaylists}
             allPlaylistTracks={allPlaylistTracks}
             isSignedIn={Boolean(user)}
-            canImportLikedCsv={canMigrateSaavnPlaylists}
-            isImportingLikedCsv={isImportingLikedCsv}
-            onImportLikedCsv={(file) => void handleImportLikedCsv(file)}
             cloudSyncStatus={cloudSyncStatus}
             onRetryCloudSync={() => void handleRetryCloudSync()}
-            canTestCloudWrite={canMigrateSaavnPlaylists}
-            isTestingCloudWrite={isTestingCloudWrite}
-            onTestCloudWrite={() => void handleTestCloudWrite()}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}

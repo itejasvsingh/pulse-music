@@ -101,6 +101,30 @@ function formatFirebaseError(err: unknown): { code: string; message: string } {
   return { code, message };
 }
 
+export async function cleanupProbePlaylist(uid: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  try {
+    const snap = await getDocs(
+      collection(fb.firestore, "users", uid, "playlists")
+    );
+    const probeIds = snap.docs
+      .filter((d) => {
+        const name = String((d.data() as { name?: unknown }).name || "");
+        return d.id === "_probe" || name.trim() === "Pulse Sync Probe";
+      })
+      .map((d) => d.id);
+    for (const id of probeIds) {
+      await deleteCloudPlaylist(uid, id);
+    }
+  } catch (err) {
+    const { code, message } = formatFirebaseError(err);
+    console.warn(
+      `[Pulse Firebase] Failed to clean up probe playlist for uid=${uid}: code=${code} message=${message}`
+    );
+  }
+}
+
 export async function probeCloudPlaylistWrite(
   uid: string
 ): Promise<{ ok: boolean; detail: string }> {
@@ -1089,6 +1113,13 @@ export async function replaceCloudPlaylistContents(
   );
   const existingTracks = await getDocs(tracksRef);
   const finalIds = new Set<string>();
+  const serializedTracks = playlist.tracks.map((track, order) =>
+    stripUndefinedFields({
+      ...trackFields(track),
+      addedAt: track.addedAt ?? Date.now() + order,
+      order,
+    })
+  );
   const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
     (batch) =>
       batch.set(
@@ -1096,6 +1127,9 @@ export async function replaceCloudPlaylistContents(
         stripUndefinedFields({
           name: playlist.name.trim(),
           createdAt: playlist.createdAt,
+          tracks: serializedTracks,
+          trackCount: serializedTracks.length,
+          updatedAt: Date.now(),
         }),
         { merge: true }
       ),
@@ -1107,16 +1141,7 @@ export async function replaceCloudPlaylistContents(
     }
     finalIds.add(track.id);
     const trackRef = doc(tracksRef, track.id);
-    ops.push((batch) =>
-      batch.set(
-        trackRef,
-        stripUndefinedFields({
-          ...trackFields(track),
-          addedAt: track.addedAt ?? Date.now() + order,
-          order,
-        })
-      )
-    );
+    ops.push((batch) => batch.set(trackRef, serializedTracks[order]));
   });
 
   for (const trackDoc of existingTracks.docs) {
@@ -1148,6 +1173,9 @@ export async function replaceCloudPlaylistContents(
       waitForPendingWrites: () => waitForPendingWrites(fb.firestore),
       getServerTrackCount: async () => (await getDocsFromServer(tracksRef)).size,
     });
+    console.info(
+      `[Pulse Firebase] Synced ${playlist.name} (${playlist.tracks.length} tracks)`
+    );
   } catch (err) {
     const { code, message } = formatFirebaseError(err);
     console.error(
@@ -1224,6 +1252,13 @@ export async function upsertSeededCloudPlaylist(
   const ops: BatchOp[] = [];
 
   const existingTrackIds = new Set<string>();
+  const mergedDocTracks = eligibleTracks.map((t, idx) =>
+    stripUndefinedFields({
+      ...trackFields(t),
+      addedAt: now + idx,
+      order: idx,
+    })
+  );
   if (existingId) {
     const existingTracksSnap = await getDocs(
       collection(firestore, "users", uid, "playlists", existingId, "tracks")
@@ -1234,7 +1269,12 @@ export async function upsertSeededCloudPlaylist(
     ops.push((b) =>
       b.set(
         doc(firestore, "users", uid, "playlists", targetId),
-        stripUndefinedFields({ name: name.trim() }),
+        stripUndefinedFields({
+          name: name.trim(),
+          tracks: mergedDocTracks,
+          trackCount: mergedDocTracks.length,
+          updatedAt: now,
+        }),
         { merge: true }
       )
     );
@@ -1245,6 +1285,9 @@ export async function upsertSeededCloudPlaylist(
         stripUndefinedFields({
           name: name.trim(),
           createdAt: now,
+          tracks: mergedDocTracks,
+          trackCount: mergedDocTracks.length,
+          updatedAt: now,
         })
       )
     );
@@ -1298,6 +1341,9 @@ export async function upsertSeededCloudPlaylist(
           )
         ).size,
     });
+    console.info(
+      `[Pulse Firebase] Synced ${name} (${existingTrackIds.size} tracks)`
+    );
   } catch (err) {
     const { code, message } = formatFirebaseError(err);
     console.error(

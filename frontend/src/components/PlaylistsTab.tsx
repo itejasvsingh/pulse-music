@@ -1,6 +1,5 @@
 "use client";
 
-import { useRef } from "react";
 import {
   ArrowLeft,
   Check,
@@ -13,7 +12,6 @@ import {
   Play,
   Plus,
   Trash2,
-  Upload,
 } from "lucide-react";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
@@ -58,14 +56,8 @@ interface PlaylistsTabProps {
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
-  canImportLikedCsv?: boolean;
-  isImportingLikedCsv?: boolean;
-  onImportLikedCsv?: (file: File) => void;
   cloudSyncStatus?: "idle" | "syncing" | "synced" | "failed";
   onRetryCloudSync?: () => void;
-  canTestCloudWrite?: boolean;
-  isTestingCloudWrite?: boolean;
-  onTestCloudWrite?: () => void;
 }
 
 export function PlaylistsTab({
@@ -101,16 +93,9 @@ export function PlaylistsTab({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
-  canImportLikedCsv = false,
-  isImportingLikedCsv = false,
-  onImportLikedCsv,
   cloudSyncStatus = "idle",
   onRetryCloudSync,
-  canTestCloudWrite = false,
-  isTestingCloudWrite = false,
-  onTestCloudWrite,
 }: PlaylistsTabProps) {
-  const csvInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="space-y-4">
       {selectedPlaylist ? (
@@ -264,52 +249,6 @@ export function PlaylistsTab({
                 </button>
               )}
             </div>
-            {((canImportLikedCsv && onImportLikedCsv) ||
-              (canTestCloudWrite && onTestCloudWrite)) && (
-              <div className="flex flex-wrap items-center gap-2">
-                {canTestCloudWrite && onTestCloudWrite && (
-                  <button
-                    type="button"
-                    disabled={isTestingCloudWrite}
-                    onClick={onTestCloudWrite}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50"
-                  >
-                    {isTestingCloudWrite && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    {isTestingCloudWrite ? "Testing…" : "Test cloud write"}
-                  </button>
-                )}
-                {canImportLikedCsv && onImportLikedCsv && (
-                  <>
-                    <input
-                      ref={csvInputRef}
-                      type="file"
-                      accept=".csv,text/csv"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (file) onImportLikedCsv(file);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      disabled={isImportingLikedCsv}
-                      onClick={() => csvInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50"
-                    >
-                      {isImportingLikedCsv ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Upload className="h-3.5 w-3.5" />
-                      )}
-                      {isImportingLikedCsv ? "Importing CSV…" : "Import Liked Songs"}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
           </div>
 
           <form

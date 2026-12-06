@@ -95,7 +95,9 @@ export function getTargetSaavnPlaylistLabel(
   const canonicalSpotifyId = DEFAULT_SPOTIFY_PLAYLIST_IDS.find(
     (id) => id.toLowerCase() === spotifyId
   );
-  return canonicalSpotifyId ? `Spotify ${canonicalSpotifyId}` : null;
+  if (canonicalSpotifyId) return `Spotify ${canonicalSpotifyId}`;
+  if (normName === "the one") return "The one";
+  return null;
 }
 
 function stripParentheticalSuffixes(title: string): string {
