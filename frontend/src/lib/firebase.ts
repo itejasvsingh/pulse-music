@@ -619,16 +619,26 @@ export interface CloudDownloadManifest extends Track {
   downloadedAt: number;
 }
 
+function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned as T;
+}
+
 function trackFields(track: Track) {
-  return {
+  return stripUndefinedFields({
     id: track.id,
     source: track.source as TrackSource,
-    title: track.title,
-    artist: track.artist,
+    title: track.title || "Untitled",
+    artist: track.artist || "Unknown Artist",
     album: track.album || "",
     image: track.image || "",
     duration: Number(track.duration) || 0,
-  };
+  });
 }
 
 /**
@@ -1003,7 +1013,10 @@ export async function replaceCloudPlaylistContents(
     (batch) =>
       batch.set(
         playlistRef,
-        { name: playlist.name.trim(), createdAt: playlist.createdAt },
+        stripUndefinedFields({
+          name: playlist.name.trim(),
+          createdAt: playlist.createdAt,
+        }),
         { merge: true }
       ),
   ];
@@ -1015,11 +1028,14 @@ export async function replaceCloudPlaylistContents(
     finalIds.add(track.id);
     const trackRef = doc(tracksRef, track.id);
     ops.push((batch) =>
-      batch.set(trackRef, {
-        ...trackFields(track),
-        addedAt: track.addedAt ?? Date.now() + order,
-        order,
-      })
+      batch.set(
+        trackRef,
+        stripUndefinedFields({
+          ...trackFields(track),
+          addedAt: track.addedAt ?? Date.now() + order,
+          order,
+        })
+      )
     );
   });
 
@@ -1029,12 +1045,20 @@ export async function replaceCloudPlaylistContents(
     }
   }
 
-  for (let offset = 0; offset < ops.length; offset += 450) {
-    const batch = writeBatch(fb.firestore);
-    for (const apply of ops.slice(offset, offset + 450)) {
-      apply(batch);
+  try {
+    for (let offset = 0; offset < ops.length; offset += 450) {
+      const batch = writeBatch(fb.firestore);
+      for (const apply of ops.slice(offset, offset + 450)) {
+        apply(batch);
+      }
+      await batch.commit();
     }
-    await batch.commit();
+  } catch (err) {
+    console.error(
+      `[Pulse Firebase] Failed to replace playlist "${playlist.name}" (${playlist.id}) for uid=${uid}:`,
+      err
+    );
+    throw err;
   }
 }
 
@@ -1111,12 +1135,22 @@ export async function upsertSeededCloudPlaylist(
     for (const d of existingTracksSnap.docs) {
       existingTrackIds.add(d.id);
     }
+    ops.push((b) =>
+      b.set(
+        doc(firestore, "users", uid, "playlists", targetId),
+        stripUndefinedFields({ name: name.trim() }),
+        { merge: true }
+      )
+    );
   } else {
     ops.push((b) =>
-      b.set(doc(firestore, "users", uid, "playlists", targetId), {
-        name: name.trim(),
-        createdAt: now,
-      })
+      b.set(
+        doc(firestore, "users", uid, "playlists", targetId),
+        stripUndefinedFields({
+          name: name.trim(),
+          createdAt: now,
+        })
+      )
     );
   }
 
@@ -1125,11 +1159,14 @@ export async function upsertSeededCloudPlaylist(
     existingTrackIds.add(t.id);
     const tRef = doc(firestore, "users", uid, "playlists", targetId, "tracks", t.id);
     ops.push((b) =>
-      b.set(tRef, {
-        ...trackFields(t),
-        addedAt: now + idx,
-        order: idx,
-      })
+      b.set(
+        tRef,
+        stripUndefinedFields({
+          ...trackFields(t),
+          addedAt: now + idx,
+          order: idx,
+        })
+      )
     );
   });
 
@@ -1137,12 +1174,20 @@ export async function upsertSeededCloudPlaylist(
     return targetId;
   }
 
-  for (let i = 0; i < ops.length; i += 450) {
-    const batch = writeBatch(firestore);
-    for (const apply of ops.slice(i, i + 450)) {
-      apply(batch);
+  try {
+    for (let i = 0; i < ops.length; i += 450) {
+      const batch = writeBatch(firestore);
+      for (const apply of ops.slice(i, i + 450)) {
+        apply(batch);
+      }
+      await batch.commit();
     }
-    await batch.commit();
+  } catch (err) {
+    console.error(
+      `[Pulse Firebase] Failed to upsert seeded playlist "${name}" (${targetId}) for uid=${uid}:`,
+      err
+    );
+    throw err;
   }
 
   return targetId;
@@ -1176,10 +1221,21 @@ export async function createCloudPlaylist(
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : `pl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  await setDoc(doc(fb.firestore, "users", uid, "playlists", id), {
-    name: name.trim(),
-    createdAt: Date.now(),
-  });
+  try {
+    await setDoc(
+      doc(fb.firestore, "users", uid, "playlists", id),
+      stripUndefinedFields({
+        name: name.trim(),
+        createdAt: Date.now(),
+      })
+    );
+  } catch (err) {
+    console.error(
+      `[Pulse Firebase] Failed to create playlist "${name}" (${id}) for uid=${uid}:`,
+      err
+    );
+    throw err;
+  }
   return id;
 }
 

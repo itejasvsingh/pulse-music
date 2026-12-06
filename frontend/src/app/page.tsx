@@ -1373,10 +1373,18 @@ export default function PulseApp() {
       if (!already) missingIds.push(id);
     }
 
+    const likedCloud = existingCloud.find(
+      (pl) =>
+        pl.id === "spotify_liked_12052026" ||
+        pl.id === "playlist_spotify_liked_12052026" ||
+        pl.name.trim().toLowerCase() === "spotify liked songs"
+    );
+    const likedNeedsExpansion = !likedCloud || likedCloud.tracks.length <= 58;
     const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
-    const likedAlready = hasAnyCloudPlaylist
-      ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
-      : undefined;
+    const likedAlready =
+      hasAnyCloudPlaylist && !likedNeedsExpansion
+        ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
+        : undefined;
 
     if (missingIds.length === 0 && likedAlready) return;
 
@@ -1502,9 +1510,16 @@ export default function PulseApp() {
             const now = Date.now();
             await db.playlists
               .add({ name: STARTER_PLAYLIST_NAME, createdAt: now })
-              .catch(() => {});
+              .catch((err) => {
+                console.error("[Pulse] Failed to create local starter playlist:", err);
+              });
             await createCloudPlaylist(activeUid, STARTER_PLAYLIST_NAME).catch(
-              () => {}
+              (err) => {
+                console.error(
+                  `[Pulse Firebase] Failed to create starter playlist for uid=${activeUid}:`,
+                  err
+                );
+              }
             );
           }
           await db.syncMeta

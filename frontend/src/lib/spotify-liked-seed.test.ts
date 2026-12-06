@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  deduplicateTracksByTitleArtist,
   normalizeLikedTrackQueries,
   resolveTrackQueriesToYouTube,
   SPOTIFY_LIKED_PLAYLIST_KEY,
@@ -79,4 +80,30 @@ test("PRE_RESOLVED_SPOTIFY_LIKED_TRACKS contains >100 unique YouTube tracks with
     assert.ok(!ids.has(track.id), `Duplicate track id: ${track.id}`);
     ids.add(track.id);
   }
+});
+
+test("deduplicateTracksByTitleArtist removes duplicate normalized title+artist across different IDs", () => {
+  const tracks: Track[] = [
+    {
+      id: "yt1",
+      source: "youtube",
+      title: "So High (Official Video)",
+      artist: "Sidhu Moose Wala",
+      album: "YouTube Music",
+      image: "https://i.ytimg.com/vi/yt1/hqdefault.jpg",
+      duration: 210,
+    },
+    {
+      id: "yt2",
+      source: "youtube",
+      title: "So High",
+      artist: "Sidhu Moose Wala",
+      album: "YouTube Music",
+      image: "https://i.ytimg.com/vi/yt2/hqdefault.jpg",
+      duration: 210,
+    },
+  ];
+  const deduped = deduplicateTracksByTitleArtist(tracks);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].id, "yt1");
 });

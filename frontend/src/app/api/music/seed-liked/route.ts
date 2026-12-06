@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { searchYouTube } from "@/lib/music-providers";
 import {
+  deduplicateTracksByTitleArtist,
   RAW_SPOTIFY_LIKED_QUERIES,
   resolveTrackQueriesToYouTube,
   SPOTIFY_LIKED_PLAYLIST_KEY,
@@ -30,7 +31,7 @@ export async function GET() {
   try {
     const tracks =
       PRE_RESOLVED_SPOTIFY_LIKED_TRACKS.length > 0
-        ? PRE_RESOLVED_SPOTIFY_LIKED_TRACKS
+        ? deduplicateTracksByTitleArtist(PRE_RESOLVED_SPOTIFY_LIKED_TRACKS)
         : await resolveTrackQueriesToYouTube(
             RAW_SPOTIFY_LIKED_QUERIES,
             (q) => searchYouTube(q),

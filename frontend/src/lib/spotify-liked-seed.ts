@@ -1,3 +1,4 @@
+import { normalizeTrackText } from "./matcher.ts";
 import type { Track } from "./types.ts";
 
 export const SPOTIFY_LIKED_PLAYLIST_KEY = "spotify_liked_12052026";
@@ -156,6 +157,23 @@ export function normalizeLikedTrackQueries(
   return out;
 }
 
+export function deduplicateTracksByTitleArtist(tracks: Track[]): Track[] {
+  const deduped: Track[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const track of tracks) {
+    if (!track?.id || seenIds.has(track.id)) continue;
+    const normTitle = normalizeTrackText(track.title);
+    const normArtist = normalizeTrackText(track.artist);
+    const titleArtistKey = normTitle ? `${normTitle}::${normArtist}` : "";
+    if (titleArtistKey && seenKeys.has(titleArtistKey)) continue;
+    seenIds.add(track.id);
+    if (titleArtistKey) seenKeys.add(titleArtistKey);
+    deduped.push(track);
+  }
+  return deduped;
+}
+
 export async function resolveTrackQueriesToYouTube(
   queries: readonly string[],
   searchFn: (query: string) => Promise<Track[]>,
@@ -192,12 +210,6 @@ export async function resolveTrackQueriesToYouTube(
   const workerCount = Math.min(concurrency, Math.max(1, normalized.length));
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  const deduped: Track[] = [];
-  const seenIds = new Set<string>();
-  for (const track of results) {
-    if (!track || seenIds.has(track.id)) continue;
-    seenIds.add(track.id);
-    deduped.push(track);
-  }
-  return deduped;
+  const resolved = results.filter((track): track is Track => track !== null);
+  return deduplicateTracksByTitleArtist(resolved);
 }
