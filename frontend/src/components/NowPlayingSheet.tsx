@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion, Reorder } from "framer-motion";
+import { AnimatePresence, motion, Reorder, useDragControls } from "framer-motion";
 import {
   ArrowDownToLine,
   CheckCircle2,
@@ -95,7 +95,6 @@ interface NowPlayingScrubberProps {
   effectiveDuration: number;
   subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
   onSeek: (time: number) => void;
-  onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
 function NowPlayingScrubber({
@@ -103,7 +102,6 @@ function NowPlayingScrubber({
   effectiveDuration,
   subscribePlaybackTime,
   onSeek,
-  onScrubbingChange,
 }: NowPlayingScrubberProps) {
   const [time, setTime] = useState(initialTime);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -178,6 +176,17 @@ function NowPlayingScrubber({
     }
   };
 
+  useEffect(() => {
+    if (dragRef.current.active) return;
+    const pct = Math.min(100, Math.max(0, (displayedTime / visualDuration) * 100));
+    if (fillRef.current) {
+      fillRef.current.style.width = `${pct}%`;
+    }
+    if (thumbRef.current) {
+      thumbRef.current.style.left = `${pct}%`;
+    }
+  }, [displayedTime, visualDuration]);
+
   const scheduleVisualUpdate = (nextTime: number, speed: 1 | 0.5 | 0.25) => {
     if (dragRef.current.rafId) cancelAnimationFrame(dragRef.current.rafId);
     dragRef.current.rafId = requestAnimationFrame(() => {
@@ -207,7 +216,6 @@ function NowPlayingScrubber({
     setScrubSpeed(1);
     setScrubTime(initialTapTime);
     setIsScrubbing(true);
-    onScrubbingChange?.(true);
     scheduleVisualUpdate(initialTapTime, 1);
   };
 
@@ -248,7 +256,6 @@ function NowPlayingScrubber({
     setTime(finalTime);
     setScrubSpeed(1);
     setIsScrubbing(false);
-    onScrubbingChange?.(false);
     if (effectiveDuration > 0) {
       onSeek(finalTime);
     }
@@ -289,8 +296,8 @@ function NowPlayingScrubber({
           }
         }}
         onPointerDown={(e) => {
-          if (e.pointerType === "touch") return;
           e.stopPropagation();
+          if (dragRef.current.active) return;
           try {
             trackRef.current?.setPointerCapture(e.pointerId);
           } catch {
@@ -299,48 +306,59 @@ function NowPlayingScrubber({
           startScrubAt(e.clientX, e.clientY, e.pointerId);
         }}
         onPointerMove={(e) => {
-          if (e.pointerType === "touch") return;
+          if (!dragRef.current.active) return;
           e.stopPropagation();
           moveScrubTo(e.clientX, e.clientY);
         }}
         onPointerUp={(e) => {
-          if (e.pointerType === "touch") return;
+          if (!dragRef.current.active) return;
           e.stopPropagation();
           finishScrub();
         }}
         onPointerCancel={(e) => {
-          if (e.pointerType === "touch") return;
+          if (!dragRef.current.active) return;
+          e.stopPropagation();
+          finishScrub();
+        }}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          if (dragRef.current.active) return;
+          startScrubAt(e.clientX, e.clientY, null);
+        }}
+        onMouseMove={(e) => {
+          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
+          e.stopPropagation();
+          moveScrubTo(e.clientX, e.clientY);
+        }}
+        onMouseUp={(e) => {
+          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
           e.stopPropagation();
           finishScrub();
         }}
         onTouchStart={(e) => {
           e.stopPropagation();
-          if (e.touches.length !== 1) return;
+          if (dragRef.current.active || e.touches.length !== 1) return;
           const t = e.touches[0];
           startScrubAt(t.clientX, t.clientY, null);
         }}
         onTouchMove={(e) => {
+          if (!dragRef.current.active || dragRef.current.pointerId !== null || e.touches.length !== 1) return;
           e.stopPropagation();
-          if (e.touches.length !== 1) return;
           const t = e.touches[0];
           moveScrubTo(t.clientX, t.clientY);
         }}
         onTouchEnd={(e) => {
-          e.stopPropagation();
-          finishScrub();
-        }}
-        onTouchCancel={(e) => {
+          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
           e.stopPropagation();
           finishScrub();
         }}
         className="relative flex h-10 w-full cursor-pointer items-center touch-none"
       >
-        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+        <div className="pointer-events-none relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
           <div
             ref={fillRef}
             className="h-full rounded-full"
             style={{
-              width: `${scrubPct}%`,
               background: "var(--accent-gradient)",
             }}
           />
@@ -348,10 +366,9 @@ function NowPlayingScrubber({
         <div
           ref={thumbRef}
           className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-md transition-transform duration-150 ${
-            isScrubbing ? "h-5 w-5 scale-110" : "h-3.5 w-3.5"
+            isScrubbing ? "h-5 w-5 scale-110" : "h-4 w-4"
           }`}
           style={{
-            left: `${scrubPct}%`,
             background: "var(--accent-gradient)",
           }}
         />
@@ -610,7 +627,7 @@ export function NowPlayingSheet({
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
-  const [sheetScrubbing, setSheetScrubbing] = useState(false);
+  const sheetDragControls = useDragControls();
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedState, setTranslatedState] = useState<{
     trackId: string;
@@ -795,7 +812,9 @@ export function NowPlayingSheet({
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: "100%", opacity: 0.92 }}
           transition={PULSE_SPRING}
-          drag={sheetScrubbing ? false : "y"}
+          drag="y"
+          dragControls={sheetDragControls}
+          dragListener={false}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0.08, bottom: 0.55 }}
           dragSnapToOrigin
@@ -812,11 +831,20 @@ export function NowPlayingSheet({
               : "radial-gradient(circle at 50% 18%, var(--accent-soft) 0%, transparent 64%)",
           }}
         >
-          <div className="flex justify-center pt-2 pb-0.5">
+          <div
+            className="flex justify-center pt-2 pb-0.5 touch-none cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => sheetDragControls.start(e)}
+          >
             <div className="h-1 w-10 rounded-full bg-zinc-300/80 dark:bg-zinc-700/80" />
           </div>
       {/* Top Header */}
-      <div className="flex items-center justify-between px-5 py-3">
+      <div
+        className="flex items-center justify-between px-5 py-3 touch-none"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          sheetDragControls.start(e);
+        }}
+      >
         <button
           type="button"
           onClick={onClose}
@@ -1323,7 +1351,6 @@ export function NowPlayingSheet({
               effectiveDuration={effectiveDuration}
               subscribePlaybackTime={subscribePlaybackTime}
               onSeek={onSeek}
-              onScrubbingChange={setSheetScrubbing}
             />
 
             {/* Transport Controls */}
