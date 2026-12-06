@@ -206,6 +206,7 @@ export default function PulseApp() {
   const activeFallbackUrlRef = useRef<string | null>(null);
   const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
   const saavnMigrationRunningRef = useRef(false);
+  const attemptedSaavnPlaylistsRef = useRef<Set<string>>(new Set());
   const ytRetryStageRef = useRef<Record<string, number>>({});
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
@@ -2248,6 +2249,20 @@ export default function PulseApp() {
       }
       const targetPlaylists = selectTargetSaavnPlaylists(
         Array.from(mergedMap.values())
+      ).sort((a, b) => {
+        const aIsTheOne = a.name.trim().toLowerCase() === "the one" ? 0 : 1;
+        const bIsTheOne = b.name.trim().toLowerCase() === "the one" ? 0 : 1;
+        if (aIsTheOne !== bIsTheOne) return aIsTheOne - bIsTheOne;
+        return a.tracks.length - b.tracks.length;
+      });
+      console.log(
+        "[Pulse Saavn] Selected playlists:",
+        targetPlaylists.map((pl) => ({
+          id: pl.id,
+          name: pl.name,
+          total: pl.tracks.length,
+          nonSaavn: pl.tracks.filter((t) => t.source !== "saavn").length,
+        }))
       );
       if (targetPlaylists.length === 0) {
         setCloudSyncStatus(seedOk ? "synced" : "failed");
@@ -2272,30 +2287,34 @@ export default function PulseApp() {
         return (data.tracks ?? []).slice(0, limit);
       };
 
-      const migrated = await migratePlaylistsToSaavn(
-        targetPlaylists,
-        searchSaavnViaApi
-      );
-      const latestCloudPlaylists = selectTargetSaavnPlaylists(
-        await getCloudPlaylistSnapshot(migrationUser.uid).catch(() => [])
-      );
-      const latestBase =
-        latestCloudPlaylists.length > 0 ? latestCloudPlaylists : targetPlaylists;
-      const migratedById = new Map(
-        migrated.map((playlist) => [playlist.id, playlist])
-      );
-      const latestMergedPlaylists = latestBase.map((playlist) => {
-        const migratedPlaylist = migratedById.get(playlist.id);
-        return migratedPlaylist
-          ? applySaavnReplacementsToLatestPlaylist(
-              playlist,
-              migratedPlaylist
-            )
-          : { ...playlist, replacements: [] };
-      });
-
       let allCloudSynced = seedOk;
-      for (const playlist of latestMergedPlaylists) {
+      for (const targetPl of targetPlaylists) {
+        attemptedSaavnPlaylistsRef.current.add(targetPl.id);
+        const nonSaavnCount = targetPl.tracks.filter(
+          (t) => t.source !== "saavn"
+        ).length;
+        if (nonSaavnCount === 0) {
+          console.log(
+            `[Pulse Saavn] "${targetPl.name}" already 100% Saavn (${targetPl.tracks.length} tracks)`
+          );
+          continue;
+        }
+
+        const [migratedPlaylist] = await migratePlaylistsToSaavn(
+          [targetPl],
+          searchSaavnViaApi
+        );
+        const latestCloudPlaylists = selectTargetSaavnPlaylists(
+          await getCloudPlaylistSnapshot(migrationUser.uid).catch(() => [])
+        );
+        const latestMatch = latestCloudPlaylists.find(
+          (p) => p.id === targetPl.id
+        );
+        const latestBase = latestMatch ?? targetPl;
+        const playlist = migratedPlaylist
+          ? applySaavnReplacementsToLatestPlaylist(latestBase, migratedPlaylist)
+          : { ...latestBase, replacements: [] };
+
         const tracks = playlist.tracks.map((track, order) => ({
           id: track.id,
           source: track.source,
@@ -2307,7 +2326,7 @@ export default function PulseApp() {
           addedAt: track.addedAt ?? Date.now() + order,
           order,
         }));
-        // Persist to Dexie first so Firestore transport failures never block local Saavn upgrades
+        // Persist immediately to Dexie first so Firestore transport failures never block local Saavn upgrades
         await putAccountOwnedCloudPlaylistInDexie(
           migrationUser.uid,
           {
@@ -2360,7 +2379,7 @@ export default function PulseApp() {
       if (ok) {
         await db.syncMeta
           .put({
-            key: `saavn_auto_migration_v6:${user.uid}`,
+            key: `saavn_auto_migration_v7:${user.uid}`,
             value: "1",
             updatedAt: Date.now(),
           })
@@ -2392,12 +2411,24 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v6:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v7:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)
       .then(async (already) => {
-        const cloud = await getCloudPlaylistSnapshot(activeUid).catch(() => []);
+        const [cloud, dexieOwned] = await Promise.all([
+          getCloudPlaylistSnapshot(activeUid).catch(() => []),
+          getAccountOwnedPlaylistsFromDexie(activeUid).catch(() => []),
+        ]);
+        const targetCombined = selectTargetSaavnPlaylists([
+          ...dexieOwned,
+          ...cloud,
+        ]);
+        const hasUnattemptedNonSaavn = targetCombined.some(
+          (pl) =>
+            !attemptedSaavnPlaylistsRef.current.has(pl.id) &&
+            pl.tracks.some((t) => t.source !== "saavn")
+        );
         const cloudLiked = cloud.find(
           (pl) =>
             pl.id === "spotify_liked_12052026" ||
@@ -2406,7 +2437,15 @@ export default function PulseApp() {
         );
         const needsExpansionOrCloudSync =
           cloud.length < 3 || !cloudLiked || cloudLiked.tracks.length <= 58;
-        if (already && !needsExpansionOrCloudSync) {
+        console.log("[Pulse Saavn] Guard check:", {
+          autoKey,
+          hasSyncMetaFlag: Boolean(already),
+          hasUnattemptedNonSaavn,
+          needsExpansionOrCloudSync,
+          running: saavnMigrationRunningRef.current,
+          activeTab,
+        });
+        if (already && !needsExpansionOrCloudSync && !hasUnattemptedNonSaavn) {
           if (!cancelled) {
             setCloudSyncStatus((prev) => (prev === "idle" ? "synced" : prev));
           }

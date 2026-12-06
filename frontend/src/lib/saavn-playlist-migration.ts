@@ -101,7 +101,11 @@ export function getTargetSaavnPlaylistLabel(
 }
 
 function stripParentheticalSuffixes(title: string): string {
-  let baseTitle = title.trim();
+  let baseTitle = title
+    .split(/\s*\|\s*/)[0]
+    .replace(/\s*-\s*(?:official|lyric|lyrics|audio|video|full\s+video|full\s+song).*$/i, "")
+    .replace(/\s+\b(?:ft\.?|feat\.?|featuring)\b.*$/i, "")
+    .trim();
   while (baseTitle) {
     const stripped = baseTitle
       .replace(/\s*(?:\([^()]*\)|\[[^[\]]*\])\s*$/, "")
@@ -305,6 +309,33 @@ export function findExactTitleArtistSaavnMatch(
   return pickClosestDurationMatch(original.duration, matches);
 }
 
+export function findTitleOnlySaavnMatch(
+  original: Pick<Track, "title" | "artist" | "duration">,
+  candidates: Track[]
+): Track | null {
+  const targetVariants = getTitleVariants(original.title).filter(
+    (v) => v.length >= 3
+  );
+  if (targetVariants.length === 0) return null;
+
+  for (const candidate of candidates) {
+    if (candidate.source !== "saavn" || !candidate.id) continue;
+    const candVariants = getTitleVariants(candidate.title).filter(
+      (v) => v.length >= 3
+    );
+    const exactMatch = candVariants.some((c) => targetVariants.includes(c));
+    const closeMatch =
+      exactMatch ||
+      candVariants.some((c) =>
+        targetVariants.some((t) => c.includes(t) || t.includes(c))
+      );
+    if (closeMatch) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export function applySaavnReplacementsToLatestPlaylist<
   T extends MigratablePlaylistTrack,
 >(
@@ -416,9 +447,11 @@ export async function migratePlaylistsToSaavn<
   let strictMatchCount = 0;
   let looseMatchCount = 0;
   let exactTitleArtistMatchCount = 0;
+  let titleOnlyMatchCount = 0;
   let unmatchedCount = 0;
 
   const migratedPlaylists = playlists.map((playlist) => {
+    const isTheOne = normalizePlaylistName(playlist.name) === "the one";
     const claimedIds = new Set(
       playlist.tracks
         .filter((track) => track.source === "saavn")
@@ -427,13 +460,16 @@ export async function migratePlaylistsToSaavn<
     const replacements: PlaylistTrackReplacement<T>[] = [];
     const tracks = playlist.tracks.map((original) => {
       if (original.source === "saavn") return original;
+      const primaryQueries = getSaavnSearchQueries(original);
       const fallbackQuery = getTitleOnlyFallbackQuery(original);
-      const candidates = [
-        ...getSaavnSearchQueries(original).flatMap(
-          (query) => candidatesByQuery.get(query) ?? []
-        ),
-        ...(fallbackQuery ? (candidatesByQuery.get(fallbackQuery) ?? []) : []),
-      ];
+      const primaryCandidates = primaryQueries.flatMap(
+        (query) => candidatesByQuery.get(query) ?? []
+      );
+      const fallbackCandidates = fallbackQuery
+        ? (candidatesByQuery.get(fallbackQuery) ?? [])
+        : [];
+      const candidates = [...primaryCandidates, ...fallbackCandidates];
+
       const strictMatch = findConfidentSaavnMatch(original, candidates);
       const looseMatch =
         !strictMatch || claimedIds.has(strictMatch.id)
@@ -444,12 +480,60 @@ export async function migratePlaylistsToSaavn<
         (!looseMatch || claimedIds.has(looseMatch.id))
           ? findExactTitleArtistSaavnMatch(original, candidates)
           : null;
+      const titleOnlyMatch =
+        (!strictMatch || claimedIds.has(strictMatch.id)) &&
+        (!looseMatch || claimedIds.has(looseMatch.id)) &&
+        (!exactTitleArtistMatch || claimedIds.has(exactTitleArtistMatch.id))
+          ? findTitleOnlySaavnMatch(
+              original,
+              fallbackCandidates.length > 0 ? fallbackCandidates : primaryCandidates
+            )
+          : null;
+
       const match =
         strictMatch && !claimedIds.has(strictMatch.id)
           ? strictMatch
           : looseMatch && !claimedIds.has(looseMatch.id)
             ? looseMatch
-            : exactTitleArtistMatch;
+            : exactTitleArtistMatch && !claimedIds.has(exactTitleArtistMatch.id)
+              ? exactTitleArtistMatch
+              : titleOnlyMatch;
+
+      const passName =
+        match === strictMatch
+          ? "Pass 1 (strict)"
+          : match === looseMatch
+            ? "Pass 2 (looser)"
+            : match === exactTitleArtistMatch
+              ? "Pass 3 (duration-agnostic)"
+              : match === titleOnlyMatch
+                ? "Pass 4 (title-only)"
+                : "none";
+
+      if (isTheOne) {
+        const queriesTried = [
+          ...primaryQueries,
+          ...(fallbackQuery && !primaryQueries.includes(fallbackQuery)
+            ? [fallbackQuery]
+            : []),
+        ];
+        const topCandidate = candidates[0];
+        const reason = !match
+          ? candidates.length === 0
+            ? "0 candidates returned"
+            : "normalized title did not closely match"
+          : claimedIds.has(match.id)
+            ? "duplicate Saavn ID already claimed in playlist"
+            : "matched";
+        console.log(
+          `[Pulse Saavn] ["${playlist.name}"] Track "${original.title}" (${original.artist}) | queries=${JSON.stringify(queriesTried)} | top=${
+            topCandidate
+              ? `"${topCandidate.title}" by "${topCandidate.artist}" (${topCandidate.duration}s)`
+              : "none"
+          } | result=${match && !claimedIds.has(match.id) ? `MATCHED ${match.id} via ${passName}` : `REJECTED (${reason})`}`
+        );
+      }
+
       if (!match || claimedIds.has(match.id)) {
         unmatchedCount += 1;
         return original;
@@ -459,8 +543,10 @@ export async function migratePlaylistsToSaavn<
         strictMatchCount += 1;
       } else if (match === looseMatch) {
         looseMatchCount += 1;
-      } else {
+      } else if (match === exactTitleArtistMatch) {
         exactTitleArtistMatchCount += 1;
+      } else {
+        titleOnlyMatchCount += 1;
       }
 
       claimedIds.add(match.id);
@@ -483,7 +569,7 @@ export async function migratePlaylistsToSaavn<
   });
 
   console.info(
-    `[Saavn Migration] Pass 1 (strict): ${strictMatchCount} matched, Pass 2 (looser): ${looseMatchCount} matched, Pass 3 (duration-agnostic): ${exactTitleArtistMatchCount} matched, Unmatched: ${unmatchedCount}`
+    `[Saavn Migration] Pass 1 (strict): ${strictMatchCount} matched, Pass 2 (looser): ${looseMatchCount} matched, Pass 3 (duration-agnostic): ${exactTitleArtistMatchCount} matched, Pass 4 (title-only): ${titleOnlyMatchCount} matched, Unmatched: ${unmatchedCount}`
   );
 
   return migratedPlaylists;

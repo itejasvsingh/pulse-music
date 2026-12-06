@@ -474,3 +474,34 @@ test("selectTargetSaavnPlaylists matches 'The one' case-insensitively and migrat
   assert.equal(migrated.tracks[0].id, "saavn-the-one");
   assert.equal(migrated.tracks[0].source, "saavn");
 });
+
+test("Pass 4 strips YouTube pipe/feat noise and accepts top close-title Saavn fallback when artist differs", async () => {
+  const original = track(
+    "yt-pipe",
+    "youtube",
+    "Kesariya | Brahmastra | Official Video ft. Arijit",
+    "Sony Music India",
+    270
+  );
+  const saavnMatch = track(
+    "saavn-kesariya",
+    "saavn",
+    "Kesariya (From \"Brahmastra\")",
+    "Pritam, Arijit Singh",
+    268
+  );
+
+  const queriesSeen: string[] = [];
+  const [migrated] = await migratePlaylistsToSaavn(
+    [{ id: "pl-1", name: "The one", createdAt: 1, tracks: [original] }],
+    async (query) => {
+      queriesSeen.push(query);
+      return query === "kesariya" ? [saavnMatch] : [];
+    },
+    { delay: async () => {}, retryDelay: async () => {} }
+  );
+
+  assert.ok(queriesSeen.includes("kesariya"));
+  assert.equal(migrated.tracks[0].id, "saavn-kesariya");
+  assert.equal(migrated.tracks[0].source, "saavn");
+});
