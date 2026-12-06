@@ -16,7 +16,6 @@ import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
 import { DownloadsTab } from "@/components/DownloadsTab";
-import { DynamicIsland } from "@/components/DynamicIsland";
 import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
@@ -3709,20 +3708,6 @@ export default function PulseApp() {
               Pulse
             </span>
           </div>
-          {currentTrack && !nowPlayingOpen && (
-            <DynamicIsland
-              track={currentTrack}
-              isPlaying={isPlaying}
-              isLoadingTrack={isLoadingTrack}
-              onTogglePlay={handleTogglePlay}
-              onPrev={handlePrev}
-              onNext={handleNext}
-              onOpenNowPlaying={() => {
-                setNowPlayingInitialView("player");
-                setNowPlayingOpen(true);
-              }}
-            />
-          )}
           <div className="flex items-center gap-2">
             {isOfflinePlayback && currentTrack && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
