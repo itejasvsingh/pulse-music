@@ -79,3 +79,17 @@ html.dark input[type="range"].pulse-slider::-webkit-slider-thumb {
 .pulse-accent-btn:hover {
   filter: brightness(1.06);
 }
+
+/* GPU-promoted blur surfaces for 60fps mobile scroll/drag */
+.pulse-gpu-blur {
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+/* Skip off-screen layout/paint for long track lists */
+.pulse-row-offscreen {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 68px;
+}

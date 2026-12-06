@@ -25,7 +25,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
 import { formatDuration } from "@/lib/format";
@@ -49,6 +49,7 @@ interface NowPlayingSheetProps {
   isPlaying: boolean;
   isOfflinePlayback: boolean;
   currentTime: number;
+  subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
   duration: number;
   shuffle: boolean;
   repeatMode: RepeatMode;
@@ -82,12 +83,231 @@ interface NowPlayingSheetProps {
   onViewChange?: (view: "player" | "queue" | "lyrics") => void;
 }
 
+interface NowPlayingScrubberProps {
+  initialTime: number;
+  effectiveDuration: number;
+  subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
+  onSeek: (time: number) => void;
+}
+
+function NowPlayingScrubber({
+  initialTime,
+  effectiveDuration,
+  subscribePlaybackTime,
+  onSeek,
+}: NowPlayingScrubberProps) {
+  const [time, setTime] = useState(initialTime);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+
+  useEffect(() => {
+    if (!subscribePlaybackTime) return;
+    return subscribePlaybackTime(setTime);
+  }, [subscribePlaybackTime]);
+
+  const displayedTime = isScrubbing ? scrubTime : time;
+  const scrubPct =
+    effectiveDuration > 0
+      ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100))
+      : 0;
+
+  return (
+    <div className="relative space-y-1.5">
+      {isScrubbing && (
+        <div
+          className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
+          style={{ left: `${scrubPct}%` }}
+        >
+          {formatDuration(displayedTime)}
+        </div>
+      )}
+      <input
+        type="range"
+        aria-label="Seek audio position"
+        min={0}
+        max={effectiveDuration || 100}
+        step={1}
+        value={Math.min(displayedTime, effectiveDuration || 100)}
+        onPointerDown={() => {
+          setScrubTime(time);
+          setIsScrubbing(true);
+        }}
+        onTouchStart={() => {
+          setScrubTime(time);
+          setIsScrubbing(true);
+        }}
+        onChange={(e) => {
+          const val = Number(e.target.value);
+          setScrubTime(val);
+          onSeek(val);
+        }}
+        onPointerUp={() => setIsScrubbing(false)}
+        onTouchEnd={() => setIsScrubbing(false)}
+        onBlur={() => setIsScrubbing(false)}
+        className="pulse-slider w-full"
+      />
+      <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
+        <span>{formatDuration(displayedTime)}</span>
+        <span>{formatDuration(effectiveDuration)}</span>
+      </div>
+    </div>
+  );
+}
+
+interface SyncedLyricsListProps {
+  syncedLines: Array<{ time: number; text: string }>;
+  initialTime: number;
+  subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
+  onSeek: (time: number) => void;
+}
+
+function SyncedLyricsList({
+  syncedLines,
+  initialTime,
+  subscribePlaybackTime,
+  onSeek,
+}: SyncedLyricsListProps) {
+  const [time, setTime] = useState(initialTime);
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!subscribePlaybackTime) return;
+    return subscribePlaybackTime(setTime);
+  }, [subscribePlaybackTime]);
+
+  const activeLyricIdx = useMemo(
+    () => findActiveLyricIndex(syncedLines, time),
+    [syncedLines, time]
+  );
+
+  useEffect(() => {
+    if (activeLyricIdx >= 0 && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [activeLyricIdx]);
+
+  return (
+    <div className="space-y-3 py-6">
+      {syncedLines.map((line, i) => {
+        const isActive = i === activeLyricIdx;
+        return (
+          <button
+            key={`${line.time}-${i}`}
+            ref={isActive ? activeLyricRef : undefined}
+            type="button"
+            onClick={() => onSeek(line.time)}
+            className={`block w-full text-left rounded-xl px-2 py-1 transition-transform ${
+              isActive
+                ? "text-lg font-bold text-zinc-950 dark:text-white scale-[1.01]"
+                : "text-base font-medium text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
+          >
+            {line.text}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function SwipeableQueueRow({
+  enabled,
+  onSwipeRemove,
+  children,
+}: {
+  enabled: boolean;
+  onSwipeRemove?: () => void;
+  children: ReactNode;
+}) {
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    dx: number;
+    active: boolean;
+    rafId: number;
+  }>({ startX: 0, startY: 0, dx: 0, active: false, rafId: 0 });
+
+  const scheduleTransform = (dx: number, immediate: boolean) => {
+    if (dragRef.current.rafId) cancelAnimationFrame(dragRef.current.rafId);
+    dragRef.current.rafId = requestAnimationFrame(() => {
+      const el = innerRef.current;
+      if (!el) return;
+      el.style.transition = immediate ? "none" : "transform 180ms ease-out";
+      el.style.transform =
+        dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "translate3d(0, 0, 0)";
+    });
+  };
+
+  useEffect(() => {
+    const d = dragRef.current;
+    return () => {
+      if (d.rafId) cancelAnimationFrame(d.rafId);
+    };
+  }, []);
+
+  return (
+    <div
+      className="relative overflow-hidden rounded-2xl"
+      onTouchStart={(e: TouchEvent<HTMLDivElement>) => {
+        if (!enabled || !onSwipeRemove || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        dragRef.current.startX = t.clientX;
+        dragRef.current.startY = t.clientY;
+        dragRef.current.dx = 0;
+        dragRef.current.active = false;
+      }}
+      onTouchMove={(e: TouchEvent<HTMLDivElement>) => {
+        if (!enabled || !onSwipeRemove || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - dragRef.current.startX;
+        const dy = t.clientY - dragRef.current.startY;
+        if (!dragRef.current.active) {
+          if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) return;
+          if (dx < -12) dragRef.current.active = true;
+          else return;
+        }
+        const clamped = Math.max(-140, Math.min(0, dx));
+        dragRef.current.dx = clamped;
+        scheduleTransform(clamped, true);
+      }}
+      onTouchEnd={() => {
+        if (!dragRef.current.active) return;
+        const dx = dragRef.current.dx;
+        dragRef.current.active = false;
+        dragRef.current.dx = 0;
+        scheduleTransform(0, false);
+        if (dx <= -75 && onSwipeRemove) {
+          onSwipeRemove();
+        }
+      }}
+      onTouchCancel={() => {
+        if (!dragRef.current.active) return;
+        dragRef.current.active = false;
+        dragRef.current.dx = 0;
+        scheduleTransform(0, false);
+      }}
+    >
+      <div
+        ref={innerRef}
+        className="w-full"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function NowPlayingSheet({
   open,
   track,
   isPlaying,
   isOfflinePlayback,
   currentTime,
+  subscribePlaybackTime,
   duration,
   shuffle,
   repeatMode,
@@ -133,9 +353,32 @@ export function NowPlayingSheet({
     setInternalView(resolved);
     onViewChange?.(resolved);
   };
-  const [artSwipeX, setArtSwipeX] = useState(0);
-  const [artSwiping, setArtSwiping] = useState(false);
-  const artTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const artBoxRef = useRef<HTMLDivElement | null>(null);
+  const artDragRef = useRef<{
+    startX: number;
+    startY: number;
+    dx: number;
+    active: boolean;
+    rafId: number;
+  }>({ startX: 0, startY: 0, dx: 0, active: false, rafId: 0 });
+  const scheduleArtTransform = (dx: number, immediate: boolean) => {
+    if (artDragRef.current.rafId) {
+      cancelAnimationFrame(artDragRef.current.rafId);
+    }
+    artDragRef.current.rafId = requestAnimationFrame(() => {
+      const el = artBoxRef.current;
+      if (!el) return;
+      el.style.transition = immediate ? "none" : "transform 180ms ease-out";
+      el.style.transform =
+        dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "translate3d(0, 0, 0)";
+    });
+  };
+  useEffect(() => {
+    const d = artDragRef.current;
+    return () => {
+      if (d.rafId) cancelAnimationFrame(d.rafId);
+    };
+  }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   const [artworkColor, setArtworkColor] = useState<string | null>(null);
@@ -146,13 +389,10 @@ export function NowPlayingSheet({
     isDownloaded || isOfflinePlayback
   );
   const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
-  const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubTime, setScrubTime] = useState(0);
   const [lyricsState, setLyricsState] = useState<{
     trackId: string;
     data: LyricsPayload | null;
   }>({ trackId: "", data: null });
-  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -205,11 +445,6 @@ export function NowPlayingSheet({
     return parseLrc(lrc);
   }, [lyricsState.data]);
 
-  const activeLyricIdx = useMemo(
-    () => findActiveLyricIndex(syncedLines, currentTime),
-    [syncedLines, currentTime]
-  );
-
   const trackImage = track?.image || "";
   useEffect(() => {
     if (!open || !trackImage) return;
@@ -222,24 +457,10 @@ export function NowPlayingSheet({
     };
   }, [open, trackImage]);
 
-  useEffect(() => {
-    if (activeView === "lyrics" && activeLyricIdx >= 0 && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
-  }, [activeView, activeLyricIdx]);
-
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
   const effectiveDuration =
     track ? (duration > 0 ? duration : track.duration || 0) : 0;
-  const displayedTime = isScrubbing ? scrubTime : currentTime;
-  const scrubPct =
-    effectiveDuration > 0
-      ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100))
-      : 0;
 
   const sleepLabel =
     sleepTimer === null
@@ -366,26 +587,12 @@ export function NowPlayingSheet({
               <span className="text-xs">Loading lyrics...</span>
             </div>
           ) : syncedLines.length > 0 ? (
-            <div className="space-y-3 py-6">
-              {syncedLines.map((line, i) => {
-                const isActive = i === activeLyricIdx;
-                return (
-                  <button
-                    key={`${line.time}-${i}`}
-                    ref={isActive ? activeLyricRef : undefined}
-                    type="button"
-                    onClick={() => onSeek(line.time)}
-                    className={`block w-full text-left rounded-xl px-2 py-1 transition-all ${
-                      isActive
-                        ? "text-lg font-bold text-zinc-950 dark:text-white scale-[1.01]"
-                        : "text-base font-medium text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-                    }`}
-                  >
-                    {line.text}
-                  </button>
-                );
-              })}
-            </div>
+            <SyncedLyricsList
+              syncedLines={syncedLines}
+              initialTime={currentTime}
+              subscribePlaybackTime={subscribePlaybackTime}
+              onSeek={onSeek}
+            />
           ) : lyricsState.data?.plainLyrics ? (
             <div className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300 py-2">
               {lyricsState.data.plainLyrics}
@@ -500,48 +707,55 @@ export function NowPlayingSheet({
               {queue.map((item, idx) => {
                 const active = idx === queueIndex;
                 return (
-                  <button
+                  <SwipeableQueueRow
                     key={`${item.id}-${idx}`}
-                    type="button"
-                    onClick={() => onSelectQueueIndex(idx)}
-                    className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition ${
-                      active
-                        ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
-                        : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                    }`}
+                    enabled={!active && Boolean(onRemoveFromQueue)}
+                    onSwipeRemove={
+                      onRemoveFromQueue ? () => onRemoveFromQueue(idx) : undefined
+                    }
                   >
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
-                      {item.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                          <Music2 className="h-4 w-4" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`truncate text-sm font-medium ${
-                          active
-                            ? "text-zinc-950 dark:text-white"
-                            : "text-zinc-800 dark:text-zinc-200"
-                        }`}
-                      >
-                        {item.title}
-                      </p>
-                      <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                        {item.artist}
-                      </p>
-                    </div>
-                    <span className="text-xs text-zinc-400">
-                      {formatDuration(item.duration)}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectQueueIndex(idx)}
+                      className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition ${
+                        active
+                          ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
+                          : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
+                      }`}
+                    >
+                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
+                        {item.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                            <Music2 className="h-4 w-4" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`truncate text-sm font-medium ${
+                            active
+                              ? "text-zinc-950 dark:text-white"
+                              : "text-zinc-800 dark:text-zinc-200"
+                          }`}
+                        >
+                          {item.title}
+                        </p>
+                        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                          {item.artist}
+                        </p>
+                      </div>
+                      <span className="text-xs text-zinc-400">
+                        {formatDuration(item.duration)}
+                      </span>
+                    </button>
+                  </SwipeableQueueRow>
                 );
               })}
             </div>
@@ -550,45 +764,52 @@ export function NowPlayingSheet({
       ) : (
         /* Main Artwork & Controls */
         <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-2 max-w-lg mx-auto w-full">
-          {/* Album Art (swipe left/right to skip track like Spotify) */}
+          {/* Album Art (swipe left/right to skip track like Spotify, rAF translate3d) */}
           <div
             className="flex flex-1 items-center justify-center py-4"
             onTouchStart={(e: TouchEvent<HTMLDivElement>) => {
               if (e.touches.length !== 1) return;
               const t = e.touches[0];
-              artTouchStartRef.current = { x: t.clientX, y: t.clientY };
-              setArtSwiping(false);
+              artDragRef.current.startX = t.clientX;
+              artDragRef.current.startY = t.clientY;
+              artDragRef.current.dx = 0;
+              artDragRef.current.active = false;
             }}
             onTouchMove={(e: TouchEvent<HTMLDivElement>) => {
-              if (!artTouchStartRef.current || e.touches.length !== 1) return;
+              if (e.touches.length !== 1) return;
               const t = e.touches[0];
-              const dx = t.clientX - artTouchStartRef.current.x;
-              const dy = t.clientY - artTouchStartRef.current.y;
-              if (!artSwiping && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                setArtSwiping(true);
+              const dx = t.clientX - artDragRef.current.startX;
+              const dy = t.clientY - artDragRef.current.startY;
+              if (!artDragRef.current.active && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                artDragRef.current.active = true;
               }
-              if (artSwiping) {
-                setArtSwipeX(Math.max(-110, Math.min(110, dx)));
+              if (artDragRef.current.active) {
+                const clamped = Math.max(-110, Math.min(110, dx));
+                artDragRef.current.dx = clamped;
+                scheduleArtTransform(clamped, true);
               }
             }}
             onTouchEnd={() => {
-              if (!artTouchStartRef.current) return;
-              artTouchStartRef.current = null;
-              if (artSwiping) {
-                if (artSwipeX <= -50) onNext();
-                else if (artSwipeX >= 50) onPrev();
-                setArtSwiping(false);
-                setArtSwipeX(0);
+              const { active, dx } = artDragRef.current;
+              artDragRef.current.active = false;
+              artDragRef.current.dx = 0;
+              if (active) {
+                scheduleArtTransform(0, false);
+                if (dx <= -50) onNext();
+                else if (dx >= 50) onPrev();
               }
+            }}
+            onTouchCancel={() => {
+              if (!artDragRef.current.active) return;
+              artDragRef.current.active = false;
+              artDragRef.current.dx = 0;
+              scheduleArtTransform(0, false);
             }}
           >
             <motion.div
+              ref={artBoxRef}
               layoutId="pulse-player-artwork"
               transition={PULSE_SPRING}
-              style={{
-                transform: artSwipeX !== 0 ? `translateX(${artSwipeX}px)` : undefined,
-                transition: artSwiping ? "none" : "transform 180ms ease-out",
-              }}
               className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800"
             >
               {showArtwork ? (
@@ -716,46 +937,13 @@ export function NowPlayingSheet({
               )}
             </div>
 
-            {/* Seek Slider with Scrubbing Tooltip */}
-            <div className="relative space-y-1.5">
-              {isScrubbing && (
-                <div
-                  className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
-                  style={{ left: `${scrubPct}%` }}
-                >
-                  {formatDuration(displayedTime)}
-                </div>
-              )}
-              <input
-                type="range"
-                aria-label="Seek audio position"
-                min={0}
-                max={effectiveDuration || 100}
-                step={1}
-                value={Math.min(displayedTime, effectiveDuration || 100)}
-                onPointerDown={() => {
-                  setScrubTime(currentTime);
-                  setIsScrubbing(true);
-                }}
-                onTouchStart={() => {
-                  setScrubTime(currentTime);
-                  setIsScrubbing(true);
-                }}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setScrubTime(val);
-                  onSeek(val);
-                }}
-                onPointerUp={() => setIsScrubbing(false)}
-                onTouchEnd={() => setIsScrubbing(false)}
-                onBlur={() => setIsScrubbing(false)}
-                className="pulse-slider w-full"
-              />
-              <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
-                <span>{formatDuration(displayedTime)}</span>
-                <span>{formatDuration(effectiveDuration)}</span>
-              </div>
-            </div>
+            {/* Seek Slider with isolated time updates */}
+            <NowPlayingScrubber
+              initialTime={currentTime}
+              effectiveDuration={effectiveDuration}
+              subscribePlaybackTime={subscribePlaybackTime}
+              onSeek={onSeek}
+            />
 
             {/* Transport Controls */}
             <div className="flex items-center justify-between">

@@ -96,6 +96,7 @@ import {
   getMediaSessionArtworkUrl,
   resolveDeezerTrack,
   resolvePlayableAudio,
+  shouldDeleteOfflineTrack,
 } from "@/lib/offline";
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
 import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
@@ -170,7 +171,11 @@ export default function PulseApp() {
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -182,10 +187,12 @@ export default function PulseApp() {
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const playReqSeqRef = useRef<number>(0);
   const currentTrackRef = useRef<Track | null>(null);
-  const lastTimeUiUpdateRef = useRef<number>(0);
+  const currentTimeRef = useRef<number>(0);
+  const playbackTimeListenersRef = useRef<Set<(time: number) => void>>(new Set());
   const nowPlayingOpenRef = useRef<boolean>(false);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
+  const previousQueuesRef = useRef<Array<{ queue: Track[]; queueIndex: number }>>([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingTrack, setIsLoadingTrack] = useState(false);
   const [isOfflinePlayback, setIsOfflinePlayback] = useState(false);
@@ -418,9 +425,34 @@ export default function PulseApp() {
       .catch(() => {});
   }, [offlineRecords.length, totalOfflineBytes]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback(
+    (msg: string, action?: { label: string; onAction: () => void }) => {
+      setToast({
+        message: msg,
+        actionLabel: action?.label,
+        onAction: action?.onAction,
+      });
+    },
+    []
+  );
+
+  const emitPlaybackTime = useCallback((time: number) => {
+    currentTimeRef.current = time;
+    for (const listener of playbackTimeListenersRef.current) {
+      listener(time);
+    }
   }, []);
+
+  const subscribePlaybackTime = useCallback(
+    (listener: (time: number) => void) => {
+      playbackTimeListenersRef.current.add(listener);
+      listener(currentTimeRef.current);
+      return () => {
+        playbackTimeListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
 
   const reportPlayRejection = useCallback(
     (error: unknown, trackId?: string) => {
@@ -515,7 +547,7 @@ export default function PulseApp() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 2800);
+    const timer = setTimeout(() => setToast(null), toast.actionLabel ? 4200 : 2800);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -902,11 +934,30 @@ export default function PulseApp() {
     async (track: Track) => {
       playTapTimeRef.current = performance.now();
       unlockAudio();
+      const hadActiveQueue = queueRef.current.length > 1;
+      if (hadActiveQueue) {
+        previousQueuesRef.current = [
+          ...previousQueuesRef.current.slice(-2),
+          { queue: queueRef.current, queueIndex: queueIndexRef.current },
+        ];
+      }
       const initialQueue = [track];
       setQueue(initialQueue);
       setQueueIndex(0);
       setIsLoadingTrack(true);
       await loadAndPlayIndex(initialQueue, 0);
+      if (hadActiveQueue) {
+        showToast(`Playing "${track.title}"`, {
+          label: "Restore queue",
+          onAction: () => {
+            const prev = previousQueuesRef.current.pop();
+            if (!prev || prev.queue.length === 0) return;
+            setQueue(prev.queue);
+            setQueueIndex(prev.queueIndex);
+            void loadAndPlayIndex(prev.queue, prev.queueIndex);
+          },
+        });
+      }
 
       // Populate related tracks in the background only if online and not already downloaded
       if (
@@ -934,7 +985,7 @@ export default function PulseApp() {
         }
       }
     },
-    [loadAndPlayIndex, unlockAudio]
+    [loadAndPlayIndex, showToast, unlockAudio]
   );
 
   // Play an explicit list (Likes, Downloads, Playlist)
@@ -943,6 +994,12 @@ export default function PulseApp() {
       if (tracks.length === 0) return;
       playTapTimeRef.current = performance.now();
       unlockAudio();
+      if (queueRef.current.length > 1) {
+        previousQueuesRef.current = [
+          ...previousQueuesRef.current.slice(-2),
+          { queue: queueRef.current, queueIndex: queueIndexRef.current },
+        ];
+      }
       setQueue(tracks);
       setQueueIndex(startIndex);
       setIsLoadingTrack(true);
@@ -1102,6 +1159,7 @@ export default function PulseApp() {
     (time: number) => {
       if (ytEmbedTrack) {
         sendYtCommand("seekTo", [time, true]);
+        emitPlaybackTime(time);
         setCurrentTime(time);
         return;
       }
@@ -1109,13 +1167,15 @@ export default function PulseApp() {
       if (!audio) return;
       if (!audio.src) {
         restoredResumePosRef.current = time;
+        emitPlaybackTime(time);
         setCurrentTime(time);
         return;
       }
       audio.currentTime = time;
+      emitPlaybackTime(time);
       setCurrentTime(time);
     },
-    [sendYtCommand, ytEmbedTrack]
+    [emitPlaybackTime, sendYtCommand, ytEmbedTrack]
   );
 
   // Sync hidden YouTube IFrame player state & progress into Mini-Player
@@ -1134,7 +1194,7 @@ export default function PulseApp() {
         };
         if (msg.event === "infoDelivery" && msg.info) {
           if (typeof msg.info.currentTime === "number") {
-            setCurrentTime(msg.info.currentTime);
+            emitPlaybackTime(msg.info.currentTime);
           }
           if (
             typeof msg.info.duration === "number" &&
@@ -1152,7 +1212,7 @@ export default function PulseApp() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [ytEmbedTrack, handleNext]);
+  }, [emitPlaybackTime, ytEmbedTrack, handleNext]);
 
   // Audio element event listeners
   useEffect(() => {
@@ -1165,12 +1225,7 @@ export default function PulseApp() {
 
     const onTimeUpdate = () => {
       if (isSilentUnlock()) return;
-      const nowMs = performance.now();
-      const minInterval = nowPlayingOpenRef.current ? 180 : 500;
-      if (nowMs - lastTimeUiUpdateRef.current < minInterval) return;
-      lastTimeUiUpdateRef.current = nowMs;
-      const nowTime = audio.currentTime || 0;
-      setCurrentTime(nowTime);
+      emitPlaybackTime(audio.currentTime || 0);
     };
     const onLoadedMetadata = () => {
       if (isSilentUnlock()) return;
@@ -1375,7 +1430,7 @@ export default function PulseApp() {
       audio.removeEventListener("stalled", onStalled);
       audio.removeEventListener("error", onError);
     };
-  }, [handleNext, loadAndPlayIndex, reportPlayRejection, showToast]);
+  }, [emitPlaybackTime, handleNext, loadAndPlayIndex, reportPlayRejection, showToast]);
 
   // Restore last playback session paused on app open
   useEffect(() => {
@@ -1960,6 +2015,8 @@ export default function PulseApp() {
     safeSetAction("previoustrack", () => {
       handlePrev();
     });
+    safeSetAction("seekbackward", null);
+    safeSetAction("seekforward", null);
     safeSetAction("seekto", (details) => {
       if (typeof details.seekTime === "number") {
         handleSeek(details.seekTime);
@@ -1983,18 +2040,19 @@ export default function PulseApp() {
       return;
     }
     const effectiveDur = duration || currentTrack?.duration || 0;
-    if (effectiveDur > 0 && currentTime <= effectiveDur) {
+    const pos = Math.min(effectiveDur, Math.max(0, currentTimeRef.current));
+    if (effectiveDur > 0 && pos <= effectiveDur) {
       try {
         navigator.mediaSession.setPositionState({
           duration: effectiveDur,
-          playbackRate: 1,
-          position: currentTime,
+          playbackRate,
+          position: pos,
         });
       } catch {
         // Ignore browsers that reject transient position states
       }
     }
-  }, [currentTime, duration, currentTrack]);
+  }, [currentTime, duration, currentTrack, playbackRate, isPlaying]);
 
   // Library actions (optimistic UI with quiet rollback on failure)
   const handleToggleLike = useCallback(
@@ -2032,6 +2090,24 @@ export default function PulseApp() {
       }
     },
     [likedIdSet, showToast, user]
+  );
+
+  const handleSwipeLike = useCallback(
+    async (track: Track) => {
+      if (likedIdSet.has(track.id)) {
+        showToast(`"${track.title}" is already in Likes`, {
+          label: "Add to playlist",
+          onAction: () => setPickerTrack(track),
+        });
+        return;
+      }
+      await handleToggleLike(track);
+      showToast(`Saved "${track.title}" to Likes`, {
+        label: "Add to playlist",
+        onAction: () => setPickerTrack(track),
+      });
+    },
+    [handleToggleLike, likedIdSet, showToast]
   );
 
   const handleCreatePlaylist = useCallback(
@@ -2897,6 +2973,7 @@ export default function PulseApp() {
             onPlayNext={handlePlayNext}
             onAddToQueue={handleAddToQueue}
             onToggleLike={handleToggleLike}
+            onSwipeLike={handleSwipeLike}
             onDownload={handleDownloadTrack}
             onCancelDownload={handleCancelDownload}
             onAddToPlaylist={setPickerTrack}
@@ -3007,10 +3084,42 @@ export default function PulseApp() {
                   .delete();
               }
               if (wasOffline) {
-                await handleDeleteOffline(track).catch(() => {});
-                showToast("Removed from playlist & downloads");
+                const remainingPlaylistTrackIds = new Set<string>();
+                if (user?.uid) {
+                  const owned = await getAccountOwnedPlaylistsFromDexie(user.uid).catch(
+                    () => []
+                  );
+                  for (const pl of owned) {
+                    if (pl.id === selectedPlaylistId) continue;
+                    for (const pt of pl.tracks) remainingPlaylistTrackIds.add(pt.id);
+                  }
+                } else {
+                  for (const pt of allPlaylistTracks) {
+                    if (pt.playlistId !== selectedPlaylistId) {
+                      remainingPlaylistTrackIds.add(pt.id);
+                    }
+                  }
+                }
+                if (
+                  shouldDeleteOfflineTrack(track.id, {
+                    likedIds: likedIdSet,
+                    remainingPlaylistTrackIds,
+                  })
+                ) {
+                  await handleDeleteOffline(track).catch(() => {});
+                  showToast("Removed from playlist & downloads");
+                } else {
+                  showToast("Removed from playlist (kept offline for other saved lists)");
+                }
               } else {
-                void db.streamCache.delete(track.id).catch(() => {});
+                if (
+                  shouldDeleteOfflineTrack(track.id, {
+                    likedIds: likedIdSet,
+                    remainingPlaylistTrackIds: new Set(),
+                  })
+                ) {
+                  void db.streamCache.delete(track.id).catch(() => {});
+                }
                 showToast("Removed from playlist");
               }
             }}
@@ -3033,18 +3142,33 @@ export default function PulseApp() {
         )}
       </main>
 
-      {/* Toast Notification (non-blocking) */}
+      {/* Toast Notification (non-blocking unless interactive action) */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            key={toast}
+            key={toast.message}
             initial={{ opacity: 0, y: -10, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.96 }}
             transition={PULSE_SNAPPY_SPRING}
-            className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-medium text-white dark:text-zinc-900 shadow-lg"
+            className={`${
+              toast.actionLabel ? "pointer-events-auto" : "pointer-events-none"
+            } fixed left-1/2 top-16 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-medium text-white dark:text-zinc-900 shadow-lg`}
           >
-            {toast}
+            <span className="whitespace-nowrap">{toast.message}</span>
+            {toast.actionLabel && toast.onAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = toast.onAction;
+                  setToast(null);
+                  fn?.();
+                }}
+                className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 dark:text-cyan-700 hover:bg-white/25"
+              >
+                {toast.actionLabel}
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -3056,6 +3180,7 @@ export default function PulseApp() {
           isPlaying={isPlaying}
           isLoadingTrack={isLoadingTrack}
           currentTime={currentTime}
+          subscribePlaybackTime={subscribePlaybackTime}
           duration={duration}
           onOpenNowPlaying={() => {
             setNowPlayingInitialView("player");
@@ -3111,6 +3236,7 @@ export default function PulseApp() {
         isPlaying={isPlaying}
         isOfflinePlayback={isOfflinePlayback}
         currentTime={currentTime}
+        subscribePlaybackTime={subscribePlaybackTime}
         duration={duration}
         shuffle={shuffle}
         repeatMode={repeatMode}

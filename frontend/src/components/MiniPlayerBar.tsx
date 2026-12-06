@@ -2,16 +2,50 @@
 
 import { motion } from "framer-motion";
 import { ListMusic, Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
-import { useRef, useState, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { PULSE_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
+
+interface MiniPlayerProgressBarProps {
+  initialTime: number;
+  duration: number;
+  subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
+}
+
+function MiniPlayerProgressBar({
+  initialTime,
+  duration,
+  subscribePlaybackTime,
+}: MiniPlayerProgressBarProps) {
+  const [time, setTime] = useState(initialTime);
+  useEffect(() => {
+    if (!subscribePlaybackTime) return;
+    return subscribePlaybackTime(setTime);
+  }, [subscribePlaybackTime]);
+
+  const progressPct =
+    duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
+
+  return (
+    <div className="mt-1.5 h-0.5 w-full overflow-hidden rounded-full bg-zinc-200/70 dark:bg-zinc-800">
+      <div
+        className="h-full rounded-full transition-[width] duration-200"
+        style={{
+          width: `${progressPct}%`,
+          background: "var(--accent-gradient)",
+        }}
+      />
+    </div>
+  );
+}
 
 interface MiniPlayerBarProps {
   track: Track;
   isPlaying: boolean;
   isLoadingTrack: boolean;
   currentTime?: number;
+  subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
   duration?: number;
   onOpenNowPlaying: () => void;
   onOpenQueue?: () => void;
@@ -25,6 +59,7 @@ export function MiniPlayerBar({
   isPlaying,
   isLoadingTrack,
   currentTime = 0,
+  subscribePlaybackTime,
   duration = 0,
   onOpenNowPlaying,
   onOpenQueue,
@@ -33,50 +68,75 @@ export function MiniPlayerBar({
   onNext,
 }: MiniPlayerBarProps) {
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
-  const [swipeX, setSwipeX] = useState(0);
-  const [swipingX, setSwipingX] = useState(false);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    dx: number;
+    active: boolean;
+    rafId: number;
+  }>({ startX: 0, startY: 0, dx: 0, active: false, rafId: 0 });
   const artworkSrc = useOfflineArtworkUrl(track.id, track.image);
   const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
   const effectiveDuration = duration > 0 ? duration : track.duration || 0;
-  const progressPct =
-    effectiveDuration > 0
-      ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100))
-      : 0;
+
+  const scheduleTransform = (dx: number, immediate: boolean) => {
+    if (dragRef.current.rafId) {
+      cancelAnimationFrame(dragRef.current.rafId);
+    }
+    dragRef.current.rafId = requestAnimationFrame(() => {
+      const el = cardRef.current;
+      if (!el) return;
+      el.style.transition = immediate ? "none" : "transform 180ms ease-out";
+      el.style.transform =
+        dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "translate3d(0, 0, 0)";
+    });
+  };
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
-    setSwipingX(false);
+    dragRef.current.startX = t.clientX;
+    dragRef.current.startY = t.clientY;
+    dragRef.current.dx = 0;
+    dragRef.current.active = false;
   };
 
   const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (!touchStartRef.current || e.touches.length !== 1) return;
+    if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    const dx = t.clientX - touchStartRef.current.x;
-    const dy = t.clientY - touchStartRef.current.y;
-    if (!swipingX && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      setSwipingX(true);
+    const dx = t.clientX - dragRef.current.startX;
+    const dy = t.clientY - dragRef.current.startY;
+    if (!dragRef.current.active && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      dragRef.current.active = true;
     }
-    if (swipingX) {
-      setSwipeX(Math.max(-90, Math.min(90, dx)));
+    if (dragRef.current.active) {
+      const clamped = Math.max(-90, Math.min(90, dx));
+      dragRef.current.dx = clamped;
+      scheduleTransform(clamped, true);
     }
   };
 
   const handleTouchEnd = () => {
-    if (!touchStartRef.current) return;
-    touchStartRef.current = null;
-    if (swipingX) {
-      if (swipeX <= -45) {
+    const { active, dx } = dragRef.current;
+    dragRef.current.active = false;
+    dragRef.current.dx = 0;
+    if (active) {
+      scheduleTransform(0, false);
+      if (dx <= -45) {
         onNext();
-      } else if (swipeX >= 45) {
+      } else if (dx >= 45) {
         onPrev?.();
       }
-      setSwipingX(false);
-      setSwipeX(0);
     }
   };
+
+  useEffect(() => {
+    const d = dragRef.current;
+    return () => {
+      if (d.rafId) cancelAnimationFrame(d.rafId);
+    };
+  }, []);
 
   return (
     <motion.div
@@ -92,16 +152,14 @@ export function MiniPlayerBar({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
       transition={PULSE_SPRING}
       className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2"
     >
       <div
-        className="relative overflow-hidden rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-[var(--surface-elevated)] p-2 backdrop-blur-xl"
-        style={{
-          boxShadow: "var(--shadow-player)",
-          transform: swipeX !== 0 ? `translateX(${swipeX}px)` : undefined,
-          transition: swipingX ? "none" : "transform 180ms ease-out",
-        }}
+        ref={cardRef}
+        className="pulse-gpu-blur relative overflow-hidden rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-[var(--surface-elevated)] p-2 backdrop-blur-xl"
+        style={{ boxShadow: "var(--shadow-player)" }}
       >
         <div className="flex items-center gap-2.5 sm:gap-3">
           <button
@@ -175,16 +233,11 @@ export function MiniPlayerBar({
           </div>
         </div>
 
-        {/* Live playback progress bar */}
-        <div className="mt-1.5 h-0.5 w-full overflow-hidden rounded-full bg-zinc-200/70 dark:bg-zinc-800">
-          <div
-            className="h-full rounded-full transition-[width] duration-200"
-            style={{
-              width: `${progressPct}%`,
-              background: "var(--accent-gradient)",
-            }}
-          />
-        </div>
+        <MiniPlayerProgressBar
+          initialTime={currentTime}
+          duration={effectiveDuration}
+          subscribePlaybackTime={subscribePlaybackTime}
+        />
       </div>
     </motion.div>
   );

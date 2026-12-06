@@ -33,7 +33,9 @@ export function VirtualizedTrackList<T>({
         {items.map((item, idx) => (
           <div
             key={getKey(item, idx)}
-            className="relative focus-within:z-30 [&:has([data-menu-open='true'])]:z-40"
+            className={`relative focus-within:z-30 [&:has([data-menu-open='true'])]:z-40 ${
+              idx >= 10 ? "pulse-row-offscreen" : ""
+            }`}
           >
             {renderItem(item, idx)}
           </div>
@@ -58,7 +60,9 @@ export function VirtualizedTrackList<T>({
             key={getKey(item, virtualRow.index)}
             data-index={virtualRow.index}
             ref={virtualizer.measureElement}
-            className="focus-within:z-30 [&:has([data-menu-open='true'])]:z-40"
+            className={`focus-within:z-30 [&:has([data-menu-open='true'])]:z-40 ${
+              virtualRow.index >= 10 ? "pulse-row-offscreen" : ""
+            }`}
             style={{
               position: "absolute",
               top: 0,

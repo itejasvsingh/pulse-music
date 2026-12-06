@@ -23,6 +23,7 @@ interface CollectionViewProps {
   onPlayNext: (track: Track) => void;
   onAddToQueue: (track: Track) => void;
   onToggleLike: (track: Track) => void;
+  onSwipeLike?: (track: Track) => void;
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
@@ -44,6 +45,7 @@ export function CollectionView({
   onPlayNext,
   onAddToQueue,
   onToggleLike,
+  onSwipeLike,
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
@@ -200,6 +202,8 @@ export function CollectionView({
                   onPlayNext={onPlayNext}
                   onAddToQueue={onAddToQueue}
                   onToggleLike={onToggleLike}
+                  enableSwipeLike={true}
+                  onSwipeLike={onSwipeLike}
                   onDownload={onDownload}
                   onCancelDownload={onCancelDownload}
                   onAddToPlaylist={onAddToPlaylist}

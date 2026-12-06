@@ -853,3 +853,5 @@ export async function downloadTrackForOffline(
   }
   return { usedSaavnFallback: false };
 }
+
+export { shouldDeleteOfflineTrack } from "./offline-refcount";
