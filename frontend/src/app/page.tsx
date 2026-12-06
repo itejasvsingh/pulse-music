@@ -2379,7 +2379,7 @@ export default function PulseApp() {
       if (ok) {
         await db.syncMeta
           .put({
-            key: `saavn_auto_migration_v7:${user.uid}`,
+            key: `saavn_auto_migration_v8:${user.uid}`,
             value: "1",
             updatedAt: Date.now(),
           })
@@ -2411,7 +2411,7 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v7:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v8:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)

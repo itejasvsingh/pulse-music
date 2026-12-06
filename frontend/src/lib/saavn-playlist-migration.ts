@@ -152,16 +152,36 @@ function getTitleOnlyFallbackQuery(
   return titleOnly.length >= 3 ? titleOnly : null;
 }
 
-function hasCleanArtistMatch(candidateArtist: string, targetArtist: string): boolean {
-  const normalizedCandidate = normalizeTrackText(candidateArtist);
-  const normalizedTarget = normalizeTrackText(getPrimaryArtist(targetArtist));
-  if (GENERIC_ARTISTS.has(normalizedTarget)) return false;
-  const candidateTokens = normalizedCandidate.split(" ").filter(Boolean);
-  const targetTokens = normalizedTarget.split(" ").filter(Boolean);
+function splitArtistList(artist: string): string[] {
+  return artist
+    .replace(/\.{2,}$/g, "")
+    .split(/\s*(?:,|;|&|\/|\b(?:feat\.?|ft\.?|featuring|and)\b)\s*/i)
+    .map(normalizeTrackText)
+    .filter((entry) => Boolean(entry) && !GENERIC_ARTISTS.has(entry));
+}
 
-  if (candidateTokens.length === 0 || targetTokens.length === 0) return false;
-  const candidateSet = new Set(candidateTokens);
-  return targetTokens.every((token) => candidateSet.has(token));
+function hasCleanArtistMatch(candidateArtist: string, targetArtist: string): boolean {
+  const targetArtists = splitArtistList(targetArtist);
+  const candidateArtists = splitArtistList(candidateArtist);
+  if (targetArtists.length === 0 || candidateArtists.length === 0) return false;
+
+  const allCandidateTokens = new Set(
+    candidateArtists.flatMap((a) => a.split(" ").filter(Boolean))
+  );
+  const allTargetTokens = new Set(
+    targetArtists.flatMap((a) => a.split(" ").filter(Boolean))
+  );
+
+  return (
+    targetArtists.some((tArtist) => {
+      const tokens = tArtist.split(" ").filter(Boolean);
+      return tokens.length > 0 && tokens.every((tok) => allCandidateTokens.has(tok));
+    }) ||
+    candidateArtists.some((cArtist) => {
+      const tokens = cArtist.split(" ").filter(Boolean);
+      return tokens.length > 0 && tokens.every((tok) => allTargetTokens.has(tok));
+    })
+  );
 }
 
 function getHttpStatus(error: unknown): number | undefined {

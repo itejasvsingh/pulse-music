@@ -505,3 +505,33 @@ test("Pass 4 strips YouTube pipe/feat noise and accepts top close-title Saavn fa
   assert.equal(migrated.tracks[0].id, "saavn-kesariya");
   assert.equal(migrated.tracks[0].source, "saavn");
 });
+
+test("multi-artist comma-separated strings match when any individual artist overlaps", () => {
+  const pritamTrack = track(
+    "yt-pritam",
+    "youtube",
+    "Tera Hone Laga Hoon",
+    "Pritam, Atif Aslam",
+    296
+  );
+  const atifOnly = track(
+    "saavn-atif",
+    "saavn",
+    "Tera Hone Laga Hoon",
+    "Atif Aslam, Alisha Chinai",
+    296
+  );
+  const wrongArtist = track(
+    "saavn-other",
+    "saavn",
+    "Tera Hone Laga Hoon",
+    "Unknown Cover Band",
+    296
+  );
+
+  assert.equal(findConfidentSaavnMatch(pritamTrack, [wrongArtist]), null);
+  assert.equal(
+    findConfidentSaavnMatch(pritamTrack, [wrongArtist, atifOnly])?.id,
+    "saavn-atif"
+  );
+});
