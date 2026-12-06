@@ -58,9 +58,9 @@ html.dark input[type="range"].pulse-slider::-webkit-slider-runnable-track {
 input[type="range"].pulse-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  margin-top: -5px;
-  height: 14px;
-  width: 14px;
+  margin-top: -7px;
+  height: 18px;
+  width: 18px;
   border-radius: 9999px;
   background: var(--accent-gradient);
   box-shadow: 0 2px 8px rgba(6, 182, 212, 0.35);
