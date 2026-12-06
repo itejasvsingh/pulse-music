@@ -4,6 +4,7 @@ import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
   findConfidentSaavnMatch,
+  findLooserSaavnMatch,
   getTargetSaavnPlaylistLabel,
   migratePlaylistsToSaavn,
   SAAVN_PLAYLIST_TARGET_LABELS,
@@ -382,4 +383,36 @@ test("failed Saavn lookups are reported and leave the original track intact", as
   assert.deepEqual(failures, ["unavailable song unavailable artist"]);
   assert.equal(result.tracks[0], original);
   assert.equal(result.replacements.length, 0);
+});
+
+test("findLooserSaavnMatch matches title containment and +-10s duration while rejecting different artists", () => {
+  const original = track("yt-loose", "youtube", "Husn", "Anuv Jain", 218);
+  const wrongArtist = track(
+    "saavn-wrong",
+    "saavn",
+    "Husn (Slowed & Reverb)",
+    "Other Singer",
+    224
+  );
+  const rightArtistLoose = track(
+    "saavn-right",
+    "saavn",
+    "Husn (Slowed & Reverb)",
+    "Anuv Jain",
+    226
+  );
+  const tooFarDuration = track(
+    "saavn-far",
+    "saavn",
+    "Husn (Slowed & Reverb)",
+    "Anuv Jain",
+    240
+  );
+
+  assert.equal(findConfidentSaavnMatch(original, [wrongArtist, rightArtistLoose]), null);
+  assert.equal(findLooserSaavnMatch(original, [wrongArtist, tooFarDuration]), null);
+  assert.equal(
+    findLooserSaavnMatch(original, [wrongArtist, tooFarDuration, rightArtistLoose])?.id,
+    "saavn-right"
+  );
 });

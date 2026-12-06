@@ -234,6 +234,49 @@ export function findConfidentSaavnMatch(
   });
 }
 
+export function findLooserSaavnMatch(
+  original: Pick<Track, "title" | "artist" | "duration">,
+  candidates: Track[]
+): Track | null {
+  const targetVariants = getTitleVariants(original.title).filter(
+    (v) => v.length >= 3
+  );
+  if (targetVariants.length === 0) return null;
+
+  const matches = candidates.filter((candidate) => {
+    if (candidate.source !== "saavn" || !candidate.id) return false;
+    const candidateTitle = normalizeTrackText(candidate.title);
+    if (candidateTitle.length < 3) return false;
+
+    const titleContains = targetVariants.some(
+      (target) =>
+        candidateTitle.includes(target) || target.includes(candidateTitle)
+    );
+    if (!titleContains) return false;
+
+    if (!hasCleanArtistMatch(candidate.artist, original.artist)) {
+      return false;
+    }
+
+    if (original.duration > 0 && candidate.duration > 0) {
+      if (Math.abs(candidate.duration - original.duration) > 10) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (matches.length === 0) return null;
+  return matches.reduce((best, candidate) => {
+    if (original.duration <= 0) return best;
+    if (best.duration <= 0) return candidate;
+    return Math.abs(candidate.duration - original.duration) <
+      Math.abs(best.duration - original.duration)
+      ? candidate
+      : best;
+  });
+}
+
 export function applySaavnReplacementsToLatestPlaylist<
   T extends MigratablePlaylistTrack,
 >(
@@ -305,7 +348,11 @@ export async function migratePlaylistsToSaavn<
     options.onProgress?.({ searched: index + 1, total: uniqueQueries.length });
   }
 
-  return playlists.map((playlist) => {
+  let strictMatchCount = 0;
+  let looseMatchCount = 0;
+  let unmatchedCount = 0;
+
+  const migratedPlaylists = playlists.map((playlist) => {
     const claimedIds = new Set(
       playlist.tracks
         .filter((track) => track.source === "saavn")
@@ -317,11 +364,25 @@ export async function migratePlaylistsToSaavn<
       const candidates = getSaavnSearchQueries(original).flatMap(
         (query) => candidatesByQuery.get(query) ?? []
       );
-      const match = findConfidentSaavnMatch(
-        original,
-        candidates
-      );
-      if (!match || claimedIds.has(match.id)) return original;
+      const strictMatch = findConfidentSaavnMatch(original, candidates);
+      const looseMatch =
+        !strictMatch || claimedIds.has(strictMatch.id)
+          ? findLooserSaavnMatch(original, candidates)
+          : null;
+      const match =
+        strictMatch && !claimedIds.has(strictMatch.id)
+          ? strictMatch
+          : looseMatch;
+      if (!match || claimedIds.has(match.id)) {
+        unmatchedCount += 1;
+        return original;
+      }
+
+      if (match === strictMatch) {
+        strictMatchCount += 1;
+      } else {
+        looseMatchCount += 1;
+      }
 
       claimedIds.add(match.id);
       const replacement = {
@@ -335,6 +396,16 @@ export async function migratePlaylistsToSaavn<
       return replacement;
     });
 
-    return { ...playlist, tracks, replacements };
+    return {
+      ...playlist,
+      tracks,
+      replacements,
+    };
   });
+
+  console.info(
+    `[Saavn Migration] Pass 1 (strict): ${strictMatchCount} matched, Pass 2 (looser): ${looseMatchCount} matched, Unmatched: ${unmatchedCount}`
+  );
+
+  return migratedPlaylists;
 }

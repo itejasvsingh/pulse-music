@@ -80,6 +80,8 @@ import {
 } from "@/lib/firebase";
 import { isExactTrackMatch } from "@/lib/matcher";
 import {
+  findConfidentSaavnMatch,
+  findLooserSaavnMatch,
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
   migratePlaylistsToSaavn,
@@ -93,7 +95,14 @@ import {
   resolvePlayableAudio,
 } from "@/lib/offline";
 import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
-import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
+import { normalizeTrackText } from "@/lib/matcher";
+import {
+  parseExportifyCsv,
+  SPOTIFY_LIKED_PLAYLIST_KEY,
+  SPOTIFY_LIKED_PLAYLIST_TITLE,
+  SPOTIFY_LIKED_SEED_SYNC_KEY,
+} from "@/lib/spotify-liked-seed";
+import { PRE_RESOLVED_SPOTIFY_LIKED_TRACKS } from "@/lib/spotify-liked-seed-tracks";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -159,6 +168,7 @@ export default function PulseApp() {
     uid: string;
     allowed: boolean;
   } | null>(null);
+  const [isImportingLikedCsv, setIsImportingLikedCsv] = useState(false);
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
@@ -1370,22 +1380,10 @@ export default function PulseApp() {
       if (!already) missingIds.push(id);
     }
 
-    const likedMatches = combinedPlaylists.filter(
-      (pl) =>
-        pl.id === "spotify_liked_12052026" ||
-        pl.id === "playlist_spotify_liked_12052026" ||
-        pl.name.trim().toLowerCase() === "spotify liked songs"
-    );
-    const maxLikedCount = likedMatches.reduce(
-      (max, pl) => Math.max(max, pl.tracks.length),
-      0
-    );
-    const likedNeedsExpansion = maxLikedCount <= 58;
     const likedMetaKey = `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${activeUid}`;
-    const likedAlready =
-      hasAnyPlaylist && !likedNeedsExpansion
-        ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
-        : undefined;
+    const likedAlready = hasAnyPlaylist
+      ? await db.syncMeta.get(likedMetaKey).catch(() => undefined)
+      : undefined;
 
     if (missingIds.length === 0 && likedAlready) return;
 
@@ -2320,24 +2318,12 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v2:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v3:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)
       .then(async (already) => {
-        if (already && activeTab !== "playlists") return;
-        if (already && activeTab === "playlists") {
-          const dexiePlaylists = await getAccountOwnedPlaylistsFromDexie(
-            activeUid
-          ).catch(() => []);
-          const hasUnexpandedLiked = dexiePlaylists.some(
-            (pl) =>
-              (pl.id === "spotify_liked_12052026" ||
-                pl.name.trim().toLowerCase() === "spotify liked songs") &&
-              pl.tracks.length <= 58
-          );
-          if (!hasUnexpandedLiked && dexiePlaylists.length >= 3) return;
-        }
+        if (already) return;
         if (cancelled) return;
         await ensurePrimarySeedPlaylists(activeUid);
         if (cancelled) return;
@@ -2360,6 +2346,141 @@ export default function PulseApp() {
     handleMigrateSaavnPlaylists,
     user,
   ]);
+
+  const handleImportLikedCsv = useCallback(
+    async (file: File) => {
+      if (!user?.uid || !canMigrateSaavnPlaylists || isImportingLikedCsv) {
+        return;
+      }
+      setIsImportingLikedCsv(true);
+      try {
+        const csvText = await file.text();
+        const rows = parseExportifyCsv(csvText);
+        if (rows.length === 0) {
+          showToast("No tracks found in CSV file");
+          return;
+        }
+
+        const removedMeta = await db.syncMeta
+          .get(`removed_seed_tracks:${user.uid}`)
+          .catch(() => undefined);
+        let excludedTrackIds = new Set<string>();
+        if (removedMeta?.value) {
+          try {
+            const arr = JSON.parse(removedMeta.value) as unknown;
+            if (Array.isArray(arr)) {
+              excludedTrackIds = new Set(
+                arr.filter((v): v is string => typeof v === "string")
+              );
+            }
+          } catch {
+            // Ignore malformed syncMeta
+          }
+        }
+
+        const snapshotByKey = new Map<string, Track>();
+        for (const t of PRE_RESOLVED_SPOTIFY_LIKED_TRACKS) {
+          const key = `${normalizeTrackText(t.title)}::${normalizeTrackText(t.artist)}`;
+          if (key !== "::" && !snapshotByKey.has(key)) {
+            snapshotByKey.set(key, t);
+          }
+        }
+
+        const finalTracks: Track[] = [];
+        const seenIds = new Set<string>();
+        let saavnCount = 0;
+        let youtubeCount = 0;
+
+        for (let i = 0; i < rows.length; i += 4) {
+          const batch = rows.slice(i, i + 4);
+          const resolvedBatch = await Promise.all(
+            batch.map(async (row): Promise<Track | null> => {
+              const query = `${normalizeTrackText(row.title)} ${normalizeTrackText(row.artist)}`.trim();
+              if (query) {
+                try {
+                  const res = await fetch(
+                    `/api/music/search?q=${encodeURIComponent(query)}&source=saavn`
+                  );
+                  if (res.ok) {
+                    const data = (await res.json()) as { tracks?: Track[] };
+                    const candidates = data.tracks ?? [];
+                    const match =
+                      findConfidentSaavnMatch(row, candidates) ??
+                      findLooserSaavnMatch(row, candidates);
+                    if (match) return match;
+                  }
+                } catch {
+                  // Fall back to pre-resolved YouTube snapshot
+                }
+              }
+              const key = `${normalizeTrackText(row.title)}::${normalizeTrackText(row.artist)}`;
+              return snapshotByKey.get(key) ?? null;
+            })
+          );
+          for (const track of resolvedBatch) {
+            if (!track || excludedTrackIds.has(track.id) || seenIds.has(track.id)) {
+              continue;
+            }
+            seenIds.add(track.id);
+            finalTracks.push(track);
+            if (track.source === "saavn") saavnCount += 1;
+            else youtubeCount += 1;
+          }
+        }
+
+        if (finalTracks.length === 0) {
+          showToast("No matching tracks resolved from CSV");
+          return;
+        }
+
+        const now = Date.now();
+        await putAccountOwnedCloudPlaylistInDexie(
+          user.uid,
+          {
+            id: SPOTIFY_LIKED_PLAYLIST_KEY,
+            name: SPOTIFY_LIKED_PLAYLIST_TITLE,
+            createdAt: now,
+          },
+          finalTracks.map((track, order) => ({
+            ...track,
+            addedAt: now + order,
+            order,
+          }))
+        );
+
+        await replaceCloudPlaylistContents(user.uid, {
+          id: SPOTIFY_LIKED_PLAYLIST_KEY,
+          name: SPOTIFY_LIKED_PLAYLIST_TITLE,
+          createdAt: now,
+          tracks: finalTracks.map((track, order) => ({
+            ...track,
+            addedAt: now + order,
+            order,
+          })),
+        }).catch((err) => {
+          console.error(
+            "[Pulse Firebase] Failed to save imported Liked Songs CSV to Firestore:",
+            err
+          );
+        });
+
+        await db.syncMeta
+          .put({
+            key: `${SPOTIFY_LIKED_SEED_SYNC_KEY}:${user.uid}`,
+            value: "1",
+            updatedAt: now,
+          })
+          .catch(() => {});
+
+        showToast(
+          `Imported ${finalTracks.length} tracks (${saavnCount} Saavn, ${youtubeCount} YouTube)`
+        );
+      } finally {
+        setIsImportingLikedCsv(false);
+      }
+    },
+    [canMigrateSaavnPlaylists, isImportingLikedCsv, showToast, user]
+  );
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
@@ -2573,6 +2694,9 @@ export default function PulseApp() {
             activePlaylists={activePlaylists}
             allPlaylistTracks={allPlaylistTracks}
             isSignedIn={Boolean(user)}
+            canImportLikedCsv={canMigrateSaavnPlaylists}
+            isImportingLikedCsv={isImportingLikedCsv}
+            onImportLikedCsv={(file) => void handleImportLikedCsv(file)}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}

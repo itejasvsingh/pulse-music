@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   deduplicateTracksByTitleArtist,
   normalizeLikedTrackQueries,
+  parseExportifyCsv,
   resolveTrackQueriesToYouTube,
   SPOTIFY_LIKED_PLAYLIST_KEY,
 } from "./spotify-liked-seed.ts";
@@ -106,4 +107,25 @@ test("deduplicateTracksByTitleArtist removes duplicate normalized title+artist a
   const deduped = deduplicateTracksByTitleArtist(tracks);
   assert.equal(deduped.length, 1);
   assert.equal(deduped[0].id, "yt1");
+});
+
+test("parseExportifyCsv parses Exportify headers, quoted commas, and duration ms", () => {
+  const csv = [
+    'Track Name,Artist Name(s),Duration (ms)',
+    '"Cradles, Pt. 2",Sub Urban,209000',
+    'Play Date,"Melanie Martinez; Another Artist",179000',
+    '"Cradles, Pt. 2",Sub Urban,209000',
+  ].join("\n");
+  const rows = parseExportifyCsv(csv);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], {
+    title: "Cradles, Pt. 2",
+    artist: "Sub Urban",
+    duration: 209,
+  });
+  assert.deepEqual(rows[1], {
+    title: "Play Date",
+    artist: "Melanie Martinez, Another Artist",
+    duration: 179,
+  });
 });

@@ -2,7 +2,7 @@ import { normalizeTrackText } from "./matcher.ts";
 import type { Track } from "./types.ts";
 
 export const SPOTIFY_LIKED_PLAYLIST_KEY = "spotify_liked_12052026";
-export const SPOTIFY_LIKED_SEED_SYNC_KEY = "spotify_liked_12052026_v5";
+export const SPOTIFY_LIKED_SEED_SYNC_KEY = "spotify_liked_12052026_v6";
 export const SPOTIFY_LIKED_PLAYLIST_TITLE = "Spotify Liked Songs";
 
 const UI_CHROME_STRINGS = new Set([
@@ -154,6 +154,112 @@ export function normalizeLikedTrackQueries(
     seen.add(key);
     out.push(cleaned);
   }
+  return out;
+}
+
+export interface ExportifyTrackRow {
+  title: string;
+  artist: string;
+  duration: number;
+}
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      if (row.some((cell) => cell.trim().length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    if (row.some((cell) => cell.trim().length > 0)) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function parseDurationSeconds(raw: string, isMs: boolean): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  if (trimmed.includes(":")) {
+    const parts = trimmed.split(":").map(Number);
+    if (parts.length === 2 && parts.every((n) => Number.isFinite(n))) {
+      return Math.max(0, Math.round(parts[0] * 60 + parts[1]));
+    }
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return isMs ? Math.round(num / 1000) : Math.round(num);
+}
+
+export function parseExportifyCsv(csvText: string): ExportifyTrackRow[] {
+  const rows = parseCsvRows(csvText.replace(/^\uFEFF/, ""));
+  if (rows.length < 2) return [];
+
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const titleIdx = headers.findIndex((h) =>
+    ["track name", "title", "song", "name"].includes(h)
+  );
+  const artistIdx = headers.findIndex((h) =>
+    ["artist name(s)", "artist names", "artist", "artists"].includes(h)
+  );
+  const durationMsIdx = headers.findIndex((h) => h === "duration (ms)");
+  const durationIdx =
+    durationMsIdx >= 0
+      ? durationMsIdx
+      : headers.findIndex((h) => h === "duration");
+
+  if (titleIdx < 0) return [];
+
+  const seen = new Set<string>();
+  const out: ExportifyTrackRow[] = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const cols = rows[i];
+    const title = (cols[titleIdx] ?? "").trim();
+    if (!title) continue;
+    const rawArtist = artistIdx >= 0 ? (cols[artistIdx] ?? "").trim() : "";
+    const artist = rawArtist.replace(/\s*;\s*/g, ", ") || "Unknown Artist";
+    const duration =
+      durationIdx >= 0
+        ? parseDurationSeconds(cols[durationIdx] ?? "", durationMsIdx >= 0)
+        : 0;
+    const dedupKey = `${normalizeTrackText(title)}::${normalizeTrackText(artist)}`;
+    if (dedupKey !== "::" && seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push({ title, artist, duration });
+  }
+
   return out;
 }
 
