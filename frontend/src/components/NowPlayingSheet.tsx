@@ -262,21 +262,15 @@ function NowPlayingScrubber({
   };
 
   useEffect(() => {
-    const onWinPointerMove = (e: PointerEvent) => {
-      if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
-      moveScrubTo(e.clientX, e.clientY);
-    };
-    const onWinPointerUp = (e: PointerEvent) => {
-      if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
-      finishScrub();
-    };
-    const onWinMouseMove = (e: MouseEvent) => {
-      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
-      moveScrubTo(e.clientX, e.clientY);
-    };
-    const onWinMouseUp = () => {
-      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
-      finishScrub();
+    const el = trackRef.current;
+    if (!el) return;
+
+    const onNativeTouchStart = (e: globalThis.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.touches[0];
+      startScrubAt(t.clientX, t.clientY, null);
     };
     const onWinTouchMove = (e: globalThis.TouchEvent) => {
       if (!dragRef.current.active || e.touches.length !== 1) return;
@@ -288,24 +282,28 @@ function NowPlayingScrubber({
       if (!dragRef.current.active) return;
       finishScrub();
     };
+    const onWinMouseMove = (e: MouseEvent) => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
+      moveScrubTo(e.clientX, e.clientY);
+    };
+    const onWinMouseUp = () => {
+      if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
+      finishScrub();
+    };
 
-    window.addEventListener("pointermove", onWinPointerMove);
-    window.addEventListener("pointerup", onWinPointerUp);
-    window.addEventListener("pointercancel", onWinPointerUp);
-    window.addEventListener("mousemove", onWinMouseMove);
-    window.addEventListener("mouseup", onWinMouseUp);
+    el.addEventListener("touchstart", onNativeTouchStart, { passive: false });
     window.addEventListener("touchmove", onWinTouchMove, { passive: false });
     window.addEventListener("touchend", onWinTouchEnd);
     window.addEventListener("touchcancel", onWinTouchEnd);
+    window.addEventListener("mousemove", onWinMouseMove);
+    window.addEventListener("mouseup", onWinMouseUp);
     return () => {
-      window.removeEventListener("pointermove", onWinPointerMove);
-      window.removeEventListener("pointerup", onWinPointerUp);
-      window.removeEventListener("pointercancel", onWinPointerUp);
-      window.removeEventListener("mousemove", onWinMouseMove);
-      window.removeEventListener("mouseup", onWinMouseUp);
+      el.removeEventListener("touchstart", onNativeTouchStart);
       window.removeEventListener("touchmove", onWinTouchMove);
       window.removeEventListener("touchend", onWinTouchEnd);
       window.removeEventListener("touchcancel", onWinTouchEnd);
+      window.removeEventListener("mousemove", onWinMouseMove);
+      window.removeEventListener("mouseup", onWinMouseUp);
     };
   });
 
@@ -343,62 +341,10 @@ function NowPlayingScrubber({
             onSeek(Math.max(0, time - step));
           }
         }}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          if (dragRef.current.active) return;
-          try {
-            trackRef.current?.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignore capture errors
-          }
-          startScrubAt(e.clientX, e.clientY, e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (!dragRef.current.active) return;
-          e.stopPropagation();
-          moveScrubTo(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (!dragRef.current.active) return;
-          e.stopPropagation();
-          finishScrub();
-        }}
-        onPointerCancel={(e) => {
-          if (!dragRef.current.active) return;
-          e.stopPropagation();
-          finishScrub();
-        }}
         onMouseDown={(e) => {
           e.stopPropagation();
           if (dragRef.current.active) return;
           startScrubAt(e.clientX, e.clientY, null);
-        }}
-        onMouseMove={(e) => {
-          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
-          e.stopPropagation();
-          moveScrubTo(e.clientX, e.clientY);
-        }}
-        onMouseUp={(e) => {
-          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
-          e.stopPropagation();
-          finishScrub();
-        }}
-        onTouchStart={(e) => {
-          e.stopPropagation();
-          if (dragRef.current.active || e.touches.length !== 1) return;
-          const t = e.touches[0];
-          startScrubAt(t.clientX, t.clientY, null);
-        }}
-        onTouchMove={(e) => {
-          if (!dragRef.current.active || dragRef.current.pointerId !== null || e.touches.length !== 1) return;
-          e.stopPropagation();
-          const t = e.touches[0];
-          moveScrubTo(t.clientX, t.clientY);
-        }}
-        onTouchEnd={(e) => {
-          if (!dragRef.current.active || dragRef.current.pointerId !== null) return;
-          e.stopPropagation();
-          finishScrub();
         }}
         className="relative flex h-10 w-full cursor-pointer items-center touch-none"
       >
