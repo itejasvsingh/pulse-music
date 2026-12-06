@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
+  deduplicatePlaylistTracksPreferringSaavn,
   findConfidentSaavnMatch,
   findExactTitleArtistSaavnMatch,
   findLooserSaavnMatch,
@@ -533,5 +534,27 @@ test("multi-artist comma-separated strings match when any individual artist over
   assert.equal(
     findConfidentSaavnMatch(pritamTrack, [wrongArtist, atifOnly])?.id,
     "saavn-atif"
+  );
+});
+
+test("deduplicatePlaylistTracksPreferringSaavn removes duplicate title+artist and keeps Saavn version", () => {
+  const ytDup1 = track("yt-ajab-1", "youtube", "Ajab Si", "KK, Vishal-Shekhar", 241);
+  const saavn = track("saavn-ajab", "saavn", "Ajab Si", "KK", 241);
+  const ytDup2 = track("yt-ajab-2", "youtube", "Ajab Si (Video)", "KK", 245);
+  const other = track("saavn-other", "saavn", "Kasoor", "Prateek Kuhad", 197);
+
+  const deduped = deduplicatePlaylistTracksPreferringSaavn<MigratablePlaylistTrack>([
+    ytDup1,
+    saavn,
+    ytDup2,
+    other,
+  ]);
+  assert.deepEqual(
+    deduped.map((t) => t.id),
+    ["saavn-ajab", "saavn-other"]
+  );
+  assert.deepEqual(
+    deduped.map((t) => t.order),
+    [0, 1]
   );
 });

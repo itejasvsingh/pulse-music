@@ -83,6 +83,7 @@ import { isExactTrackMatch } from "@/lib/matcher";
 import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
+  deduplicatePlaylistTracksPreferringSaavn,
   migratePlaylistsToSaavn,
   selectTargetSaavnPlaylists,
 } from "@/lib/saavn-playlist-migration";
@@ -206,6 +207,7 @@ export default function PulseApp() {
   const activeFallbackUrlRef = useRef<string | null>(null);
   const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
   const saavnMigrationRunningRef = useRef(false);
+  const checkedTheOneInSessionRef = useRef(false);
   const selectedPlaylistIdRef = useRef<string | number | null>(null);
   useEffect(() => {
     selectedPlaylistIdRef.current = selectedPlaylistId;
@@ -1398,19 +1400,31 @@ export default function PulseApp() {
     const hasAnyPlaylist = combinedPlaylists.length > 0;
 
     const missingIds: string[] = [];
-    for (const id of defaultIds) {
-      const metaKey = `spotify_${id}:${activeUid}`;
-      const existsInCloud = existingCloud.some(
-        (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
-      );
-      const existsInLocal = dexiePlaylists.some(
-        (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
-      );
-      const already =
-        hasAnyPlaylist && existsInCloud && existsInLocal
-          ? await db.syncMeta.get(metaKey).catch(() => undefined)
-          : undefined;
-      if (!already) missingIds.push(id);
+    const nonEmptyCount = existingCloud.filter((pl) => pl.tracks.length > 0).length;
+    const hasTheOne = combinedPlaylists.some(
+      (pl) => pl.name.trim().toLowerCase() === "the one" && pl.tracks.length > 0
+    );
+    const hasGym = combinedPlaylists.some(
+      (pl) =>
+        ["gym", "gym mix", "gym playlist"].includes(
+          pl.name.trim().toLowerCase()
+        ) && pl.tracks.length > 0
+    );
+    if (nonEmptyCount < 3 && !(hasTheOne && hasGym)) {
+      for (const id of defaultIds) {
+        const metaKey = `spotify_${id}:${activeUid}`;
+        const existsInCloud = existingCloud.some(
+          (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
+        );
+        const existsInLocal = dexiePlaylists.some(
+          (pl) => pl.id === `spotify_${id}` || pl.id === `playlist_spotify_${id}`
+        );
+        const already =
+          hasAnyPlaylist && existsInCloud && existsInLocal
+            ? await db.syncMeta.get(metaKey).catch(() => undefined)
+            : undefined;
+        if (!already) missingIds.push(id);
+      }
     }
 
     const likedCloud = existingCloud.find(
@@ -2343,21 +2357,32 @@ export default function PulseApp() {
 
       let allCloudSynced = seedOk;
       for (const targetPl of targetPlaylists) {
-        const unattemptedTracks = targetPl.tracks.filter(
-          (t) =>
-            t.source !== "saavn" && (forceRecheck || !attemptedIds.has(t.id))
+        const isTheOne = targetPl.name.trim().toLowerCase() === "the one";
+        if (isTheOne) checkedTheOneInSessionRef.current = true;
+        const dedupedInputTracks = deduplicatePlaylistTracksPreferringSaavn(
+          targetPl.tracks
         );
-        if (unattemptedTracks.length === 0) {
+        const unattemptedTracks = dedupedInputTracks.filter(
+          (t) =>
+            t.source !== "saavn" &&
+            (isTheOne || forceRecheck || !attemptedIds.has(t.id))
+        );
+        const hadDuplicates =
+          dedupedInputTracks.length !== targetPl.tracks.length;
+        if (unattemptedTracks.length === 0 && !hadDuplicates) {
           console.log(
-            `[Pulse Saavn] "${targetPl.name}" has 0 unattempted non-Saavn tracks (${targetPl.tracks.length} total)`
+            `[Pulse Saavn] "${targetPl.name}" has 0 unattempted non-Saavn tracks (${dedupedInputTracks.length} total)`
           );
           continue;
         }
 
-        const [migratedPlaylist] = await migratePlaylistsToSaavn(
-          [{ ...targetPl, tracks: unattemptedTracks }],
-          searchSaavnViaApi
-        );
+        const [migratedPlaylist] =
+          unattemptedTracks.length > 0
+            ? await migratePlaylistsToSaavn(
+                [{ ...targetPl, tracks: unattemptedTracks }],
+                searchSaavnViaApi
+              )
+            : [undefined];
         const latestCloudPlaylists = selectTargetSaavnPlaylists(
           await getCloudPlaylistSnapshot(migrationUser.uid).catch(() => [])
         );
@@ -2365,9 +2390,13 @@ export default function PulseApp() {
           (p) => p.id === targetPl.id
         );
         const latestBase = latestMatch ?? targetPl;
-        const playlist = migratedPlaylist
+        const replaced = migratedPlaylist
           ? applySaavnReplacementsToLatestPlaylist(latestBase, migratedPlaylist)
           : { ...latestBase, replacements: [] };
+        const finalTracks = deduplicatePlaylistTracksPreferringSaavn(
+          replaced.tracks
+        );
+        const playlist = { ...replaced, tracks: finalTracks };
 
         const tracks = playlist.tracks.map((track, order) => ({
           id: track.id,
@@ -2499,11 +2528,15 @@ export default function PulseApp() {
           ...dexieOwned,
           ...cloud,
         ]);
-        const hasUnattemptedNonSaavn = targetCombined.some((pl) =>
-          pl.tracks.some(
+        const hasUnattemptedNonSaavn = targetCombined.some((pl) => {
+          const isTheOne = pl.name.trim().toLowerCase() === "the one";
+          if (isTheOne && !checkedTheOneInSessionRef.current) {
+            return pl.tracks.some((t) => t.source !== "saavn");
+          }
+          return pl.tracks.some(
             (t) => t.source !== "saavn" && !attemptedIds.has(t.id)
-          )
-        );
+          );
+        });
         const cloudLiked = cloud.find(
           (pl) =>
             pl.id === "spotify_liked_12052026" ||

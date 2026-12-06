@@ -357,6 +357,32 @@ export function findTitleOnlySaavnMatch(
   return null;
 }
 
+export function deduplicatePlaylistTracksPreferringSaavn<
+  T extends MigratablePlaylistTrack,
+>(tracks: T[]): T[] {
+  const byKey = new Map<string, T>();
+  const orderedKeys: string[] = [];
+  for (const track of tracks) {
+    if (!track.id) continue;
+    const normTitle = normalizeTrackText(track.title);
+    const normArtist = normalizeTrackText(getPrimaryArtist(track.artist));
+    const key = normTitle
+      ? `${normTitle}::${normArtist}`
+      : `id:${track.id}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, track);
+      orderedKeys.push(key);
+    } else if (existing.source !== "saavn" && track.source === "saavn") {
+      byKey.set(key, track);
+    }
+  }
+  return orderedKeys.map((k, order) => ({
+    ...byKey.get(k)!,
+    order,
+  }));
+}
+
 export function applySaavnReplacementsToLatestPlaylist<
   T extends MigratablePlaylistTrack,
 >(
