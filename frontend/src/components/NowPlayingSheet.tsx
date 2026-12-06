@@ -109,18 +109,44 @@ function NowPlayingScrubber({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [scrubSpeed, setScrubSpeed] = useState<1 | 0.5 | 0.25>(1);
-  const sliderRef = useRef<HTMLInputElement | null>(null);
-  const fineDragRef = useRef<{
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const timeLabelRef = useRef<HTMLSpanElement | null>(null);
+  const dragRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     startY: number;
     lastX: number;
     curTime: number;
-  }>({ active: false, startY: 0, lastX: 0, curTime: 0 });
+    speed: 1 | 0.5 | 0.25;
+    rafId: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startY: 0,
+    lastX: 0,
+    curTime: 0,
+    speed: 1,
+    rafId: 0,
+  });
 
   useEffect(() => {
     if (!subscribePlaybackTime) return;
-    return subscribePlaybackTime(setTime);
+    return subscribePlaybackTime((nextTime) => {
+      if (!dragRef.current.active) {
+        setTime(nextTime);
+      }
+    });
   }, [subscribePlaybackTime]);
+
+  useEffect(() => {
+    const d = dragRef.current;
+    return () => {
+      if (d.rafId) cancelAnimationFrame(d.rafId);
+    };
+  }, []);
 
   const displayedTime = isScrubbing ? scrubTime : time;
   const scrubPct =
@@ -134,10 +160,58 @@ function NowPlayingScrubber({
     return 1;
   };
 
+  const applyVisualPosition = (nextTime: number, speed: 1 | 0.5 | 0.25) => {
+    const pct =
+      effectiveDuration > 0
+        ? Math.min(100, Math.max(0, (nextTime / effectiveDuration) * 100))
+        : 0;
+    if (fillRef.current) {
+      fillRef.current.style.width = `${pct}%`;
+    }
+    if (thumbRef.current) {
+      thumbRef.current.style.left = `${pct}%`;
+    }
+    if (pillRef.current) {
+      pillRef.current.style.left = `${pct}%`;
+      pillRef.current.textContent =
+        speed < 1
+          ? `${formatDuration(nextTime)} · ${speed}x Fine`
+          : formatDuration(nextTime);
+    }
+    if (timeLabelRef.current) {
+      timeLabelRef.current.textContent = formatDuration(nextTime);
+    }
+  };
+
+  const scheduleVisualUpdate = (nextTime: number, speed: 1 | 0.5 | 0.25) => {
+    if (dragRef.current.rafId) cancelAnimationFrame(dragRef.current.rafId);
+    dragRef.current.rafId = requestAnimationFrame(() => {
+      applyVisualPosition(nextTime, speed);
+    });
+  };
+
+  const finishScrub = () => {
+    if (!dragRef.current.active) return;
+    const finalTime = dragRef.current.curTime;
+    dragRef.current.active = false;
+    dragRef.current.pointerId = null;
+    dragRef.current.speed = 1;
+    setScrubTime(finalTime);
+    setTime(finalTime);
+    setScrubSpeed(1);
+    setIsScrubbing(false);
+    onSeek(finalTime);
+  };
+
   return (
-    <div className="relative space-y-1.5">
+    <div
+      className="relative space-y-1.5 select-none"
+      onPointerDownCapture={(e) => e.stopPropagation()}
+      onTouchStartCapture={(e) => e.stopPropagation()}
+    >
       {isScrubbing && (
         <div
+          ref={pillRef}
           className="pointer-events-none absolute -top-7 -translate-x-1/2 whitespace-nowrap rounded-full bg-zinc-900 dark:bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
           style={{ left: `${scrubPct}%` }}
         >
@@ -145,106 +219,121 @@ function NowPlayingScrubber({
           {scrubSpeed < 1 ? ` · ${scrubSpeed}x Fine` : ""}
         </div>
       )}
-      <input
-        ref={sliderRef}
-        type="range"
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={0}
         aria-label="Seek audio position"
-        min={0}
-        max={effectiveDuration || 100}
-        step={0.5}
-        value={Math.min(displayedTime, effectiveDuration || 100)}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(effectiveDuration || 100)}
+        aria-valuenow={Math.round(displayedTime)}
+        onKeyDown={(e) => {
+          const step = 5;
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            onSeek(Math.min(effectiveDuration, time + step));
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            onSeek(Math.max(0, time - step));
+          }
+        }}
         onPointerDown={(e) => {
-          fineDragRef.current = {
+          e.stopPropagation();
+          const el = trackRef.current;
+          if (!el) return;
+          try {
+            el.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore capture errors on synthetic events
+          }
+          const rect = el.getBoundingClientRect();
+          const ratio =
+            rect.width > 0
+              ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+              : 0;
+          const initialTapTime =
+            effectiveDuration > 0 ? ratio * effectiveDuration : 0;
+
+          dragRef.current = {
             active: true,
+            pointerId: e.pointerId,
             startY: e.clientY,
             lastX: e.clientX,
-            curTime: time,
+            curTime: initialTapTime,
+            speed: 1,
+            rafId: dragRef.current.rafId,
           };
           setScrubSpeed(1);
-          setScrubTime(time);
+          setScrubTime(initialTapTime);
           setIsScrubbing(true);
+          scheduleVisualUpdate(initialTapTime, 1);
         }}
         onPointerMove={(e) => {
-          if (!fineDragRef.current.active) return;
-          const dyAbs = Math.abs(e.clientY - fineDragRef.current.startY);
+          if (!dragRef.current.active || effectiveDuration <= 0) return;
+          e.stopPropagation();
+          const el = trackRef.current;
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          const width = Math.max(120, rect.width);
+          const dyAbs = Math.abs(e.clientY - dragRef.current.startY);
           const speed = computeSpeedFromDy(dyAbs);
-          setScrubSpeed(speed);
-          if (speed < 1 && effectiveDuration > 0) {
-            const width = Math.max(120, sliderRef.current?.clientWidth ?? 280);
-            const dx = e.clientX - fineDragRef.current.lastX;
-            const deltaSec = (dx / width) * effectiveDuration * speed;
-            const next = Math.max(
-              0,
-              Math.min(effectiveDuration, fineDragRef.current.curTime + deltaSec)
+
+          let next: number;
+          if (speed === 1) {
+            const ratio = Math.min(
+              1,
+              Math.max(0, (e.clientX - rect.left) / width)
             );
-            fineDragRef.current.curTime = next;
-            fineDragRef.current.lastX = e.clientX;
-            setScrubTime(next);
-            onSeek(next);
+            next = ratio * effectiveDuration;
           } else {
-            fineDragRef.current.lastX = e.clientX;
-          }
-        }}
-        onTouchStart={(e) => {
-          const t = e.touches[0];
-          fineDragRef.current = {
-            active: true,
-            startY: t?.clientY ?? 0,
-            lastX: t?.clientX ?? 0,
-            curTime: time,
-          };
-          setScrubSpeed(1);
-          setScrubTime(time);
-          setIsScrubbing(true);
-        }}
-        onTouchMove={(e) => {
-          if (!fineDragRef.current.active || !e.touches[0]) return;
-          const t = e.touches[0];
-          const dyAbs = Math.abs(t.clientY - fineDragRef.current.startY);
-          const speed = computeSpeedFromDy(dyAbs);
-          setScrubSpeed(speed);
-          if (speed < 1 && effectiveDuration > 0) {
-            const width = Math.max(120, sliderRef.current?.clientWidth ?? 280);
-            const dx = t.clientX - fineDragRef.current.lastX;
+            const dx = e.clientX - dragRef.current.lastX;
             const deltaSec = (dx / width) * effectiveDuration * speed;
-            const next = Math.max(
+            next = Math.max(
               0,
-              Math.min(effectiveDuration, fineDragRef.current.curTime + deltaSec)
+              Math.min(effectiveDuration, dragRef.current.curTime + deltaSec)
             );
-            fineDragRef.current.curTime = next;
-            fineDragRef.current.lastX = t.clientX;
-            setScrubTime(next);
-            onSeek(next);
-          } else {
-            fineDragRef.current.lastX = t.clientX;
           }
+          dragRef.current.curTime = next;
+          dragRef.current.lastX = e.clientX;
+          if (dragRef.current.speed !== speed) {
+            dragRef.current.speed = speed;
+            setScrubSpeed(speed);
+          }
+          scheduleVisualUpdate(next, speed);
         }}
-        onChange={(e) => {
-          if (scrubSpeed < 1) return;
-          const val = Number(e.target.value);
-          fineDragRef.current.curTime = val;
-          setScrubTime(val);
-          onSeek(val);
+        onPointerUp={(e) => {
+          e.stopPropagation();
+          finishScrub();
         }}
-        onPointerUp={() => {
-          fineDragRef.current.active = false;
-          setIsScrubbing(false);
-          setScrubSpeed(1);
+        onPointerCancel={(e) => {
+          e.stopPropagation();
+          finishScrub();
         }}
-        onTouchEnd={() => {
-          fineDragRef.current.active = false;
-          setIsScrubbing(false);
-          setScrubSpeed(1);
-        }}
-        onBlur={() => {
-          fineDragRef.current.active = false;
-          setIsScrubbing(false);
-          setScrubSpeed(1);
-        }}
-        className="pulse-slider w-full"
-      />
+        className="relative flex h-9 w-full cursor-pointer items-center touch-none"
+      >
+        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+          <div
+            ref={fillRef}
+            className="h-full rounded-full"
+            style={{
+              width: `${scrubPct}%`,
+              background: "var(--accent-gradient)",
+            }}
+          />
+        </div>
+        <div
+          ref={thumbRef}
+          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-md transition-transform duration-150 ${
+            isScrubbing ? "h-5 w-5 scale-110" : "h-3.5 w-3.5"
+          }`}
+          style={{
+            left: `${scrubPct}%`,
+            background: "var(--accent-gradient)",
+          }}
+        />
+      </div>
       <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
-        <span>{formatDuration(displayedTime)}</span>
+        <span ref={timeLabelRef}>{formatDuration(displayedTime)}</span>
         <span>{formatDuration(effectiveDuration)}</span>
       </div>
     </div>
