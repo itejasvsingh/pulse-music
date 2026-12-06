@@ -6,7 +6,7 @@ export async function GET() {
     const feed = await getDiscoverHome();
     return NextResponse.json(feed, {
       headers: {
-        "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
+        "Cache-Control": "public, s-maxage=21600, stale-while-revalidate=3600",
       },
     });
   } catch (err) {

@@ -5,7 +5,7 @@ import {
   searchSaavn,
 } from "./music-providers.ts";
 import { fetchPublicSpotifyPlaylist } from "./spotify-public.ts";
-import type { DiscoverAlbum, Track } from "./types.ts";
+import type { DiscoverAlbum, DiscoverPlaylist, Track } from "./types.ts";
 
 export type TrendingTab = "all" | "spotify" | "hindi" | "punjabi" | "tamil";
 
@@ -601,4 +601,357 @@ export async function getTrendingCharts(
 export function clearTrendingChartsCache(): void {
   tabCache.clear();
   inFlightTabRequests.clear();
+  topChartsCache = null;
+  trendingAlbumsCache = null;
+}
+
+const SPOTIFY_VIRAL_INDIA_ID = "37i9dQZEVXbMWDif5SCBJq";
+const APPLE_INDIA_TOP_ALBUMS_URL =
+  "https://rss.applemarketingtools.com/api/v2/in/music/most-played/25/albums.json";
+
+let topChartsCache: { expiresAt: number; data: DiscoverPlaylist[] } | null = null;
+let trendingAlbumsCache: { expiresAt: number; data: DiscoverAlbum[] } | null = null;
+
+export async function fetchJioSaavnPlaylistDetailById(
+  listId: string,
+  limit = 50
+): Promise<{
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  tracks: Track[];
+} | null> {
+  try {
+    const detailsUrl = `${JIOSAAVN_OFFICIAL_API}?__call=playlist.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&listid=${encodeURIComponent(
+      listId
+    )}`;
+    const res = await fetch(detailsUrl, {
+      headers: JIOSAAVN_HEADERS,
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      title?: string;
+      subtitle?: string;
+      header_desc?: string;
+      image?: string;
+      list?: JioSaavnPlaylistSong[];
+    };
+    const items = Array.isArray(json?.list) ? json.list : [];
+    const tracks: Track[] = [];
+    for (const item of items) {
+      const mapped = mapJioSaavnPlaylistSong(item);
+      if (mapped) tracks.push(mapped);
+      if (tracks.length >= limit) break;
+    }
+    return {
+      id: `saavn:${listId}`,
+      title: decodeHtml((json.title || "Chart Playlist").trim()),
+      subtitle: decodeHtml(
+        (json.subtitle || json.header_desc || "JioSaavn").trim()
+      ),
+      image: (json.image || "").replace(/-(?:50x50|150x150)\./i, "-500x500."),
+      tracks,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveSpotifyPlaylistWithFallback(
+  playlistId: string
+): Promise<{
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  tracks: Track[];
+}> {
+  const parsed = await fetchPublicSpotifyPlaylist(playlistId);
+  const entries: ChartEntry[] = parsed.tracks.slice(0, 50).map((t, idx) => ({
+    title: t.title,
+    artist: t.artist,
+    duration: t.duration,
+    sourceChart: "spotify",
+    rank: idx + 1,
+  }));
+  const resolved = await resolveEntriesInBatches(entries);
+  const tracks = rankAndDeduplicateTracks(
+    resolved.map(({ entry, track }) => ({
+      track,
+      sourceChart: entry.sourceChart,
+      rank: entry.rank,
+    })),
+    50
+  );
+  return {
+    id: `spotify:${playlistId}`,
+    title: parsed.title || "Spotify Chart",
+    subtitle: "Spotify India",
+    image: parsed.image || tracks[0]?.image || "",
+    tracks,
+  };
+}
+
+async function searchJioSaavnPlaylists(query: string): Promise<DiscoverPlaylist[]> {
+  try {
+    const url = `${JIOSAAVN_OFFICIAL_API}?__call=search.getPlaylistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${encodeURIComponent(
+      query
+    )}`;
+    const res = await fetch(url, {
+      headers: JIOSAAVN_HEADERS,
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      results?: Array<{
+        id?: string;
+        title?: string;
+        subtitle?: string;
+        image?: string;
+        more_info?: { song_count?: string | number };
+      }>;
+    };
+    const out: DiscoverPlaylist[] = [];
+    for (const pl of json?.results ?? []) {
+      const id = (pl?.id || "").trim();
+      const title = decodeHtml((pl?.title || "").trim());
+      if (!id || !title) continue;
+      out.push({
+        id: `saavn:${id}`,
+        title,
+        subtitle: decodeHtml((pl.subtitle || "JioSaavn Chart").trim()),
+        image: (pl.image || "").replace(/-(?:50x50|150x150)\./i, "-500x500."),
+        songCount: Number(pl.more_info?.song_count) || undefined,
+        source: "saavn",
+      });
+      if (out.length >= 2) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function getDiscoverTopCharts(): Promise<DiscoverPlaylist[]> {
+  const now = Date.now();
+  if (topChartsCache && topChartsCache.expiresAt > now) {
+    return topChartsCache.data;
+  }
+
+  const queries = [
+    "India Superhits Top 50",
+    "Trending Today",
+    "Hindi Top 50",
+    "Punjabi Top 50",
+    "Tamil Top 50",
+  ];
+
+  const [homeRes, playlistSearches, spTop50, spViral50] = await Promise.all([
+    fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=content.getHomepageData&_format=json&_marker=0`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8_000),
+        cache: "no-store",
+      }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null) as Promise<{
+      charts?: Array<{
+        listid?: string;
+        listname?: string;
+        image?: string;
+      }>;
+    } | null>,
+    Promise.all(queries.map((q) => searchJioSaavnPlaylists(q))),
+    fetchPublicSpotifyPlaylist(SPOTIFY_INDIA_TOP_50_ID).catch(() => null),
+    fetchPublicSpotifyPlaylist(SPOTIFY_VIRAL_INDIA_ID).catch(() => null),
+  ]);
+
+  const byId = new Map<string, DiscoverPlaylist>();
+
+  if (spTop50) {
+    byId.set(`spotify:${SPOTIFY_INDIA_TOP_50_ID}`, {
+      id: `spotify:${SPOTIFY_INDIA_TOP_50_ID}`,
+      title: spTop50.title || "Top 50 - India",
+      subtitle: "Spotify India",
+      image: spTop50.image || "",
+      songCount: spTop50.tracks.length || 50,
+      source: "saavn",
+    });
+  }
+
+  if (spViral50) {
+    byId.set(`spotify:${SPOTIFY_VIRAL_INDIA_ID}`, {
+      id: `spotify:${SPOTIFY_VIRAL_INDIA_ID}`,
+      title: spViral50.title || "Viral 50 - India",
+      subtitle: "Spotify India",
+      image: spViral50.image || "",
+      songCount: spViral50.tracks.length || 50,
+      source: "saavn",
+    });
+  }
+
+  for (const list of playlistSearches) {
+    for (const pl of list) {
+      if (!byId.has(pl.id)) byId.set(pl.id, pl);
+    }
+  }
+
+  for (const ch of homeRes?.charts ?? []) {
+    const id = (ch?.listid || "").trim();
+    const title = decodeHtml((ch?.listname || "").trim());
+    if (!id || !title) continue;
+    const key = `saavn:${id}`;
+    if (!byId.has(key)) {
+      byId.set(key, {
+        id: key,
+        title,
+        subtitle: "JioSaavn Charts",
+        image: (ch.image || "").replace(/-(?:50x50|150x150)\./i, "-500x500."),
+        source: "saavn",
+      });
+    }
+  }
+
+  const data = Array.from(byId.values()).slice(0, 18);
+  if (data.length > 0) {
+    topChartsCache = { expiresAt: Date.now() + TRENDING_CACHE_TTL_MS, data };
+  }
+  return data;
+}
+
+async function resolveAlbumToSaavn(
+  title: string,
+  artist: string
+): Promise<DiscoverAlbum | null> {
+  const primaryArtist = extractPrimaryArtist(artist);
+  const cleanTitle = cleanTitleForSaavnSearch(title);
+  const q = [cleanTitle, normalizeTrackText(primaryArtist)]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  if (!q) return null;
+
+  try {
+    const url = `${JIOSAAVN_OFFICIAL_API}?__call=search.getAlbumResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${encodeURIComponent(
+      q
+    )}`;
+    const res = await fetch(url, {
+      headers: JIOSAAVN_HEADERS,
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      results?: Array<{
+        id?: string;
+        title?: string;
+        subtitle?: string;
+        image?: string;
+        year?: string;
+        more_info?: {
+          music?: string;
+          artistMap?: { primary_artists?: Array<{ name?: string }> };
+        };
+      }>;
+    };
+    for (const alb of json?.results ?? []) {
+      const id = (alb?.id || "").trim();
+      const candTitle = decodeHtml((alb?.title || "").trim());
+      if (!id || !candTitle) continue;
+      const candArtist = decodeHtml(
+        alb.more_info?.artistMap?.primary_artists
+          ?.map((a) => a.name)
+          .filter(Boolean)
+          .join(", ") ||
+          alb.more_info?.music ||
+          alb.subtitle ||
+          ""
+      );
+      if (
+        isStrictTrackMatch(
+          { title: candTitle, artist: candArtist, duration: 0 },
+          title,
+          primaryArtist,
+          0
+        )
+      ) {
+        return {
+          id: `saavn:${id}`,
+          title: candTitle,
+          subtitle: candArtist || artist,
+          image: (alb.image || "").replace(/-(?:50x50|150x150)\./i, "-500x500."),
+          year: alb.year,
+          source: "saavn",
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getDiscoverTrendingAlbums(
+  ytFallbackSearch?: (title: string, artist: string) => Promise<DiscoverAlbum | null>
+): Promise<DiscoverAlbum[]> {
+  const now = Date.now();
+  if (trendingAlbumsCache && trendingAlbumsCache.expiresAt > now) {
+    return trendingAlbumsCache.data;
+  }
+
+  const [jioHome, appleRes] = await Promise.all([
+    fetchJioSaavnHomepageChartsAndAlbums(),
+    fetch(APPLE_INDIA_TOP_ALBUMS_URL, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null) as Promise<{
+      feed?: {
+        results?: Array<{ name?: string; artistName?: string }>;
+      };
+    } | null>,
+  ]);
+
+  const byKey = new Map<string, DiscoverAlbum>();
+  for (const alb of jioHome.albums) {
+    const key = buildChartTrackKey(alb.title, alb.subtitle);
+    if (key && !byKey.has(key)) byKey.set(key, alb);
+  }
+
+  const appleAlbums = (appleRes?.feed?.results ?? []).slice(0, 25);
+  for (let i = 0; i < appleAlbums.length; i += RESOLUTION_BATCH_SIZE) {
+    const batch = appleAlbums.slice(i, i + RESOLUTION_BATCH_SIZE);
+    const resolved = await Promise.all(
+      batch.map(async (entry) => {
+        const title = (entry?.name || "").trim();
+        const artist = (entry?.artistName || "").trim();
+        if (!title || !artist) return null;
+        const key = buildChartTrackKey(title, artist);
+        if (byKey.has(key)) return null;
+        const saavnAlb = await resolveAlbumToSaavn(title, artist);
+        if (saavnAlb) return saavnAlb;
+        if (ytFallbackSearch) return ytFallbackSearch(title, artist).catch(() => null);
+        return null;
+      })
+    );
+    for (const alb of resolved) {
+      if (!alb) continue;
+      const key = buildChartTrackKey(alb.title, alb.subtitle);
+      if (!byKey.has(key)) byKey.set(key, alb);
+    }
+  }
+
+  const data = Array.from(byKey.values()).slice(0, 18);
+  if (data.length > 0) {
+    trendingAlbumsCache = { expiresAt: Date.now() + TRENDING_CACHE_TTL_MS, data };
+  }
+  return data;
 }

@@ -1,5 +1,11 @@
 import { Innertube } from "youtubei.js";
-import { preferSaavnTracks } from "./trending-charts";
+import {
+  fetchJioSaavnPlaylistDetailById,
+  getDiscoverTopCharts,
+  getDiscoverTrendingAlbums,
+  preferSaavnTracks,
+  resolveSpotifyPlaylistWithFallback,
+} from "./trending-charts";
 import type {
   DiscoverAlbum,
   DiscoverArtist,
@@ -10,8 +16,8 @@ import type {
   Track,
 } from "./types";
 
-const HOME_CACHE_TTL_MS = 30 * 60 * 1000;
-const DETAIL_CACHE_TTL_MS = 15 * 60 * 1000;
+const HOME_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const DETAIL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 const cache = new Map<string, { data: unknown; expiresAt: number }>();
 
@@ -308,7 +314,7 @@ function isCleanTrendingSong(tr: Track | null, itemType?: unknown): tr is Track 
 
 export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
   const { data, stale } = await fetchCached(
-    "ytm:home:v6",
+    "ytm:home:v7",
     HOME_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -527,9 +533,39 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
           .catch(() => {})
       );
 
-      if (fallbackSearches.length > 0) {
-        await Promise.allSettled(fallbackSearches);
-      }
+      const ytAlbumFallback = async (
+        title: string,
+        artist: string
+      ): Promise<DiscoverAlbum | null> => {
+        try {
+          const res = await yt.music.search(`${title} ${artist}`.trim(), {
+            type: "album",
+          });
+          const obj = res as unknown as UnknownObj;
+          const shelves = Array.isArray(obj.contents) ? obj.contents : [];
+          for (const shelf of shelves) {
+            const contents = (shelf as UnknownObj)?.contents;
+            if (!Array.isArray(contents)) continue;
+            for (const item of contents) {
+              const alb = mapTwoRowAlbum(item);
+              if (alb) return alb;
+            }
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      };
+
+      const [saavnCharts, saavnAlbums] = await Promise.all([
+        getDiscoverTopCharts().catch(() => [] as DiscoverPlaylist[]),
+        getDiscoverTrendingAlbums(ytAlbumFallback).catch(
+          () => [] as DiscoverAlbum[]
+        ),
+        fallbackSearches.length > 0
+          ? Promise.allSettled(fallbackSearches)
+          : Promise.resolve([]),
+      ]);
 
       const artists = Array.from(artistMap.values()).slice(0, 12);
 
@@ -539,8 +575,14 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
 
       return {
         trendingSongs,
-        trendingAlbums: Array.from(albumMap.values()).slice(0, 18),
-        topCharts: Array.from(chartMap.values()).slice(0, 18),
+        trendingAlbums:
+          saavnAlbums.length > 0
+            ? saavnAlbums
+            : Array.from(albumMap.values()).slice(0, 18),
+        topCharts:
+          saavnCharts.length > 0
+            ? saavnCharts
+            : Array.from(chartMap.values()).slice(0, 18),
         trendingArtists: artists,
         categories: Array.from(categoryMap.values()).slice(0, 14),
       };
@@ -802,6 +844,39 @@ export async function getDiscoverAlbum(
 export async function getDiscoverPlaylist(
   playlistId: string
 ): Promise<DiscoverCollectionDetail> {
+  if (playlistId.startsWith("saavn:")) {
+    const rawId = playlistId.slice("saavn:".length);
+    const { data } = await fetchCached(
+      `ytm:playlist:v2:${playlistId}`,
+      DETAIL_CACHE_TTL_MS,
+      async () => {
+        const detail = await fetchJioSaavnPlaylistDetailById(rawId, 50);
+        if (!detail) throw new Error("Failed to load JioSaavn playlist");
+        return {
+          ...detail,
+          type: "playlist" as const,
+        };
+      }
+    );
+    return data;
+  }
+
+  if (playlistId.startsWith("spotify:")) {
+    const rawId = playlistId.slice("spotify:".length);
+    const { data } = await fetchCached(
+      `ytm:playlist:v2:${playlistId}`,
+      DETAIL_CACHE_TTL_MS,
+      async () => {
+        const detail = await resolveSpotifyPlaylistWithFallback(rawId);
+        return {
+          ...detail,
+          type: "playlist" as const,
+        };
+      }
+    );
+    return data;
+  }
+
   const { data } = await fetchCached(
     `ytm:playlist:v2:${playlistId}`,
     DETAIL_CACHE_TTL_MS,
