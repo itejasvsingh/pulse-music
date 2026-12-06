@@ -366,6 +366,7 @@ test("a stalled download-info progress URL aborts after youtube-mp36 fails", asy
     throw new Error(`Unexpected provider host: ${host}`);
   }) as typeof fetch;
 
+  const keepAlive = setTimeout(() => {}, 15_000);
   try {
     await assert.rejects(
       () => resolveViaRapidApi("slowjob1111", { mode: "stream" }),
@@ -373,6 +374,7 @@ test("a stalled download-info progress URL aborts after youtube-mp36 fails", asy
     );
     assert.equal(progressSignal?.aborted, true);
   } finally {
+    clearTimeout(keepAlive);
     globalThis.fetch = origFetch;
     clearRapidApiCache();
     clearRapidApiCooldowns();
