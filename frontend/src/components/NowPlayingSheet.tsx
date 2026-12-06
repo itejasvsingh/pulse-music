@@ -377,6 +377,95 @@ function SwipeableQueueRow({
   );
 }
 
+function QueueReorderRow({
+  item,
+  idx,
+  active,
+  onSelectQueueIndex,
+  onRemoveFromQueue,
+}: {
+  item: Track;
+  idx: number;
+  active: boolean;
+  onSelectQueueIndex: (index: number) => void;
+  onRemoveFromQueue?: (index: number) => void;
+}) {
+  const dragControls = useDragControls();
+  return (
+    <Reorder.Item
+      value={item}
+      dragListener={false}
+      dragControls={dragControls}
+      layout="position"
+      transition={{ duration: 0.16, ease: "easeOut" }}
+      className={`flex w-full items-center gap-2 rounded-2xl p-2 text-left transition-colors ${
+        active
+          ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
+          : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
+      }`}
+    >
+      <button
+        type="button"
+        aria-label={`Reorder ${item.title}`}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          dragControls.start(e);
+        }}
+        className="flex h-9 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-zinc-400 cursor-grab active:cursor-grabbing hover:text-zinc-600 dark:hover:text-zinc-200"
+      >
+        <GripVertical className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        onClick={() => onSelectQueueIndex(idx)}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
+          {item.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={item.image}
+              alt={item.title}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-zinc-400">
+              <Music2 className="h-4 w-4" />
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className={`truncate text-sm font-medium ${
+              active
+                ? "text-zinc-950 dark:text-white"
+                : "text-zinc-800 dark:text-zinc-200"
+            }`}
+          >
+            {item.title}
+          </p>
+          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+            {item.artist}
+          </p>
+        </div>
+        <span className="text-xs text-zinc-400">
+          {formatDuration(item.duration)}
+        </span>
+      </button>
+      {onRemoveFromQueue && !active && (
+        <button
+          type="button"
+          onClick={() => onRemoveFromQueue(idx)}
+          aria-label="Remove from queue"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-200"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </Reorder.Item>
+  );
+}
+
 export function NowPlayingSheet({
   open,
   track,
@@ -974,7 +1063,10 @@ export function NowPlayingSheet({
       {/* Main Content Area (Lyrics / Queue / Artwork) */}
       {activeView === "lyrics" ? (
         /* Synced Lyrics View */
-        <div className="flex-1 overflow-y-auto px-6 py-2 max-w-lg mx-auto w-full">
+        <div
+          data-no-sheet-drag
+          className="flex-1 overflow-y-auto px-6 py-2 max-w-lg mx-auto w-full"
+        >
           <div className="mb-3 flex items-center justify-end gap-1.5">
               {syncedLines.length > 0 && (
                 <button
@@ -1042,7 +1134,10 @@ export function NowPlayingSheet({
         </div>
       ) : activeView === "queue" ? (
         /* Up Next Queue Drawer */
-        <div className="flex-1 overflow-y-auto px-5 py-3">
+        <div
+          data-no-sheet-drag
+          className="flex-1 overflow-y-auto px-5 py-3"
+        >
           <div className="mb-3 flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
               Up Next ({queue.length})
@@ -1071,69 +1166,24 @@ export function NowPlayingSheet({
               onReorder={onReorderQueue}
               className="space-y-1.5"
             >
-              {queue.map((item, idx) => {
-                const active = idx === queueIndex;
-                return (
-                  <Reorder.Item
-                    key={item.id}
-                    value={item}
-                    className={`flex w-full items-center gap-2 rounded-2xl p-2 text-left transition ${
-                      active
-                        ? "bg-zinc-100 dark:bg-zinc-800 ring-1 ring-zinc-200 dark:ring-zinc-700"
-                        : "hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                    }`}
-                  >
-                    <GripVertical className="h-4 w-4 shrink-0 text-zinc-400 cursor-grab active:cursor-grabbing" />
-                    <button
-                      type="button"
-                      onClick={() => onSelectQueueIndex(idx)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
-                        {item.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={item.image}
-                            alt={item.title}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                            <Music2 className="h-4 w-4" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`truncate text-sm font-medium ${
-                            active
-                              ? "text-zinc-950 dark:text-white"
-                              : "text-zinc-800 dark:text-zinc-200"
-                          }`}
-                        >
-                          {item.title}
-                        </p>
-                        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                          {item.artist}
-                        </p>
-                      </div>
-                      <span className="text-xs text-zinc-400">
-                        {formatDuration(item.duration)}
-                      </span>
-                    </button>
-                    {onRemoveFromQueue && !active && (
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFromQueue(idx)}
-                        aria-label="Remove from queue"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-200"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </Reorder.Item>
-                );
-              })}
+              {(() => {
+                const seen = new Map<string, number>();
+                return queue.map((item, idx) => {
+                  const count = seen.get(item.id) ?? 0;
+                  seen.set(item.id, count + 1);
+                  const rowKey = count === 0 ? item.id : `${item.id}__${count}`;
+                  return (
+                    <QueueReorderRow
+                      key={rowKey}
+                      item={item}
+                      idx={idx}
+                      active={idx === queueIndex}
+                      onSelectQueueIndex={onSelectQueueIndex}
+                      onRemoveFromQueue={onRemoveFromQueue}
+                    />
+                  );
+                });
+              })()}
             </Reorder.Group>
           ) : (
             <div className="space-y-1.5">
