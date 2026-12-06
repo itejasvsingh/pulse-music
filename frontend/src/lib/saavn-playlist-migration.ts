@@ -360,25 +360,30 @@ export function findTitleOnlySaavnMatch(
 export function deduplicatePlaylistTracksPreferringSaavn<
   T extends MigratablePlaylistTrack,
 >(tracks: T[]): T[] {
-  const byKey = new Map<string, T>();
-  const orderedKeys: string[] = [];
+  const result: T[] = [];
+  const seenIds = new Set<string>();
   for (const track of tracks) {
-    if (!track.id) continue;
+    if (!track.id || seenIds.has(track.id)) continue;
+    seenIds.add(track.id);
     const normTitle = normalizeTrackText(track.title);
-    const normArtist = normalizeTrackText(getPrimaryArtist(track.artist));
-    const key = normTitle
-      ? `${normTitle}::${normArtist}`
-      : `id:${track.id}`;
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, track);
-      orderedKeys.push(key);
-    } else if (existing.source !== "saavn" && track.source === "saavn") {
-      byKey.set(key, track);
+    const dupIdx = normTitle
+      ? result.findIndex((existing) => {
+          if (normalizeTrackText(existing.title) !== normTitle) return false;
+          return (
+            hasCleanArtistMatch(existing.artist, track.artist) ||
+            normalizeTrackText(getPrimaryArtist(existing.artist)) ===
+              normalizeTrackText(getPrimaryArtist(track.artist))
+          );
+        })
+      : -1;
+    if (dupIdx < 0) {
+      result.push(track);
+    } else if (result[dupIdx].source !== "saavn" && track.source === "saavn") {
+      result[dupIdx] = track;
     }
   }
-  return orderedKeys.map((k, order) => ({
-    ...byKey.get(k)!,
+  return result.map((track, order) => ({
+    ...track,
     order,
   }));
 }

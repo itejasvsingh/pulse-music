@@ -735,13 +735,13 @@ function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
 
 function trackFields(track: Track) {
   return stripUndefinedFields({
-    id: track.id,
+    id: String(track.id).slice(0, 256),
     source: track.source as TrackSource,
-    title: track.title || "Untitled",
-    artist: track.artist || "Unknown Artist",
-    album: track.album || "",
-    image: track.image || "",
-    duration: Number(track.duration) || 0,
+    title: (track.title || "Untitled").slice(0, 500),
+    artist: (track.artist || "Unknown Artist").slice(0, 500),
+    album: (track.album || "").slice(0, 500),
+    image: (track.image || "").slice(0, 2048),
+    duration: Math.max(0, Number(track.duration) || 0),
   });
 }
 
@@ -1113,27 +1113,33 @@ export async function replaceCloudPlaylistContents(
   );
   const existingTracks = await getDocs(tracksRef);
   const finalIds = new Set<string>();
+  const safeCreatedAt =
+    typeof playlist.createdAt === "number" && playlist.createdAt > 0
+      ? playlist.createdAt
+      : Date.now();
+  const existingPlaylistSnap = await getDoc(playlistRef);
   const serializedTracks = playlist.tracks.map((track, order) =>
     stripUndefinedFields({
       ...trackFields(track),
-      addedAt: track.addedAt ?? Date.now() + order,
+      addedAt:
+        typeof track.addedAt === "number" && track.addedAt > 0
+          ? track.addedAt
+          : Date.now() + order,
       order,
     })
   );
-  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
-    (batch) =>
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  if (!existingPlaylistSnap.exists()) {
+    ops.push((batch) =>
       batch.set(
         playlistRef,
         stripUndefinedFields({
-          name: playlist.name.trim(),
-          createdAt: playlist.createdAt,
-          tracks: serializedTracks,
-          trackCount: serializedTracks.length,
-          updatedAt: Date.now(),
-        }),
-        { merge: true }
-      ),
-  ];
+          name: playlist.name.trim().slice(0, 200) || "Untitled playlist",
+          createdAt: safeCreatedAt,
+        })
+      )
+    );
+  }
 
   playlist.tracks.forEach((track, order) => {
     if (!track.id || finalIds.has(track.id)) {
@@ -1252,13 +1258,6 @@ export async function upsertSeededCloudPlaylist(
   const ops: BatchOp[] = [];
 
   const existingTrackIds = new Set<string>();
-  const mergedDocTracks = eligibleTracks.map((t, idx) =>
-    stripUndefinedFields({
-      ...trackFields(t),
-      addedAt: now + idx,
-      order: idx,
-    })
-  );
   if (existingId) {
     const existingTracksSnap = await getDocs(
       collection(firestore, "users", uid, "playlists", existingId, "tracks")
@@ -1266,28 +1265,13 @@ export async function upsertSeededCloudPlaylist(
     for (const d of existingTracksSnap.docs) {
       existingTrackIds.add(d.id);
     }
-    ops.push((b) =>
-      b.set(
-        doc(firestore, "users", uid, "playlists", targetId),
-        stripUndefinedFields({
-          name: name.trim(),
-          tracks: mergedDocTracks,
-          trackCount: mergedDocTracks.length,
-          updatedAt: now,
-        }),
-        { merge: true }
-      )
-    );
   } else {
     ops.push((b) =>
       b.set(
         doc(firestore, "users", uid, "playlists", targetId),
         stripUndefinedFields({
-          name: name.trim(),
+          name: name.trim().slice(0, 200) || "Untitled playlist",
           createdAt: now,
-          tracks: mergedDocTracks,
-          trackCount: mergedDocTracks.length,
-          updatedAt: now,
         })
       )
     );
