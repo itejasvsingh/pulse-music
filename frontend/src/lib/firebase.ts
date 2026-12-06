@@ -19,6 +19,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   getFirestore,
   initializeFirestore,
   limit,
@@ -29,6 +30,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  waitForPendingWrites,
   where,
   writeBatch,
   type Firestore,
@@ -39,6 +41,7 @@ import {
   getNonTargetSeededPlaylistIdsToRemove,
   normalizePlaylistKey,
 } from "./account-seed";
+import { verifyServerPlaylistSync } from "./cloud-sync-verify";
 import { db } from "./db";
 import type { Track, TrackSource } from "./types";
 
@@ -83,13 +86,25 @@ function ensureFirebase(): { app: FirebaseApp; auth: Auth; firestore: Firestore 
   return { app: cachedApp, auth: cachedAuth, firestore: cachedFirestore };
 }
 
+let lastLoggedAuthUid: string | null = null;
+
 export function subscribeAuth(cb: (user: User | null) => void): () => void {
   const fb = ensureFirebase();
   if (!fb) {
     cb(null);
     return () => {};
   }
-  return onAuthStateChanged(fb.auth, cb);
+  return onAuthStateChanged(fb.auth, (user) => {
+    if (user?.uid && user.uid !== lastLoggedAuthUid) {
+      lastLoggedAuthUid = user.uid;
+      console.info(
+        `[Pulse Firebase] Signed in uid=${user.uid}, projectId=${firebaseConfig.projectId || "unknown"}`
+      );
+    } else if (!user) {
+      lastLoggedAuthUid = null;
+    }
+    cb(user);
+  });
 }
 
 export async function signInEmail(email: string, password: string): Promise<User> {
@@ -1059,6 +1074,12 @@ export async function replaceCloudPlaylistContents(
       }
       await batch.commit();
     }
+    await verifyServerPlaylistSync({
+      playlistName: playlist.name,
+      expectedCount: playlist.tracks.length,
+      waitForPendingWrites: () => waitForPendingWrites(fb.firestore),
+      getServerTrackCount: async () => (await getDocsFromServer(tracksRef)).size,
+    });
   } catch (err) {
     console.error(
       `[Pulse Firebase] Failed to replace playlist "${playlist.name}" (${playlist.id}) for uid=${uid}:`,
@@ -1188,6 +1209,17 @@ export async function upsertSeededCloudPlaylist(
       }
       await batch.commit();
     }
+    await verifyServerPlaylistSync({
+      playlistName: name,
+      expectedCount: existingTrackIds.size,
+      waitForPendingWrites: () => waitForPendingWrites(firestore),
+      getServerTrackCount: async () =>
+        (
+          await getDocsFromServer(
+            collection(firestore, "users", uid, "playlists", targetId, "tracks")
+          )
+        ).size,
+    });
   } catch (err) {
     console.error(
       `[Pulse Firebase] Failed to upsert seeded playlist "${name}" (${targetId}) for uid=${uid}:`,

@@ -61,6 +61,8 @@ interface PlaylistsTabProps {
   canImportLikedCsv?: boolean;
   isImportingLikedCsv?: boolean;
   onImportLikedCsv?: (file: File) => void;
+  cloudSyncStatus?: "idle" | "syncing" | "synced" | "failed";
+  onRetryCloudSync?: () => void;
 }
 
 export function PlaylistsTab({
@@ -99,6 +101,8 @@ export function PlaylistsTab({
   canImportLikedCsv = false,
   isImportingLikedCsv = false,
   onImportLikedCsv,
+  cloudSyncStatus = "idle",
+  onRetryCloudSync,
 }: PlaylistsTabProps) {
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   return (
@@ -228,9 +232,32 @@ export function PlaylistsTab({
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-              Playlists
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+                Playlists
+              </h2>
+              {isSignedIn && cloudSyncStatus === "synced" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <Check className="h-3 w-3" />
+                  Synced to cloud
+                </span>
+              )}
+              {isSignedIn && cloudSyncStatus === "syncing" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Syncing…
+                </span>
+              )}
+              {isSignedIn && cloudSyncStatus === "failed" && (
+                <button
+                  type="button"
+                  onClick={onRetryCloudSync}
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950"
+                >
+                  Not synced - retry
+                </button>
+              )}
+            </div>
             {canImportLikedCsv && onImportLikedCsv && (
               <>
                 <input
