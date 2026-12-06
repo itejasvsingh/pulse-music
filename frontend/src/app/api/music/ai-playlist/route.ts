@@ -45,38 +45,47 @@ function buildFallbackQueries(prompt: string): AiPlaylistPlan {
   };
 }
 
-async function generatePlanWithGemini(
+async function generatePlanWithGroq(
   prompt: string
 ): Promise<AiPlaylistPlan | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return null;
+
+  const model = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
 
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      "https://api.groq.com/openai/v1/chat/completions",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
         body: JSON.stringify({
-          contents: [
+          model,
+          temperature: 0.7,
+          response_format: { type: "json_object" },
+          messages: [
             {
-              parts: [
-                {
-                  text: `Given this music playlist prompt: "${prompt}", return strict JSON with shape {"title": string, "queries": string[]} where queries is 8-10 specific "Song Title - Artist" search queries matching the mood, era, and genre. Return only valid JSON.`,
-                },
-              ],
+              role: "system",
+              content:
+                'Return strict JSON with shape {"title": string, "queries": string[]} where queries is 8-10 specific "Song Title - Artist" search queries matching the mood, era, and genre. Return only valid JSON.',
+            },
+            {
+              role: "user",
+              content: `Create a music playlist plan for: "${prompt}"`,
             },
           ],
-          generationConfig: { responseMimeType: "application/json" },
         }),
         signal: AbortSignal.timeout(7000),
       }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      choices?: Array<{ message?: { content?: string } }>;
     };
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const rawText = data.choices?.[0]?.message?.content;
     if (!rawText) return null;
     const parsed = JSON.parse(rawText) as {
       title?: unknown;
@@ -113,7 +122,7 @@ export async function POST(req: NextRequest) {
     }
 
     const plan =
-      (await generatePlanWithGemini(prompt)) ?? buildFallbackQueries(prompt);
+      (await generatePlanWithGroq(prompt)) ?? buildFallbackQueries(prompt);
 
     const seen = new Set<string>();
     const tracks: Track[] = [];
