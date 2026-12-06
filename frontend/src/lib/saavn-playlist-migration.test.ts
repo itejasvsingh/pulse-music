@@ -254,8 +254,8 @@ test("migration replaces matches across all three playlists and preserves unmatc
     }
   );
 
-  assert.equal(queries.length, 5);
-  assert.deepEqual(delays, [350, 350, 350, 350]);
+  assert.equal(queries.length, 6);
+  assert.deepEqual(delays, [350, 350, 350, 350, 350]);
   assert.deepEqual(
     result.map((playlist) => playlist.replacements.length),
     [1, 1, 1]
@@ -439,5 +439,38 @@ test("Pass 3 (findExactTitleArtistSaavnMatch) accepts 25s duration gap on exact 
     { delay: async () => {}, retryDelay: async () => {} }
   );
   assert.equal(migrated.tracks[0].id, "saavn-25s-gap");
+  assert.equal(migrated.tracks[0].source, "saavn");
+});
+
+test("selectTargetSaavnPlaylists matches 'The one' case-insensitively and migratePlaylistsToSaavn falls back to title-only query", async () => {
+  const original = track(
+    "yt-the-one",
+    "youtube",
+    "Husn (Official Video)",
+    "Anuv Jain",
+    218
+  );
+  const saavnMatch = track("saavn-the-one", "saavn", "Husn", "Anuv Jain", 218);
+
+  const selected = selectTargetSaavnPlaylists([
+    { id: "random-uuid", name: "The one", createdAt: 1, tracks: [original] },
+    { id: "other", name: "Chill", createdAt: 2, tracks: [] },
+  ]);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].name, "The one");
+
+  const queriesSeen: string[] = [];
+  const [migrated] = await migratePlaylistsToSaavn(
+    selected,
+    async (query) => {
+      queriesSeen.push(query);
+      return query === "husn" ? [saavnMatch] : [];
+    },
+    { delay: async () => {}, retryDelay: async () => {} }
+  );
+
+  assert.ok(queriesSeen.includes("husn anuv jain"));
+  assert.ok(queriesSeen.includes("husn"));
+  assert.equal(migrated.tracks[0].id, "saavn-the-one");
   assert.equal(migrated.tracks[0].source, "saavn");
 });

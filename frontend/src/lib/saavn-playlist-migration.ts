@@ -133,10 +133,19 @@ function getSaavnSearchQueries(
   track: Pick<Track, "title" | "artist">
 ): string[] {
   const artist = normalizeTrackText(getPrimaryArtist(track.artist));
-  if (!artist || GENERIC_ARTISTS.has(artist)) return [];
-  return getTitleVariants(track.title)
+  const titles = getTitleVariants(track.title);
+  if (!artist || GENERIC_ARTISTS.has(artist)) return titles;
+  return titles
     .map((title) => [title, artist].filter(Boolean).join(" "))
     .filter(Boolean);
+}
+
+function getTitleOnlyFallbackQuery(
+  track: Pick<Track, "title" | "artist">
+): string | null {
+  const variants = getTitleVariants(track.title);
+  const titleOnly = variants[variants.length - 1] || variants[0] || "";
+  return titleOnly.length >= 3 ? titleOnly : null;
 }
 
 function hasCleanArtistMatch(candidateArtist: string, targetArtist: string): boolean {
@@ -352,6 +361,7 @@ export async function migratePlaylistsToSaavn<
 
   const uniqueQueries = [...searchQueries];
   const candidatesByQuery = new Map<string, Track[]>();
+  const failedQueries = new Set<string>();
   for (const [index, query] of uniqueQueries.entries()) {
     if (index > 0) await searchDelay(SEARCH_DELAY_MS);
     try {
@@ -361,10 +371,46 @@ export async function migratePlaylistsToSaavn<
       );
     } catch (error) {
       if (!options.onSearchError) throw error;
+      failedQueries.add(query);
       candidatesByQuery.set(query, []);
       options.onSearchError?.(query, error);
     }
     options.onProgress?.({ searched: index + 1, total: uniqueQueries.length });
+  }
+
+  // Title-only fallback for tracks whose artist+title query succeeded but yielded no match
+  const fallbackQueries = new Set<string>();
+  for (const playlist of playlists) {
+    for (const original of playlist.tracks) {
+      if (original.source === "saavn") continue;
+      const primaryQueries = getSaavnSearchQueries(original);
+      if (primaryQueries.some((q) => failedQueries.has(q))) continue;
+      const primaryCandidates = primaryQueries.flatMap(
+        (q) => candidatesByQuery.get(q) ?? []
+      );
+      const hasPrimaryMatch =
+        findConfidentSaavnMatch(original, primaryCandidates) ||
+        findLooserSaavnMatch(original, primaryCandidates) ||
+        findExactTitleArtistSaavnMatch(original, primaryCandidates);
+      if (hasPrimaryMatch) continue;
+      const titleOnly = getTitleOnlyFallbackQuery(original);
+      if (titleOnly && !candidatesByQuery.has(titleOnly)) {
+        fallbackQueries.add(titleOnly);
+      }
+    }
+  }
+  for (const fallbackQuery of fallbackQueries) {
+    await searchDelay(SEARCH_DELAY_MS);
+    try {
+      candidatesByQuery.set(
+        fallbackQuery,
+        await searchWithRetry(search, fallbackQuery, retryDelay)
+      );
+    } catch (error) {
+      if (!options.onSearchError) throw error;
+      candidatesByQuery.set(fallbackQuery, []);
+      options.onSearchError?.(fallbackQuery, error);
+    }
   }
 
   let strictMatchCount = 0;
@@ -381,9 +427,13 @@ export async function migratePlaylistsToSaavn<
     const replacements: PlaylistTrackReplacement<T>[] = [];
     const tracks = playlist.tracks.map((original) => {
       if (original.source === "saavn") return original;
-      const candidates = getSaavnSearchQueries(original).flatMap(
-        (query) => candidatesByQuery.get(query) ?? []
-      );
+      const fallbackQuery = getTitleOnlyFallbackQuery(original);
+      const candidates = [
+        ...getSaavnSearchQueries(original).flatMap(
+          (query) => candidatesByQuery.get(query) ?? []
+        ),
+        ...(fallbackQuery ? (candidatesByQuery.get(fallbackQuery) ?? []) : []),
+      ];
       const strictMatch = findConfidentSaavnMatch(original, candidates);
       const looseMatch =
         !strictMatch || claimedIds.has(strictMatch.id)
