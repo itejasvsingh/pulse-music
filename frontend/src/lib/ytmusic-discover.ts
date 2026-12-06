@@ -1,4 +1,5 @@
 import { Innertube } from "youtubei.js";
+import { preferSaavnTracks } from "./trending-charts";
 import type {
   DiscoverAlbum,
   DiscoverArtist,
@@ -307,7 +308,7 @@ function isCleanTrendingSong(tr: Track | null, itemType?: unknown): tr is Track 
 
 export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
   const { data, stale } = await fetchCached(
-    "ytm:home:v5",
+    "ytm:home:v6",
     HOME_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -532,8 +533,12 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
 
       const artists = Array.from(artistMap.values()).slice(0, 12);
 
+      const trendingSongs = await preferSaavnTracks(
+        Array.from(songMap.values()).slice(0, 24)
+      );
+
       return {
-        trendingSongs: Array.from(songMap.values()).slice(0, 24),
+        trendingSongs,
         trendingAlbums: Array.from(albumMap.values()).slice(0, 18),
         topCharts: Array.from(chartMap.values()).slice(0, 18),
         trendingArtists: artists,
@@ -619,7 +624,7 @@ export async function getDiscoverArtist(artistId: string): Promise<{
   relatedArtists: DiscoverArtist[];
 }> {
   const { data } = await fetchCached(
-    `ytm:artist:${artistId}`,
+    `ytm:artist:v2:${artistId}`,
     DETAIL_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -671,9 +676,11 @@ export async function getDiscoverArtist(artistId: string): Promise<{
         }
       }
 
+      const resolvedTopTracks = await preferSaavnTracks(topTracks.slice(0, 20));
+
       return {
         artist: { id: artistId, name, image },
-        topTracks: topTracks.slice(0, 20),
+        topTracks: resolvedTopTracks,
         albums: albums.slice(0, 14),
         singles: singles.slice(0, 14),
         relatedArtists: relatedArtists.slice(0, 12),
@@ -686,8 +693,79 @@ export async function getDiscoverArtist(artistId: string): Promise<{
 export async function getDiscoverAlbum(
   albumId: string
 ): Promise<DiscoverCollectionDetail> {
+  if (albumId.startsWith("saavn:")) {
+    const rawId = albumId.slice("saavn:".length);
+    const { data } = await fetchCached(
+      `ytm:album:v2:${albumId}`,
+      DETAIL_CACHE_TTL_MS,
+      async () => {
+        const res = await fetch(
+          `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&_format=json&_marker=0&albumid=${encodeURIComponent(
+            rawId
+          )}`,
+          {
+            headers: {
+              "User-Agent": "Mozilla/5.0",
+              Accept: "application/json",
+              Referer: "https://www.jiosaavn.com/",
+            },
+            signal: AbortSignal.timeout(8_000),
+            cache: "no-store",
+          }
+        );
+        if (!res.ok) throw new Error("Failed to load Saavn album");
+        const json = (await res.json()) as {
+          title?: string;
+          primary_artists?: string;
+          image?: string;
+          year?: string;
+          songs?: Array<{
+            id?: string;
+            song?: string;
+            title?: string;
+            primary_artists?: string;
+            singers?: string;
+            album?: string;
+            image?: string;
+            duration?: string | number;
+          }>;
+        };
+        const title = (json.title || "Album").trim();
+        const image = (json.image || "").replace(
+          /-(?:50x50|150x150)\./i,
+          "-500x500."
+        );
+        const tracks: Track[] = (json.songs ?? [])
+          .filter((s) => Boolean(s?.id))
+          .map((s) => ({
+            id: String(s.id),
+            source: "saavn" as const,
+            title: (s.song || s.title || "Untitled").trim(),
+            artist: (s.primary_artists || s.singers || json.primary_artists || "Unknown Artist").trim(),
+            album: (s.album || title).trim(),
+            image: (s.image || image).replace(
+              /-(?:50x50|150x150)\./i,
+              "-500x500."
+            ),
+            duration: Number(s.duration) || 0,
+          }));
+
+        return {
+          id: albumId,
+          title,
+          subtitle: json.primary_artists || "JioSaavn",
+          image,
+          year: json.year,
+          type: "album" as const,
+          tracks,
+        };
+      }
+    );
+    return data;
+  }
+
   const { data } = await fetchCached(
-    `ytm:album:${albumId}`,
+    `ytm:album:v2:${albumId}`,
     DETAIL_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -702,9 +780,10 @@ export async function getDiscoverAlbum(
       const year = header.year ? String(header.year) : undefined;
 
       const contents = Array.isArray(raw.contents) ? raw.contents : [];
-      const tracks = contents
+      const rawTracks = contents
         .map((c) => mapResponsiveTrack(c, title))
         .filter((t): t is Track => t !== null);
+      const tracks = await preferSaavnTracks(rawTracks);
 
       return {
         id: albumId,
@@ -724,7 +803,7 @@ export async function getDiscoverPlaylist(
   playlistId: string
 ): Promise<DiscoverCollectionDetail> {
   const { data } = await fetchCached(
-    `ytm:playlist:${playlistId}`,
+    `ytm:playlist:v2:${playlistId}`,
     DETAIL_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -743,9 +822,11 @@ export async function getDiscoverPlaylist(
       const image = readThumbnail(header.thumbnail);
 
       const contents = Array.isArray(raw.contents) ? raw.contents : [];
-      const tracks = contents
+      const rawTracks = contents
         .map((c) => mapResponsiveTrack(c, title))
-        .filter((t): t is Track => t !== null);
+        .filter((t): t is Track => t !== null)
+        .slice(0, 50);
+      const tracks = await preferSaavnTracks(rawTracks);
 
       return {
         id: normalizedId,

@@ -76,7 +76,12 @@ export function HomeFeed({
   const [statsWindow, setStatsWindow] = useState<"month" | "all">("month");
   const [trendingTab, setTrendingTab] = useState<TrendingTab>("all");
   const [trendingCache, setTrendingCache] = useState<
-    Partial<Record<TrendingTab, { tracks: Track[]; sources: string[] }>>
+    Partial<
+      Record<
+        TrendingTab,
+        { tracks: Track[]; albums?: DiscoverAlbum[]; sources: string[] }
+      >
+    >
   >({});
   const [trendingLoadingTab, setTrendingLoadingTab] =
     useState<TrendingTab | null>("all");
@@ -108,6 +113,7 @@ export function HomeFeed({
         if (!res.ok) return;
         const json = (await res.json()) as {
           tracks?: Track[];
+          albums?: DiscoverAlbum[];
           sources?: string[];
         };
         if (!cancelled && Array.isArray(json.tracks)) {
@@ -115,6 +121,7 @@ export function HomeFeed({
             ...prev,
             [trendingTab]: {
               tracks: json.tracks ?? [],
+              albums: Array.isArray(json.albums) ? json.albums : undefined,
               sources: Array.isArray(json.sources) ? json.sources : [],
             },
           }));
@@ -136,7 +143,7 @@ export function HomeFeed({
     let cancelled = false;
 
     async function load() {
-      const cached = await db.homeCache.get("home-v5").catch(() => undefined);
+      const cached = await db.homeCache.get("home-v6").catch(() => undefined);
       if (!cancelled && cached?.data) {
         setFeed(cached.data as DiscoverHomeFeed);
         setLoading(false);
@@ -150,7 +157,7 @@ export function HomeFeed({
         setFeed(data);
         setOfflineFallback(Boolean(data.stale));
         await db.homeCache
-          .put({ key: "home-v5", data, updatedAt: Date.now() })
+          .put({ key: "home-v6", data, updatedAt: Date.now() })
           .catch(() => {});
       } catch {
         if (!cancelled && cached?.data) {
@@ -667,44 +674,52 @@ export function HomeFeed({
           )}
 
           {/* Trending Albums */}
-          {feed.trendingAlbums.length > 0 && (
-            <section className="space-y-2.5">
-              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                Trending Albums
-              </h2>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
-                {feed.trendingAlbums.map((alb) => (
-                  <button
-                    key={alb.id}
-                    type="button"
-                    onClick={() => onSelectAlbum(alb.id)}
-                    className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
-                  >
-                    <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
-                      {alb.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={alb.image}
-                          alt={alb.title}
-                          className="h-full w-full object-cover transition group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                          <Disc3 className="h-8 w-8" />
-                        </div>
-                      )}
-                    </div>
-                    <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                      {alb.title}
-                    </p>
-                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {alb.subtitle}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+          {(() => {
+            const saavnAlbums = trendingCache.all?.albums ?? [];
+            const combinedAlbums =
+              saavnAlbums.length > 0
+                ? [...saavnAlbums, ...feed.trendingAlbums]
+                : feed.trendingAlbums;
+            if (combinedAlbums.length === 0) return null;
+            return (
+              <section className="space-y-2.5">
+                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                  Trending Albums
+                </h2>
+                <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+                  {combinedAlbums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => onSelectAlbum(alb.id)}
+                      className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                    >
+                      <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
+                        {alb.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={alb.image}
+                            alt={alb.title}
+                            className="h-full w-full object-cover transition group-hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                            <Disc3 className="h-8 w-8" />
+                          </div>
+                        )}
+                      </div>
+                      <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        {alb.title}
+                      </p>
+                      <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {alb.subtitle}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Trending Artists */}
           {feed.trendingArtists.length > 0 && (

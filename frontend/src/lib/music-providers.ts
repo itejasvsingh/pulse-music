@@ -429,6 +429,25 @@ export async function findStrictYouTubeTrack(
   return null;
 }
 
+export async function findStrictFreeYouTubeTrack(
+  title: string,
+  artist: string,
+  durationSeconds: number
+): Promise<Track | null> {
+  const normTitle = normalizeTrackText(title);
+  const normArtist = normalizeTrackText(artist);
+  if (!normTitle) return null;
+
+  const query = [normArtist, normTitle].filter(Boolean).join(" ").trim();
+  const candidates = await searchPipedYouTube(query, "music_songs", 4000);
+  for (const c of candidates) {
+    if (isStrictTrackMatch(c, title, artist, durationSeconds)) {
+      return c;
+    }
+  }
+  return null;
+}
+
 export function extractYouTubeUrlId(input: string): string | null {
   const trimmed = input.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;

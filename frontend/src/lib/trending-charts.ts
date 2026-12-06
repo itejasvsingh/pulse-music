@@ -1,11 +1,11 @@
 import { isStrictTrackMatch, normalizeTrackText } from "./matcher.ts";
 import {
   decodeHtml,
-  findStrictYouTubeTrack,
+  findStrictFreeYouTubeTrack,
   searchSaavn,
 } from "./music-providers.ts";
 import { fetchPublicSpotifyPlaylist } from "./spotify-public.ts";
-import type { Track } from "./types.ts";
+import type { DiscoverAlbum, Track } from "./types.ts";
 
 export type TrendingTab = "all" | "spotify" | "hindi" | "punjabi" | "tamil";
 
@@ -20,6 +20,7 @@ export interface ChartEntry {
 export interface TrendingChartResponse {
   tab: TrendingTab;
   tracks: Track[];
+  albums?: DiscoverAlbum[];
   sources: string[];
   updatedAt: number;
 }
@@ -169,26 +170,11 @@ function mapJioSaavnPlaylistSong(song: JioSaavnPlaylistSong): Track | null {
   };
 }
 
-export async function fetchJioSaavnChartPlaylist(
-  query: string,
+export async function fetchJioSaavnPlaylistById(
+  listId: string,
   limit = 50
 ): Promise<Track[]> {
   try {
-    const searchUrl = `${JIOSAAVN_OFFICIAL_API}?__call=search.getPlaylistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${encodeURIComponent(
-      query
-    )}`;
-    const searchRes = await fetch(searchUrl, {
-      headers: JIOSAAVN_HEADERS,
-      signal: AbortSignal.timeout(8_000),
-      cache: "no-store",
-    });
-    if (!searchRes.ok) return [];
-    const searchJson = (await searchRes.json()) as {
-      results?: Array<{ id?: string }>;
-    };
-    const listId = searchJson?.results?.[0]?.id;
-    if (!listId) return [];
-
     const detailsUrl = `${JIOSAAVN_OFFICIAL_API}?__call=playlist.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&listid=${encodeURIComponent(
       listId
     )}`;
@@ -214,20 +200,117 @@ export async function fetchJioSaavnChartPlaylist(
   }
 }
 
+export async function fetchJioSaavnChartPlaylist(
+  query: string,
+  limit = 50
+): Promise<Track[]> {
+  try {
+    const searchUrl = `${JIOSAAVN_OFFICIAL_API}?__call=search.getPlaylistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${encodeURIComponent(
+      query
+    )}`;
+    const searchRes = await fetch(searchUrl, {
+      headers: JIOSAAVN_HEADERS,
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!searchRes.ok) return [];
+    const searchJson = (await searchRes.json()) as {
+      results?: Array<{ id?: string }>;
+    };
+    const listId = searchJson?.results?.[0]?.id;
+    if (!listId) return [];
+
+    return fetchJioSaavnPlaylistById(listId, limit);
+  } catch {
+    return [];
+  }
+}
+
+interface JioSaavnHomepageData {
+  charts?: Array<{
+    listid?: string;
+    listname?: string;
+  }>;
+  new_albums?: Array<{
+    albumid?: string;
+    title?: string;
+    text?: string;
+    image?: string;
+    year?: string;
+    Artist?: {
+      music?: Array<{ name?: string }>;
+    };
+  }>;
+}
+
+export async function fetchJioSaavnHomepageChartsAndAlbums(): Promise<{
+  topChartListId: string | null;
+  albums: DiscoverAlbum[];
+}> {
+  try {
+    const res = await fetch(
+      `${JIOSAAVN_OFFICIAL_API}?__call=content.getHomepageData&_format=json&_marker=0`,
+      {
+        headers: JIOSAAVN_HEADERS,
+        signal: AbortSignal.timeout(8_000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return { topChartListId: null, albums: [] };
+    const json = (await res.json()) as JioSaavnHomepageData;
+    const topChartListId = json?.charts?.[0]?.listid?.trim() || null;
+    const rawAlbums = Array.isArray(json?.new_albums) ? json.new_albums : [];
+    const albums: DiscoverAlbum[] = [];
+    for (const alb of rawAlbums) {
+      const id = (alb?.albumid || "").trim();
+      const title = decodeHtml((alb?.title || alb?.text || "").trim());
+      if (!id || !title) continue;
+      const artists =
+        alb.Artist?.music
+          ?.map((a) => decodeHtml((a?.name || "").trim()))
+          .filter(Boolean)
+          .join(", ") || "New Release";
+      albums.push({
+        id: `saavn:${id}`,
+        title,
+        subtitle: artists,
+        image: (alb.image || "").replace(/-(?:50x50|150x150)\./i, "-500x500."),
+        year: alb.year,
+        source: "saavn",
+      });
+    }
+    return { topChartListId, albums };
+  } catch {
+    return { topChartListId: null, albums: [] };
+  }
+}
+
+export function cleanTitleForSaavnSearch(title: string): string {
+  return normalizeTrackText(
+    title
+      .replace(/\(\s*from\s+[^)]+\)/gi, "")
+      .replace(/\[\s*from\s+[^\]]+\]/gi, "")
+  );
+}
+
 export async function resolveEntryToSaavnTrack(
-  entry: ChartEntry,
+  entry: Pick<ChartEntry, "title" | "artist" | "duration">,
   searchFn: (query: string, limit?: number) => Promise<Track[]> = (q, l) =>
     searchSaavn(q, l)
 ): Promise<Track | null> {
   const primaryArtist = extractPrimaryArtist(entry.artist);
-  const query = [normalizeTrackText(entry.title), normalizeTrackText(primaryArtist)]
+  const cleanTitle = cleanTitleForSaavnSearch(entry.title);
+  const query = [cleanTitle, normalizeTrackText(primaryArtist)]
     .filter(Boolean)
     .join(" ")
     .trim();
   if (!query) return null;
 
   try {
-    const candidates = await searchFn(query, 6);
+    let candidates = await searchFn(query, 6);
+    if (candidates.length === 0 && cleanTitle && cleanTitle !== query) {
+      candidates = await searchFn(cleanTitle, 6);
+    }
     for (const candidate of candidates) {
       if (candidate.source !== "saavn" || !candidate.id) continue;
       if (
@@ -253,13 +336,42 @@ export async function resolveEntryToSaavnTrack(
   }
 }
 
+export async function preferSaavnTracks(
+  tracks: Track[],
+  batchSize = RESOLUTION_BATCH_SIZE,
+  searchFn: (query: string, limit?: number) => Promise<Track[]> = (q, l) =>
+    searchSaavn(q, l)
+): Promise<Track[]> {
+  if (tracks.length === 0) return tracks;
+  const resolved = [...tracks];
+  for (let i = 0; i < tracks.length; i += batchSize) {
+    const batch = tracks.slice(i, i + batchSize);
+    const matches = await Promise.all(
+      batch.map((t) =>
+        t.source === "saavn"
+          ? Promise.resolve(t)
+          : resolveEntryToSaavnTrack(
+              { title: t.title, artist: t.artist, duration: t.duration },
+              searchFn
+            )
+      )
+    );
+    for (let j = 0; j < matches.length; j++) {
+      if (matches[j]) {
+        resolved[i + j] = matches[j]!;
+      }
+    }
+  }
+  return resolved;
+}
+
 export async function resolveEntriesInBatches(
   entries: ChartEntry[],
   searchFn: (query: string, limit?: number) => Promise<Track[]> = (q, l) =>
     searchSaavn(q, l),
   batchSize = RESOLUTION_BATCH_SIZE,
   ytFallbackFn: (entry: ChartEntry) => Promise<Track | null> = (entry) =>
-    findStrictYouTubeTrack(
+    findStrictFreeYouTubeTrack(
       entry.title,
       extractPrimaryArtist(entry.artist),
       entry.duration ?? 0
@@ -305,6 +417,9 @@ export function rankAndDeduplicateTracks(
 
     const existing = byKey.get(key);
     if (existing) {
+      if (existing.track.source !== "saavn" && item.track.source === "saavn") {
+        existing.track = item.track;
+      }
       if (!existing.charts.has(item.sourceChart)) {
         existing.charts.add(item.sourceChart);
         existing.rankSum += item.rank;
@@ -382,11 +497,15 @@ async function buildTrendingForTab(
   }
 
   // tab === "all" ("Top 50 India")
-  const [spotifyEntries, appleEntries, saavnTracks] = await Promise.all([
+  const [spotifyEntries, appleEntries, jioHome] = await Promise.all([
     fetchSpotifyIndiaTop50(),
     fetchAppleMusicIndiaTop50(),
-    fetchJioSaavnChartPlaylist("Trending Today", 50),
+    fetchJioSaavnHomepageChartsAndAlbums(),
   ]);
+
+  const saavnTracks = jioHome.topChartListId
+    ? await fetchJioSaavnPlaylistById(jioHome.topChartListId, 50)
+    : await fetchJioSaavnChartPlaylist("Trending Today", 50);
 
   const toResolve: ChartEntry[] = [];
   const seenKeys = new Set<string>();
@@ -443,6 +562,7 @@ async function buildTrendingForTab(
   return {
     tab: "all",
     tracks: rankAndDeduplicateTracks(combined, 50),
+    albums: jioHome.albums,
     sources,
     updatedAt,
   };
