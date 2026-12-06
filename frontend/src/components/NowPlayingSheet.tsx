@@ -95,6 +95,7 @@ interface NowPlayingScrubberProps {
   effectiveDuration: number;
   subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
   onSeek: (time: number) => void;
+  onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
 function NowPlayingScrubber({
@@ -102,6 +103,7 @@ function NowPlayingScrubber({
   effectiveDuration,
   subscribePlaybackTime,
   onSeek,
+  onScrubbingChange,
 }: NowPlayingScrubberProps) {
   const [time, setTime] = useState(initialTime);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -147,10 +149,8 @@ function NowPlayingScrubber({
   }, []);
 
   const displayedTime = isScrubbing ? scrubTime : time;
-  const scrubPct =
-    effectiveDuration > 0
-      ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100))
-      : 0;
+  const visualDuration = effectiveDuration > 0 ? effectiveDuration : 100;
+  const scrubPct = Math.min(100, Math.max(0, (displayedTime / visualDuration) * 100));
 
   const computeSpeedFromDy = (dyAbs: number): 1 | 0.5 | 0.25 => {
     if (dyAbs >= 80) return 0.25;
@@ -159,10 +159,7 @@ function NowPlayingScrubber({
   };
 
   const applyVisualPosition = (nextTime: number, speed: 1 | 0.5 | 0.25) => {
-    const pct =
-      effectiveDuration > 0
-        ? Math.min(100, Math.max(0, (nextTime / effectiveDuration) * 100))
-        : 0;
+    const pct = Math.min(100, Math.max(0, (nextTime / visualDuration) * 100));
     if (fillRef.current) {
       fillRef.current.style.width = `${pct}%`;
     }
@@ -188,6 +185,59 @@ function NowPlayingScrubber({
     });
   };
 
+  const startScrubAt = (clientX: number, clientY: number, pointerId: number | null) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio =
+      rect.width > 0
+        ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+        : 0;
+    const initialTapTime = ratio * visualDuration;
+
+    dragRef.current = {
+      active: true,
+      pointerId,
+      startY: clientY,
+      lastX: clientX,
+      curTime: initialTapTime,
+      speed: 1,
+      rafId: dragRef.current.rafId,
+    };
+    setScrubSpeed(1);
+    setScrubTime(initialTapTime);
+    setIsScrubbing(true);
+    onScrubbingChange?.(true);
+    scheduleVisualUpdate(initialTapTime, 1);
+  };
+
+  const moveScrubTo = (clientX: number, clientY: number) => {
+    if (!dragRef.current.active) return;
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.max(120, rect.width);
+    const dyAbs = Math.abs(clientY - dragRef.current.startY);
+    const speed = computeSpeedFromDy(dyAbs);
+
+    let next: number;
+    if (speed === 1) {
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / width));
+      next = ratio * visualDuration;
+    } else {
+      const dx = clientX - dragRef.current.lastX;
+      const deltaSec = (dx / width) * visualDuration * speed;
+      next = Math.max(0, Math.min(visualDuration, dragRef.current.curTime + deltaSec));
+    }
+    dragRef.current.curTime = next;
+    dragRef.current.lastX = clientX;
+    if (dragRef.current.speed !== speed) {
+      dragRef.current.speed = speed;
+      setScrubSpeed(speed);
+    }
+    scheduleVisualUpdate(next, speed);
+  };
+
   const finishScrub = () => {
     if (!dragRef.current.active) return;
     const finalTime = dragRef.current.curTime;
@@ -198,7 +248,10 @@ function NowPlayingScrubber({
     setTime(finalTime);
     setScrubSpeed(1);
     setIsScrubbing(false);
-    onSeek(finalTime);
+    onScrubbingChange?.(false);
+    if (effectiveDuration > 0) {
+      onSeek(finalTime);
+    }
   };
 
   return (
@@ -223,7 +276,7 @@ function NowPlayingScrubber({
         tabIndex={0}
         aria-label="Seek audio position"
         aria-valuemin={0}
-        aria-valuemax={Math.round(effectiveDuration || 100)}
+        aria-valuemax={Math.round(visualDuration)}
         aria-valuenow={Math.round(displayedTime)}
         onKeyDown={(e) => {
           const step = 5;
@@ -236,78 +289,51 @@ function NowPlayingScrubber({
           }
         }}
         onPointerDown={(e) => {
+          if (e.pointerType === "touch") return;
           e.stopPropagation();
-          const el = trackRef.current;
-          if (!el) return;
           try {
-            el.setPointerCapture(e.pointerId);
+            trackRef.current?.setPointerCapture(e.pointerId);
           } catch {
-            // Ignore capture errors on synthetic events
+            // Ignore capture errors
           }
-          const rect = el.getBoundingClientRect();
-          const ratio =
-            rect.width > 0
-              ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-              : 0;
-          const initialTapTime =
-            effectiveDuration > 0 ? ratio * effectiveDuration : 0;
-
-          dragRef.current = {
-            active: true,
-            pointerId: e.pointerId,
-            startY: e.clientY,
-            lastX: e.clientX,
-            curTime: initialTapTime,
-            speed: 1,
-            rafId: dragRef.current.rafId,
-          };
-          setScrubSpeed(1);
-          setScrubTime(initialTapTime);
-          setIsScrubbing(true);
-          scheduleVisualUpdate(initialTapTime, 1);
+          startScrubAt(e.clientX, e.clientY, e.pointerId);
         }}
         onPointerMove={(e) => {
-          if (!dragRef.current.active || effectiveDuration <= 0) return;
+          if (e.pointerType === "touch") return;
           e.stopPropagation();
-          const el = trackRef.current;
-          if (!el) return;
-          const rect = el.getBoundingClientRect();
-          const width = Math.max(120, rect.width);
-          const dyAbs = Math.abs(e.clientY - dragRef.current.startY);
-          const speed = computeSpeedFromDy(dyAbs);
-
-          let next: number;
-          if (speed === 1) {
-            const ratio = Math.min(
-              1,
-              Math.max(0, (e.clientX - rect.left) / width)
-            );
-            next = ratio * effectiveDuration;
-          } else {
-            const dx = e.clientX - dragRef.current.lastX;
-            const deltaSec = (dx / width) * effectiveDuration * speed;
-            next = Math.max(
-              0,
-              Math.min(effectiveDuration, dragRef.current.curTime + deltaSec)
-            );
-          }
-          dragRef.current.curTime = next;
-          dragRef.current.lastX = e.clientX;
-          if (dragRef.current.speed !== speed) {
-            dragRef.current.speed = speed;
-            setScrubSpeed(speed);
-          }
-          scheduleVisualUpdate(next, speed);
+          moveScrubTo(e.clientX, e.clientY);
         }}
         onPointerUp={(e) => {
+          if (e.pointerType === "touch") return;
           e.stopPropagation();
           finishScrub();
         }}
         onPointerCancel={(e) => {
+          if (e.pointerType === "touch") return;
           e.stopPropagation();
           finishScrub();
         }}
-        className="relative flex h-9 w-full cursor-pointer items-center touch-none"
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          if (e.touches.length !== 1) return;
+          const t = e.touches[0];
+          startScrubAt(t.clientX, t.clientY, null);
+        }}
+        onTouchMove={(e) => {
+          e.stopPropagation();
+          if (e.touches.length !== 1) return;
+          const t = e.touches[0];
+          moveScrubTo(t.clientX, t.clientY);
+        }}
+        onTouchEnd={(e) => {
+          e.stopPropagation();
+          finishScrub();
+        }}
+        onTouchCancel={(e) => {
+          e.stopPropagation();
+          finishScrub();
+        }}
+        className="relative flex h-10 w-full cursor-pointer items-center touch-none"
       >
         <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
           <div
@@ -584,6 +610,7 @@ export function NowPlayingSheet({
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [sheetScrubbing, setSheetScrubbing] = useState(false);
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedState, setTranslatedState] = useState<{
     trackId: string;
@@ -768,7 +795,7 @@ export function NowPlayingSheet({
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: "100%", opacity: 0.92 }}
           transition={PULSE_SPRING}
-          drag="y"
+          drag={sheetScrubbing ? false : "y"}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0.08, bottom: 0.55 }}
           dragSnapToOrigin
@@ -1296,6 +1323,7 @@ export function NowPlayingSheet({
               effectiveDuration={effectiveDuration}
               subscribePlaybackTime={subscribePlaybackTime}
               onSeek={onSeek}
+              onScrubbingChange={setSheetScrubbing}
             />
 
             {/* Transport Controls */}

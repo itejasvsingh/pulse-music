@@ -105,7 +105,6 @@ import {
 } from "@/lib/firebase";
 import {
   computeCrossfadeGains,
-  createLocalAudioEqGraph,
   type EqPresetId,
   type LocalAudioEqGraph,
 } from "@/lib/audio-eq";
@@ -1121,11 +1120,11 @@ export default function PulseApp() {
     "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
   const unlockAudio = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (!audio.src) {
-      audio.src = SILENT_WAV;
-      audio.play().catch(() => {});
+    for (const el of [audioARef.current, audioBRef.current]) {
+      if (el && !el.src) {
+        el.src = SILENT_WAV;
+        el.play().catch(() => {});
+      }
     }
   }, []);
 
@@ -1193,12 +1192,10 @@ export default function PulseApp() {
       cancelPreloadAndCrossfade();
       const reqId = ++playReqSeqRef.current;
       userPausedRef.current = true;
-      for (const el of [audioARef.current, audioBRef.current, localEqAudioRef.current]) {
+      for (const el of [audioARef.current, audioBRef.current]) {
         if (el) {
           el.pause();
           el.volume = 1;
-          el.removeAttribute("src");
-          el.load();
         }
       }
       if (playTapTimeRef.current === null) {
@@ -1270,21 +1267,9 @@ export default function PulseApp() {
         ytRetryStageRef.current[track.id] = 0;
         setIsOfflinePlayback(resolved.isOffline);
 
-        // Route local IndexedDB blob playback with active EQ to the isolated localEqAudioRef
-        // so audioARef/audioBRef are never tainted by createMediaElementSource().
-        if (resolved.isOffline && eqPresetRef.current !== "flat" && localEqAudioRef.current) {
-          targetAudio = localEqAudioRef.current;
-          activeDeckRef.current = "EQ";
-          if (!eqGraphRef.current) {
-            eqGraphRef.current = createLocalAudioEqGraph(localEqAudioRef.current);
-          }
-          eqGraphRef.current?.applyPreset(eqPresetRef.current);
-          await eqGraphRef.current?.resume();
-        } else {
-          const nextDeck: "A" | "B" = activeDeckRef.current === "B" ? "B" : "A";
-          targetAudio = (nextDeck === "B" ? audioBRef.current : audioARef.current) ?? primaryDeckEl;
-          activeDeckRef.current = nextDeck;
-        }
+        const nextDeck: "A" | "B" = activeDeckRef.current === "B" ? "B" : "A";
+        targetAudio = (nextDeck === "B" ? audioBRef.current : audioARef.current) ?? primaryDeckEl;
+        activeDeckRef.current = nextDeck;
         audioRef.current = targetAudio;
         targetAudio.volume = 1;
         targetAudio.src = resolved.url;
