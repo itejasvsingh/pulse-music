@@ -1,4 +1,56 @@
 export const SERVER_SYNC_TIMEOUT_MS = 15_000;
+export const COMMIT_TIMEOUT_MS = 20_000;
+export const BATCH_OPS_LIMIT = 100;
+
+export async function commitBatchWithTimeout(options: {
+  playlistName: string;
+  batchIndex: number;
+  totalBatches: number;
+  opCount: number;
+  commit: () => Promise<void>;
+  timeoutMs?: number;
+  log?: (message: string) => void;
+}): Promise<void> {
+  const {
+    playlistName,
+    batchIndex,
+    totalBatches,
+    opCount,
+    commit,
+    timeoutMs = COMMIT_TIMEOUT_MS,
+    log = console.info,
+  } = options;
+
+  const startedAt = Date.now();
+  log(
+    `[Pulse Firebase] ${playlistName}: committing batch ${batchIndex}/${totalBatches} (${opCount} ops)...`
+  );
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      commit(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `[Pulse Firebase] ${playlistName}: batch ${batchIndex}/${totalBatches} commit timed out after ${timeoutMs}ms`
+              )
+            ),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
+  const elapsedMs = Date.now() - startedAt;
+  log(
+    `[Pulse Firebase] ${playlistName}: committed batch ${batchIndex}/${totalBatches} in ${elapsedMs} ms`
+  );
+}
 
 export async function verifyServerPlaylistSync(options: {
   playlistName: string;

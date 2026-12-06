@@ -62,6 +62,7 @@ import {
   getUserProfile,
   importCloudLibrary,
   mergeLocalLibraryToFirestore,
+  probeCloudPlaylistWrite,
   replaceCloudPlaylistContents,
   removeCloudPlaylistTrack,
   renameCloudPlaylist,
@@ -173,6 +174,7 @@ export default function PulseApp() {
   const [cloudSyncStatus, setCloudSyncStatus] = useState<
     "idle" | "syncing" | "synced" | "failed"
   >("idle");
+  const [isTestingCloudWrite, setIsTestingCloudWrite] = useState(false);
   const [optimisticLikes, setOptimisticLikes] = useState<
     Record<string, boolean>
   >({});
@@ -2545,6 +2547,17 @@ export default function PulseApp() {
     [canMigrateSaavnPlaylists, isImportingLikedCsv, showToast, user]
   );
 
+  const handleTestCloudWrite = useCallback(async () => {
+    if (!user?.uid || !canMigrateSaavnPlaylists || isTestingCloudWrite) return;
+    setIsTestingCloudWrite(true);
+    try {
+      const result = await probeCloudPlaylistWrite(user.uid);
+      showToast(result.detail);
+    } finally {
+      setIsTestingCloudWrite(false);
+    }
+  }, [canMigrateSaavnPlaylists, isTestingCloudWrite, showToast, user]);
+
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
       prev === "off" ? "all" : prev === "all" ? "one" : "off"
@@ -2762,6 +2775,9 @@ export default function PulseApp() {
             onImportLikedCsv={(file) => void handleImportLikedCsv(file)}
             cloudSyncStatus={cloudSyncStatus}
             onRetryCloudSync={() => void handleRetryCloudSync()}
+            canTestCloudWrite={canMigrateSaavnPlaylists}
+            isTestingCloudWrite={isTestingCloudWrite}
+            onTestCloudWrite={() => void handleTestCloudWrite()}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}

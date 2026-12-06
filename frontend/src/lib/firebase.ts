@@ -18,6 +18,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   getFirestore,
@@ -41,7 +42,11 @@ import {
   getNonTargetSeededPlaylistIdsToRemove,
   normalizePlaylistKey,
 } from "./account-seed";
-import { verifyServerPlaylistSync } from "./cloud-sync-verify";
+import {
+  BATCH_OPS_LIMIT,
+  commitBatchWithTimeout,
+  verifyServerPlaylistSync,
+} from "./cloud-sync-verify";
 import { db } from "./db";
 import type { Track, TrackSource } from "./types";
 
@@ -84,6 +89,60 @@ function ensureFirebase(): { app: FirebaseApp; auth: Auth; firestore: Firestore 
     }
   }
   return { app: cachedApp, auth: cachedAuth, firestore: cachedFirestore };
+}
+
+function formatFirebaseError(err: unknown): { code: string; message: string } {
+  const codeRaw =
+    typeof err === "object" && err !== null && "code" in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+  const code = typeof codeRaw === "string" && codeRaw ? codeRaw : "unknown";
+  const message = err instanceof Error ? err.message : String(err);
+  return { code, message };
+}
+
+export async function probeCloudPlaylistWrite(
+  uid: string
+): Promise<{ ok: boolean; detail: string }> {
+  const fb = ensureFirebase();
+  if (!fb) {
+    return { ok: false, detail: "Firebase is not configured" };
+  }
+  const probeRef = doc(fb.firestore, "users", uid, "playlists", "_probe");
+  const payload = stripUndefinedFields({
+    name: "Pulse Sync Probe",
+    createdAt: Date.now(),
+  });
+  try {
+    await commitBatchWithTimeout({
+      playlistName: "_probe",
+      batchIndex: 1,
+      totalBatches: 1,
+      opCount: 1,
+      commit: () => setDoc(probeRef, payload),
+    });
+    const snap = await getDocFromServer(probeRef);
+    const exists = snap.exists();
+    console.info(
+      `[Pulse Firebase] Cloud write probe succeeded for uid=${uid} (exists=${exists})`
+    );
+    return {
+      ok: exists,
+      detail: exists
+        ? "Cloud write OK (verified on server)"
+        : "Probe doc missing on server after write",
+    };
+  } catch (err) {
+    const { code, message } = formatFirebaseError(err);
+    console.error(
+      `[Pulse Firebase] Cloud write probe failed for uid=${uid}: code=${code} message=${message}`,
+      err
+    );
+    return {
+      ok: false,
+      detail: code !== "unknown" ? `${code}: ${message}` : message,
+    };
+  }
 }
 
 let lastLoggedAuthUid: string | null = null;
@@ -1067,12 +1126,21 @@ export async function replaceCloudPlaylistContents(
   }
 
   try {
-    for (let offset = 0; offset < ops.length; offset += 450) {
+    const totalBatches = Math.max(1, Math.ceil(ops.length / BATCH_OPS_LIMIT));
+    for (let offset = 0; offset < ops.length; offset += BATCH_OPS_LIMIT) {
+      const batchIndex = Math.floor(offset / BATCH_OPS_LIMIT) + 1;
+      const slice = ops.slice(offset, offset + BATCH_OPS_LIMIT);
       const batch = writeBatch(fb.firestore);
-      for (const apply of ops.slice(offset, offset + 450)) {
+      for (const apply of slice) {
         apply(batch);
       }
-      await batch.commit();
+      await commitBatchWithTimeout({
+        playlistName: playlist.name,
+        batchIndex,
+        totalBatches,
+        opCount: slice.length,
+        commit: () => batch.commit(),
+      });
     }
     await verifyServerPlaylistSync({
       playlistName: playlist.name,
@@ -1081,8 +1149,9 @@ export async function replaceCloudPlaylistContents(
       getServerTrackCount: async () => (await getDocsFromServer(tracksRef)).size,
     });
   } catch (err) {
+    const { code, message } = formatFirebaseError(err);
     console.error(
-      `[Pulse Firebase] Failed to replace playlist "${playlist.name}" (${playlist.id}) for uid=${uid}:`,
+      `[Pulse Firebase] Failed to replace playlist "${playlist.name}" (${playlist.id}) for uid=${uid}: code=${code} message=${message}`,
       err
     );
     throw err;
@@ -1202,12 +1271,21 @@ export async function upsertSeededCloudPlaylist(
   }
 
   try {
-    for (let i = 0; i < ops.length; i += 450) {
+    const totalBatches = Math.max(1, Math.ceil(ops.length / BATCH_OPS_LIMIT));
+    for (let i = 0; i < ops.length; i += BATCH_OPS_LIMIT) {
+      const batchIndex = Math.floor(i / BATCH_OPS_LIMIT) + 1;
+      const slice = ops.slice(i, i + BATCH_OPS_LIMIT);
       const batch = writeBatch(firestore);
-      for (const apply of ops.slice(i, i + 450)) {
+      for (const apply of slice) {
         apply(batch);
       }
-      await batch.commit();
+      await commitBatchWithTimeout({
+        playlistName: name,
+        batchIndex,
+        totalBatches,
+        opCount: slice.length,
+        commit: () => batch.commit(),
+      });
     }
     await verifyServerPlaylistSync({
       playlistName: name,
@@ -1221,8 +1299,9 @@ export async function upsertSeededCloudPlaylist(
         ).size,
     });
   } catch (err) {
+    const { code, message } = formatFirebaseError(err);
     console.error(
-      `[Pulse Firebase] Failed to upsert seeded playlist "${name}" (${targetId}) for uid=${uid}:`,
+      `[Pulse Firebase] Failed to upsert seeded playlist "${name}" (${targetId}) for uid=${uid}: code=${code} message=${message}`,
       err
     );
     throw err;
