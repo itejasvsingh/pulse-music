@@ -2993,18 +2993,23 @@ export default function PulseApp() {
                   }
                 })
                 .catch(() => {});
+              const wasOffline = offlineIdSet.has(track.id);
               if (user && typeof selectedPlaylistId === "string") {
                 await removeCloudPlaylistTrack(
                   user.uid,
                   selectedPlaylistId,
                   track.id
                 );
-                showToast("Removed from playlist");
               } else if (typeof selectedPlaylistId === "number") {
                 await db.playlistTracks
                   .where("[playlistId+id]")
                   .equals([selectedPlaylistId, track.id])
                   .delete();
+              }
+              if (wasOffline) {
+                await handleDeleteOffline(track).catch(() => {});
+                showToast("Removed from playlist & downloads");
+              } else {
                 showToast("Removed from playlist");
               }
             }}
