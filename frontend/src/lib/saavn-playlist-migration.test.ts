@@ -255,7 +255,7 @@ test("migration replaces matches across all three playlists and preserves unmatc
   );
 
   assert.equal(queries.length, 6);
-  assert.deepEqual(delays, [350, 350, 350, 350, 350]);
+  assert.deepEqual(delays, []);
   assert.deepEqual(
     result.map((playlist) => playlist.replacements.length),
     [1, 1, 1]

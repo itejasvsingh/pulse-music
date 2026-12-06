@@ -207,6 +207,10 @@ export default function PulseApp() {
   const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
   const saavnMigrationRunningRef = useRef(false);
   const attemptedSaavnPlaylistsRef = useRef<Set<string>>(new Set());
+  const selectedPlaylistIdRef = useRef<string | number | null>(null);
+  useEffect(() => {
+    selectedPlaylistIdRef.current = selectedPlaylistId;
+  }, [selectedPlaylistId]);
   const ytRetryStageRef = useRef<Record<string, number>>({});
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
@@ -2247,13 +2251,17 @@ export default function PulseApp() {
           mergedMap.set(pl.id, pl);
         }
       }
+      const getPriority = (name: string): number => {
+        const norm = name.trim().toLowerCase();
+        if (norm === "the one") return 0;
+        if (norm === "gym" || norm === "gym mix" || norm === "gym playlist") return 1;
+        return 2;
+      };
       const targetPlaylists = selectTargetSaavnPlaylists(
         Array.from(mergedMap.values())
       ).sort((a, b) => {
-        const aIsTheOne = a.name.trim().toLowerCase() === "the one" ? 0 : 1;
-        const bIsTheOne = b.name.trim().toLowerCase() === "the one" ? 0 : 1;
-        if (aIsTheOne !== bIsTheOne) return aIsTheOne - bIsTheOne;
-        return a.tracks.length - b.tracks.length;
+        const diff = getPriority(a.name) - getPriority(b.name);
+        return diff !== 0 ? diff : a.tracks.length - b.tracks.length;
       });
       console.log(
         "[Pulse Saavn] Selected playlists:",
@@ -2326,7 +2334,7 @@ export default function PulseApp() {
           addedAt: track.addedAt ?? Date.now() + order,
           order,
         }));
-        // Persist immediately to Dexie first so Firestore transport failures never block local Saavn upgrades
+        // Persist immediately to Dexie and refresh open playlist state so UI flips from YT to Saavn live
         await putAccountOwnedCloudPlaylistInDexie(
           migrationUser.uid,
           {
@@ -2341,6 +2349,11 @@ export default function PulseApp() {
             err
           );
         });
+        if (selectedPlaylistIdRef.current === playlist.id) {
+          setCloudPlaylistTracks(
+            tracks.map((t) => ({ ...t, playlistId: playlist.id }))
+          );
+        }
 
         try {
           await replaceCloudPlaylistContents(migrationUser.uid, {
@@ -2379,7 +2392,7 @@ export default function PulseApp() {
       if (ok) {
         await db.syncMeta
           .put({
-            key: `saavn_auto_migration_v8:${user.uid}`,
+            key: `saavn_auto_migration_v9:${user.uid}`,
             value: "1",
             updatedAt: Date.now(),
           })
@@ -2411,7 +2424,7 @@ export default function PulseApp() {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     let cancelled = false;
     const activeUid = user.uid;
-    const autoKey = `saavn_auto_migration_v8:${activeUid}`;
+    const autoKey = `saavn_auto_migration_v9:${activeUid}`;
 
     void db.syncMeta
       .get(autoKey)

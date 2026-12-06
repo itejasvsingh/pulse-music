@@ -33,7 +33,8 @@ export interface SaavnMigrationProgress {
 type SaavnSearch = (query: string, limit: number) => Promise<Track[]>;
 type Delay = (milliseconds: number) => Promise<void>;
 
-const SEARCH_DELAY_MS = 350;
+const SEARCH_BATCH_SIZE = 6;
+const SEARCH_BATCH_DELAY_MS = 150;
 const RETRY_BASE_DELAY_MS = 500;
 const MAX_SEARCH_RETRIES = 3;
 export const SAAVN_PLAYLIST_TARGET_LABELS = [
@@ -413,20 +414,31 @@ export async function migratePlaylistsToSaavn<
   const uniqueQueries = [...searchQueries];
   const candidatesByQuery = new Map<string, Track[]>();
   const failedQueries = new Set<string>();
-  for (const [index, query] of uniqueQueries.entries()) {
-    if (index > 0) await searchDelay(SEARCH_DELAY_MS);
-    try {
-      candidatesByQuery.set(
-        query,
-        await searchWithRetry(search, query, retryDelay)
-      );
-    } catch (error) {
-      if (!options.onSearchError) throw error;
-      failedQueries.add(query);
-      candidatesByQuery.set(query, []);
-      options.onSearchError?.(query, error);
-    }
-    options.onProgress?.({ searched: index + 1, total: uniqueQueries.length });
+  let completedCount = 0;
+  for (let offset = 0; offset < uniqueQueries.length; offset += SEARCH_BATCH_SIZE) {
+    if (offset > 0) await searchDelay(SEARCH_BATCH_DELAY_MS);
+    const batch = uniqueQueries.slice(offset, offset + SEARCH_BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (query) => {
+        try {
+          candidatesByQuery.set(
+            query,
+            await searchWithRetry(search, query, retryDelay)
+          );
+        } catch (error) {
+          if (!options.onSearchError) throw error;
+          failedQueries.add(query);
+          candidatesByQuery.set(query, []);
+          options.onSearchError?.(query, error);
+        } finally {
+          completedCount += 1;
+          options.onProgress?.({
+            searched: completedCount,
+            total: uniqueQueries.length,
+          });
+        }
+      })
+    );
   }
 
   // Title-only fallback for tracks whose artist+title query succeeded but yielded no match
@@ -450,18 +462,31 @@ export async function migratePlaylistsToSaavn<
       }
     }
   }
-  for (const fallbackQuery of fallbackQueries) {
-    await searchDelay(SEARCH_DELAY_MS);
-    try {
-      candidatesByQuery.set(
-        fallbackQuery,
-        await searchWithRetry(search, fallbackQuery, retryDelay)
-      );
-    } catch (error) {
-      if (!options.onSearchError) throw error;
-      candidatesByQuery.set(fallbackQuery, []);
-      options.onSearchError?.(fallbackQuery, error);
-    }
+  const uniqueFallbackQueries = [...fallbackQueries];
+  for (
+    let offset = 0;
+    offset < uniqueFallbackQueries.length;
+    offset += SEARCH_BATCH_SIZE
+  ) {
+    if (offset > 0) await searchDelay(SEARCH_BATCH_DELAY_MS);
+    const batch = uniqueFallbackQueries.slice(
+      offset,
+      offset + SEARCH_BATCH_SIZE
+    );
+    await Promise.all(
+      batch.map(async (fallbackQuery) => {
+        try {
+          candidatesByQuery.set(
+            fallbackQuery,
+            await searchWithRetry(search, fallbackQuery, retryDelay)
+          );
+        } catch (error) {
+          if (!options.onSearchError) throw error;
+          candidatesByQuery.set(fallbackQuery, []);
+          options.onSearchError?.(fallbackQuery, error);
+        }
+      })
+    );
   }
 
   let strictMatchCount = 0;
