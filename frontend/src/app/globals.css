@@ -88,8 +88,37 @@ html.dark input[type="range"].pulse-slider::-webkit-slider-thumb {
   will-change: transform;
 }
 
+/* iOS 26 / Apple Music Liquid Glass floating pill surfaces */
+.pulse-liquid-glass {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  transform: translate3d(0, 0, 0);
+}
+
+html.dark .pulse-liquid-glass {
+  background: rgba(24, 24, 27, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 /* Skip off-screen layout/paint for long track lists */
 .pulse-row-offscreen {
   content-visibility: auto;
   contain-intrinsic-size: auto 68px;
+}
+
+/* Full-bleed Now Playing artwork fade (bottom in portrait, right in landscape/desktop) */
+.pulse-art-fade {
+  mask-image: linear-gradient(to bottom, black 64%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 64%, transparent 100%);
+}
+
+@media (min-width: 768px), (orientation: landscape) {
+  .pulse-art-fade {
+    mask-image: linear-gradient(to right, black 72%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 72%, transparent 100%);
+  }
 }

@@ -154,23 +154,22 @@ export function MiniPlayerBar({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
       transition={PULSE_SPRING}
-      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2"
+      className="fixed inset-x-0 bottom-[calc(4.05rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3"
     >
       <div
         ref={cardRef}
-        className="pulse-gpu-blur relative overflow-hidden rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-[var(--surface-elevated)] p-2 backdrop-blur-xl"
-        style={{ boxShadow: "var(--shadow-player)" }}
+        className="pulse-liquid-glass pulse-gpu-blur relative overflow-hidden rounded-full px-2.5 py-1.5"
       >
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onOpenNowPlaying}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
           >
             <motion.div
               layoutId="pulse-player-artwork"
               transition={PULSE_SPRING}
-              className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 ring-1 ring-black/5 dark:ring-white/10"
+              className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800 ring-1 ring-black/5 dark:ring-white/10"
             >
               {showArtwork ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -212,32 +211,34 @@ export function MiniPlayerBar({
               onClick={onTogglePlay}
               disabled={isLoadingTrack}
               aria-label={isPlaying ? "Pause" : "Play"}
-              className="pulse-accent-btn flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-900 dark:text-white transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
             >
               {isLoadingTrack ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : isPlaying ? (
-                <Pause className="h-4 w-4 fill-current" />
+                <Pause className="h-5 w-5 fill-current" />
               ) : (
-                <Play className="h-4 w-4 fill-current translate-x-0.5" />
+                <Play className="h-5 w-5 fill-current translate-x-0.5" />
               )}
             </button>
             <button
               type="button"
               onClick={onNext}
               aria-label="Next track"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-900 dark:text-white transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
             >
               <SkipForward className="h-5 w-5 fill-current" />
             </button>
           </div>
         </div>
 
-        <MiniPlayerProgressBar
-          initialTime={currentTime}
-          duration={effectiveDuration}
-          subscribePlaybackTime={subscribePlaybackTime}
-        />
+        <div className="px-4">
+          <MiniPlayerProgressBar
+            initialTime={currentTime}
+            duration={effectiveDuration}
+            subscribePlaybackTime={subscribePlaybackTime}
+          />
+        </div>
       </div>
     </motion.div>
   );

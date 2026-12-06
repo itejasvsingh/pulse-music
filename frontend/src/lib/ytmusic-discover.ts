@@ -295,9 +295,19 @@ function extractArtistsFromItems(
   }
 }
 
+const NON_SONG_TITLE_RE =
+  /\b(title announcement|official teaser|official trailer|teaser|trailer|promo|making of|dialogue|jukebox)\b/i;
+
+function isCleanTrendingSong(tr: Track | null, itemType?: unknown): tr is Track {
+  if (!tr) return false;
+  if (itemType === "video") return false;
+  if (NON_SONG_TITLE_RE.test(tr.title)) return false;
+  return true;
+}
+
 export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
   const { data, stale } = await fetchCached(
-    "ytm:home:v2",
+    "ytm:home:v3",
     HOME_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -356,9 +366,9 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
                   image: readThumbnail(obj.thumbnail),
                 });
               }
-            } else {
+            } else if (obj.item_type !== "video") {
               const tr = mapResponsiveTrack(obj);
-              if (tr && !songMap.has(tr.id)) {
+              if (isCleanTrendingSong(tr, obj.item_type) && !songMap.has(tr.id)) {
                 songMap.set(tr.id, tr);
               }
             }
@@ -372,9 +382,11 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
             } else if (obj.item_type === "playlist") {
               const pl = mapTwoRowPlaylist(obj);
               if (pl && !chartMap.has(pl.id)) chartMap.set(pl.id, pl);
-            } else if (obj.item_type === "song" || obj.item_type === "video") {
+            } else if (obj.item_type === "song") {
               const tr = mapResponsiveTrack(obj);
-              if (tr && !songMap.has(tr.id)) songMap.set(tr.id, tr);
+              if (isCleanTrendingSong(tr, obj.item_type) && !songMap.has(tr.id)) {
+                songMap.set(tr.id, tr);
+              }
             } else if (obj.item_type === "artist") {
               const id = typeof obj.id === "string" ? obj.id : "";
               const name = readText(obj.title);
@@ -438,10 +450,14 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         }
       };
 
-      if (songMap.size === 0) {
+      if (songMap.size < 12) {
         fallbackSearches.push(
           yt.music
-            .search("India Top Songs", { type: "song" })
+            .search("Top 50 Global", { type: "song" })
+            .then(ingestSearchResult)
+            .catch(() => {}),
+          yt.music
+            .search("Top 50 India", { type: "song" })
             .then(ingestSearchResult)
             .catch(() => {}),
           yt.music

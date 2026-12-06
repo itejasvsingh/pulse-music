@@ -1,6 +1,11 @@
 import type { TrackSource } from "./types.ts";
 
-export type LibrarySortKey = "dateAdded" | "title" | "artist" | "provider";
+export type LibrarySortKey =
+  | "dateAdded"
+  | "title"
+  | "artist"
+  | "duration"
+  | "provider";
 
 export interface SortableTrackLike {
   id: string;
@@ -8,6 +13,7 @@ export interface SortableTrackLike {
   title: string;
   artist: string;
   album?: string;
+  duration?: number;
   addedAt?: number;
   downloadedAt?: number;
 }
@@ -43,6 +49,12 @@ export function filterAndSortTracks<T extends SortableTrackLike>(
     return filtered.sort(
       (a, b) =>
         a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title)
+    );
+  }
+
+  if (sortBy === "duration") {
+    return filtered.sort(
+      (a, b) => (a.duration ?? 0) - (b.duration ?? 0) || a.title.localeCompare(b.title)
     );
   }
 

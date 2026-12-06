@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  ArrowLeft,
   ArrowUpDown,
   Check,
+  ChevronLeft,
   ChevronRight,
   Download,
   Folder,
@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   Radio,
+  Shuffle,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import { usePullDownReveal } from "@/hooks/usePullDownReveal";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { PlaylistTrackRecord } from "@/lib/db";
+import { formatDuration } from "@/lib/format";
 import { filterAndSortTracks, type LibrarySortKey } from "@/lib/library-sort";
 import type { LibraryPin, PlaylistFolder, Track } from "@/lib/types";
 
@@ -58,7 +60,7 @@ interface PlaylistsTabProps {
   onMovePlaylistTrack: (index: number, delta: -1 | 1) => void;
   onRemoveTrackFromPlaylist: (track: Track) => Promise<void>;
   onDownloadBatch: (tracks: Track[]) => void;
-  onPlayAll: (tracks: Track[], index: number) => void;
+  onPlayAll: (tracks: Track[], index: number, shuffle?: boolean) => void;
   currentTrackId: string | undefined;
   isPlaying: boolean;
   likedIdSet: Set<string>;
@@ -92,6 +94,8 @@ interface PlaylistsTabProps {
   onSmartReorderPlaylist?: () => void;
   onOpenLiveJam?: () => void;
   onOpenAiPlaylist?: () => void;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
 }
 
 export function PlaylistsTab({
@@ -141,6 +145,8 @@ export function PlaylistsTab({
   onSmartReorderPlaylist,
   onOpenLiveJam,
   onOpenAiPlaylist,
+  onGoToArtist,
+  onGoToAlbum,
 }: PlaylistsTabProps) {
   const [menuPlaylistId, setMenuPlaylistId] = useState<string | number | null>(
     null
@@ -211,118 +217,185 @@ export function PlaylistsTab({
     >
       {selectedPlaylist ? (
         <>
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectPlaylistId(null)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Playlists
-            </button>
-            {selectedPlaylistTracks.length > 0 && (
-              <div className="flex items-center gap-2">
+          {/* Editorial Playlist Hero Header */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => onSelectPlaylistId(null)}
+                aria-label="Back to Playlists"
+                className="pulse-liquid-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-900 dark:text-white transition active:scale-95"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              {selectedPlaylistTracks.length > 0 && (
                 <button
                   type="button"
                   onClick={() => onDownloadBatch(selectedPlaylistTracks)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
+                  className="pulse-liquid-glass inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-zinc-900 dark:text-white transition active:scale-95"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Download all
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onPlayAll(selectedPlaylistTracks, 0)}
-                  className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  Play All
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div>
-            {editingPlaylistName !== null ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onRenamePlaylist(editingPlaylistName);
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={editingPlaylistName}
-                  onChange={(e) => onEditingPlaylistNameChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") onEditingPlaylistNameChange(null);
-                  }}
-                  className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100 outline-none"
-                />
-                <button
-                  type="submit"
-                  aria-label="Save playlist name"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                >
-                  <Check className="h-4 w-4" />
-                </button>
-              </form>
-            ) : (
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                  {selectedPlaylist.name}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onEditingPlaylistNameChange(selectedPlaylist.name)
-                  }
-                  aria-label="Rename playlist"
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs text-zinc-500">
-                {selectedPlaylistTracks.length}{" "}
-                {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
-              </p>
-              {selectedPlaylist.id !== undefined && onToggleExcludeFromTaste && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onToggleExcludeFromTaste(
-                      selectedPlaylist.id!,
-                      !selectedPlaylist.excludeFromTaste
-                    )
-                  }
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                    selectedPlaylist.excludeFromTaste
-                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {selectedPlaylist.excludeFromTaste
-                    ? "Excluded from Taste / Radio"
-                    : "Include in Taste / Radio"}
-                </button>
-              )}
-              {onSmartReorderPlaylist && selectedPlaylistTracks.length > 2 && (
-                <button
-                  type="button"
-                  onClick={onSmartReorderPlaylist}
-                  className="inline-flex items-center gap-1 rounded-full bg-cyan-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95"
-                >
-                  <ArrowUpDown className="h-3 w-3" />
-                  Smart Reorder
+                  <Download className="h-4 w-4" />
+                  Save Offline
                 </button>
               )}
             </div>
+
+            {(() => {
+              const coverImgs = Array.from(
+                new Set(
+                  selectedPlaylistTracks
+                    .map((t) => t.image)
+                    .filter((img): img is string => Boolean(img))
+                )
+              ).slice(0, 4);
+              const totalDur = selectedPlaylistTracks.reduce(
+                (acc, t) => acc + (t.duration || 0),
+                0
+              );
+              return (
+                <div className="flex flex-col items-center text-center space-y-3 pt-1">
+                  <div className="h-44 w-44 overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 shadow-xl">
+                    {coverImgs.length >= 4 ? (
+                      <div className="grid h-full w-full grid-cols-2 grid-rows-2">
+                        {coverImgs.map((src, i) => (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            key={i}
+                            src={src}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ))}
+                      </div>
+                    ) : coverImgs[0] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={coverImgs[0]}
+                        alt={selectedPlaylist.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-zinc-300 dark:text-zinc-600">
+                        <ListMusic className="h-14 w-14" />
+                      </div>
+                    )}
+                  </div>
+
+                  {editingPlaylistName !== null ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onRenamePlaylist(editingPlaylistName);
+                      }}
+                      className="flex w-full max-w-xs items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingPlaylistName}
+                        onChange={(e) => onEditingPlaylistNameChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") onEditingPlaylistNameChange(null);
+                        }}
+                        className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100 outline-none"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Save playlist name"
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                      >
+                        <Check className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1.5">
+                      <h2 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                        {selectedPlaylist.name}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onEditingPlaylistNameChange(selectedPlaylist.name)
+                        }
+                        aria-label="Rename playlist"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                    {selectedPlaylistTracks.length}{" "}
+                    {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
+                    {totalDur > 0 ? ` · ${formatDuration(totalDur)}` : ""}
+                  </p>
+
+                  {selectedPlaylistTracks.length > 0 && (
+                    <div className="flex items-center justify-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onPlayAll(selectedPlaylistTracks, 0, true)}
+                        aria-label="Shuffle playlist"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-white transition hover:bg-zinc-300/80 dark:hover:bg-zinc-700 active:scale-95"
+                      >
+                        <Shuffle className="h-4.5 w-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onPlayAll(selectedPlaylistTracks, 0, false)}
+                        className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-zinc-950 dark:bg-white px-9 text-sm font-semibold text-white dark:text-zinc-950 shadow-md transition active:scale-95"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        Play
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDownloadBatch(selectedPlaylistTracks)}
+                        aria-label="Download all"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-white transition hover:bg-zinc-300/80 dark:hover:bg-zinc-700 active:scale-95"
+                      >
+                        <Download className="h-4.5 w-4.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {selectedPlaylist.id !== undefined && onToggleExcludeFromTaste && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleExcludeFromTaste(
+                            selectedPlaylist.id!,
+                            !selectedPlaylist.excludeFromTaste
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                          selectedPlaylist.excludeFromTaste
+                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+                        }`}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {selectedPlaylist.excludeFromTaste
+                          ? "Excluded from Taste / Radio"
+                          : "Include in Taste / Radio"}
+                      </button>
+                    )}
+                    {onSmartReorderPlaylist && selectedPlaylistTracks.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={onSmartReorderPlaylist}
+                        className="inline-flex items-center gap-1 rounded-full bg-cyan-500/12 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95"
+                      >
+                        <ArrowUpDown className="h-3 w-3" />
+                        Smart Reorder
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {selectedPlaylistTracks.length === 0 ? (
@@ -365,6 +438,8 @@ export function PlaylistsTab({
                       onDownload={onDownload}
                       onCancelDownload={onCancelDownload}
                       onAddToPlaylist={onAddToPlaylist}
+                      onGoToArtist={onGoToArtist}
+                      onGoToAlbum={onGoToAlbum}
                       onMoveUp={
                         idx > 0 && !trackFilterQuery && trackSortBy === "dateAdded"
                           ? () => onMovePlaylistTrack(idx, -1)

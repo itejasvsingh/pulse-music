@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowLeft, Download, Music2, Play, Shuffle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronLeft, Download, Music2, Play, Plus, Shuffle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { PullDownFilterBar } from "@/components/PullDownFilterBar";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
 import { formatDuration } from "@/lib/format";
+import { filterAndSortTracks, type LibrarySortKey } from "@/lib/library-sort";
 import type { DiscoverCollectionDetail, Track } from "@/lib/types";
 
 interface CollectionViewProps {
@@ -27,6 +29,8 @@ interface CollectionViewProps {
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
 }
 
 export function CollectionView({
@@ -49,12 +53,17 @@ export function CollectionView({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
+  onGoToArtist,
+  onGoToAlbum,
 }: CollectionViewProps) {
   const [loading, setLoading] = useState(true);
   const [collection, setCollection] = useState<DiscoverCollectionDetail | null>(
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
+  const [sortBy, setSortBy] = useState<LibrarySortKey>("dateAdded");
 
   useEffect(() => {
     let cancelled = false;
@@ -88,40 +97,47 @@ export function CollectionView({
     };
   }, [type, id]);
 
-  const tracks = collection?.tracks ?? [];
+  const tracks = useMemo(() => collection?.tracks ?? [], [collection?.tracks]);
   const totalSeconds = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
+  const filteredTracks = useMemo(() => {
+    if (!filterQuery.trim() && sortBy === "dateAdded") return tracks;
+    return filterAndSortTracks(tracks, filterQuery, sortBy);
+  }, [tracks, filterQuery, sortBy]);
 
   return (
     <div className="space-y-5">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition active:scale-95"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to Discover
-      </button>
-
       {loading ? (
         <div className="space-y-5">
-          <div className="flex items-center gap-4 animate-pulse">
-            <div className="h-28 w-28 shrink-0 rounded-2xl bg-zinc-200 dark:bg-zinc-800" />
-            <div className="flex-1 space-y-2.5">
-              <div className="h-5 w-48 rounded bg-zinc-200 dark:bg-zinc-800" />
-              <div className="h-3.5 w-32 rounded bg-zinc-100 dark:bg-zinc-800/70" />
-              <div className="h-8 w-36 rounded-full bg-zinc-100 dark:bg-zinc-800/70" />
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="pulse-liquid-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100"
+            aria-label="Back to Discover"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <div className="h-72 w-full rounded-3xl bg-zinc-200 dark:bg-zinc-800 animate-pulse" />
           <TrackListSkeleton count={7} />
         </div>
       ) : error ? (
-        <div className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
-          {error}
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={onBack}
+            className="pulse-liquid-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100"
+            aria-label="Back to Discover"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
+            {error}
+          </div>
         </div>
       ) : collection ? (
         <>
-          <div className="flex flex-col sm:flex-row sm:items-end gap-4">
-            <div className="h-32 w-32 shrink-0 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 shadow-md">
+          {/* Apple Music Full-Bleed Editorial Hero */}
+          <div className="relative -mx-4 -mt-4 overflow-hidden sm:mx-0 sm:mt-0 sm:rounded-3xl">
+            <div className="relative h-80 w-full bg-zinc-100 dark:bg-zinc-900">
               {collection.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -131,50 +147,73 @@ export function CollectionView({
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                  <Music2 className="h-10 w-10" />
+                  <Music2 className="h-16 w-16" />
                 </div>
               )}
+              <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-white dark:to-zinc-950" />
             </div>
 
-            <div className="min-w-0 flex-1 space-y-2">
-              <span className="inline-block rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
-                {collection.type === "album" ? "Album" : "Chart Playlist"}
-              </span>
-              <h2 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-white line-clamp-2">
+            {/* Floating Liquid Glass Top Controls */}
+            <div className="absolute inset-x-4 top-4 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to Discover"
+                className="pulse-liquid-glass flex h-10 w-10 items-center justify-center rounded-full text-zinc-900 dark:text-white transition active:scale-95"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDownloadBatch(tracks)}
+                aria-label="Download collection"
+                className="pulse-liquid-glass inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-zinc-900 dark:text-white transition active:scale-95"
+              >
+                <Download className="h-4 w-4" />
+                Save Offline
+              </button>
+            </div>
+
+            {/* Centered Editorial Metadata & Pill Actions */}
+            <div className="-mt-12 relative z-10 px-5 pb-4 text-center space-y-2">
+              <h2 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white line-clamp-2">
                 {collection.title}
               </h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-1">
+              <p className="text-base font-medium text-zinc-700 dark:text-zinc-300 line-clamp-1">
                 {collection.subtitle}
+              </p>
+              <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                {collection.type === "album" ? "Album" : "Playlist"}
                 {collection.year ? ` · ${collection.year}` : ""} ·{" "}
                 {tracks.length} {tracks.length === 1 ? "track" : "tracks"}
                 {totalSeconds > 0 ? ` · ${formatDuration(totalSeconds)}` : ""}
               </p>
 
               {tracks.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onPlayAll(tracks, 0, false)}
-                    className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Play All
-                  </button>
+                <div className="flex items-center justify-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => onPlayAll(tracks, 0, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700 transition active:scale-95"
+                    aria-label="Shuffle"
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-white transition hover:bg-zinc-300/80 dark:hover:bg-zinc-700 active:scale-95"
                   >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    Shuffle
+                    <Shuffle className="h-4.5 w-4.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPlayAll(tracks, 0, false)}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-zinc-950 dark:bg-white px-9 text-sm font-semibold text-white dark:text-zinc-950 shadow-md transition active:scale-95"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    Play
                   </button>
                   <button
                     type="button"
                     onClick={() => onDownloadBatch(tracks)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700 transition active:scale-95"
+                    aria-label="Download all"
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-white transition hover:bg-zinc-300/80 dark:hover:bg-zinc-700 active:scale-95"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    Download All
+                    <Plus className="h-5 w-5" />
                   </button>
                 </div>
               )}
@@ -186,29 +225,48 @@ export function CollectionView({
               No playable tracks found in this {type}.
             </p>
           ) : (
-            <div className="space-y-1">
-              {tracks.map((track, idx) => (
-                <TrackRow
-                  key={`${track.id}-${idx}`}
-                  track={track}
-                  isActive={currentTrackId === track.id}
-                  isPlaying={isPlaying}
-                  isLiked={likedIdSet.has(track.id)}
-                  isDownloaded={offlineIdSet.has(track.id)}
-                  downloadProgress={downloadProgress[track.id]}
-                  downloadStatus={downloadStatus[track.id]}
-                  downloadError={downloadErrors[track.id]}
-                  onPlay={() => onPlayAll(tracks, idx, false)}
-                  onPlayNext={onPlayNext}
-                  onAddToQueue={onAddToQueue}
-                  onToggleLike={onToggleLike}
-                  enableSwipeLike={true}
-                  onSwipeLike={onSwipeLike}
-                  onDownload={onDownload}
-                  onCancelDownload={onCancelDownload}
-                  onAddToPlaylist={onAddToPlaylist}
-                />
-              ))}
+            <div className="space-y-3">
+              <PullDownFilterBar
+                open={filterOpen}
+                onToggleOpen={setFilterOpen}
+                query={filterQuery}
+                onQueryChange={setFilterQuery}
+                sortBy={sortBy}
+                onSortChange={setSortBy}
+                placeholder={`Search in ${type}...`}
+              />
+              {filteredTracks.length === 0 ? (
+                <p className="py-10 text-center text-sm text-zinc-400">
+                  No tracks match &ldquo;{filterQuery}&rdquo;
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {filteredTracks.map((track, idx) => (
+                    <TrackRow
+                      key={`${track.id}-${idx}`}
+                      track={track}
+                      isActive={currentTrackId === track.id}
+                      isPlaying={isPlaying}
+                      isLiked={likedIdSet.has(track.id)}
+                      isDownloaded={offlineIdSet.has(track.id)}
+                      downloadProgress={downloadProgress[track.id]}
+                      downloadStatus={downloadStatus[track.id]}
+                      downloadError={downloadErrors[track.id]}
+                      onPlay={() => onPlayAll(filteredTracks, idx, false)}
+                      onPlayNext={onPlayNext}
+                      onAddToQueue={onAddToQueue}
+                      onToggleLike={onToggleLike}
+                      enableSwipeLike={true}
+                      onSwipeLike={onSwipeLike}
+                      onDownload={onDownload}
+                      onCancelDownload={onCancelDownload}
+                      onAddToPlaylist={onAddToPlaylist}
+                      onGoToArtist={onGoToArtist}
+                      onGoToAlbum={onGoToAlbum}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>

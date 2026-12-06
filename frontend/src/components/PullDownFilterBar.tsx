@@ -9,9 +9,10 @@ export interface SortOption<T extends string = LibrarySortKey> {
 }
 
 const DEFAULT_SORT_OPTIONS: SortOption<LibrarySortKey>[] = [
-  { key: "dateAdded", label: "Date Added" },
+  { key: "dateAdded", label: "Default" },
   { key: "title", label: "Title" },
   { key: "artist", label: "Artist" },
+  { key: "duration", label: "Duration" },
   { key: "provider", label: "Provider" },
 ];
 

@@ -26,7 +26,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
 import { type EqPresetId } from "@/lib/audio-eq";
@@ -431,29 +431,41 @@ export function NowPlayingSheet({
     onViewChange?.(resolved);
   };
   const artBoxRef = useRef<HTMLDivElement | null>(null);
+  const artSwipeDoneRef = useRef<(() => void) | null>(null);
+  const artFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const artDragRef = useRef<{
     startX: number;
     startY: number;
+    originX: number;
     dx: number;
     active: boolean;
-    rafId: number;
-  }>({ startX: 0, startY: 0, dx: 0, active: false, rafId: 0 });
-  const scheduleArtTransform = (dx: number, immediate: boolean) => {
-    if (artDragRef.current.rafId) {
-      cancelAnimationFrame(artDragRef.current.rafId);
+  }>({ startX: 0, startY: 0, originX: 0, dx: 0, active: false });
+  const clearArtSwipeTimers = () => {
+    if (artFallbackTimerRef.current) {
+      clearTimeout(artFallbackTimerRef.current);
+      artFallbackTimerRef.current = null;
     }
-    artDragRef.current.rafId = requestAnimationFrame(() => {
-      const el = artBoxRef.current;
-      if (!el) return;
-      el.style.transition = immediate ? "none" : "transform 180ms ease-out";
-      el.style.transform =
-        dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "translate3d(0, 0, 0)";
-    });
+    artSwipeDoneRef.current = null;
   };
+  const applyArtTransform = (dx: number, immediate: boolean) => {
+    const el = artBoxRef.current;
+    if (!el) return;
+    el.style.transition = immediate
+      ? "none"
+      : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)";
+    el.style.transform = `translate3d(${dx}px, 0, 0)`;
+  };
+  useLayoutEffect(() => {
+    clearArtSwipeTimers();
+    const el = artBoxRef.current;
+    if (el) {
+      el.style.transition = "none";
+      el.style.transform = "translate3d(0, 0, 0)";
+    }
+  }, [track?.id]);
   useEffect(() => {
-    const d = artDragRef.current;
     return () => {
-      if (d.rafId) cancelAnimationFrame(d.rafId);
+      if (artFallbackTimerRef.current) clearTimeout(artFallbackTimerRef.current);
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
@@ -630,6 +642,234 @@ export function NowPlayingSheet({
       ? `${Math.max(1, Math.ceil((sleepTimer.endsAt - nowMs) / 60_000))}m`
       : "Timer";
 
+  const renderPlayerDeck = (currentTrack: Track) => (
+    <div className="mx-auto w-full max-w-lg px-6 pb-6 pt-2 space-y-4">
+      {/* Centered Liquid Glass Action Pill Row: [Lyrics] [Glass Pill] [Queue] */}
+      <div className="relative flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            setActiveView((prev) => (prev === "lyrics" ? "player" : "lyrics"))
+          }
+          aria-label="Toggle lyrics"
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+            activeView === "lyrics"
+              ? "bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 shadow-md"
+              : "pulse-liquid-glass text-zinc-800 dark:text-zinc-100"
+          }`}
+        >
+          <Mic2 className="h-4.5 w-4.5" />
+        </button>
+
+        {activeView === "player" ? (
+          <div className="pulse-liquid-glass flex items-center gap-1 rounded-full px-2 py-1">
+            <button
+              type="button"
+              onClick={() => onToggleLike(currentTrack)}
+              aria-label="Toggle like"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
+            >
+              <Heart
+                className={`h-4.5 w-4.5 ${
+                  isLiked ? "fill-rose-500 text-rose-500" : ""
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddToPlaylist(currentTrack)}
+              aria-label="Add to playlist"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
+            >
+              <ListPlus className="h-4.5 w-4.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDownload(currentTrack)}
+              disabled={isDownloading || isDownloaded}
+              aria-label="Download offline"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
+            >
+              {isDownloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isDownloaded ? (
+                <CheckCircle2 className="h-4.5 w-4.5 text-emerald-500" />
+              ) : (
+                <ArrowDownToLine className="h-4.5 w-4.5" />
+              )}
+            </button>
+            {onOpenShareCard && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenShareCard(
+                    currentTrack,
+                    syncedLines.slice(0, 4).map((l) => l.text)
+                  )
+                }
+                aria-label="Share card"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100 transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
+              >
+                <Share2 className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSleepMenuOpen((prev) => !prev)}
+              aria-label="Sleep timer"
+              className={`flex h-9 items-center gap-1 rounded-full px-2 text-xs font-semibold transition active:scale-95 ${
+                sleepTimer !== null
+                  ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900"
+                  : "text-zinc-800 dark:text-zinc-100 hover:bg-zinc-900/8 dark:hover:bg-white/12"
+              }`}
+            >
+              <Moon className="h-4 w-4" />
+              {sleepTimer !== null && <span>{sleepLabel}</span>}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setActiveView("player")}
+            className="pulse-liquid-glass max-w-[210px] truncate rounded-full px-4 py-2 text-xs font-semibold text-zinc-900 dark:text-white"
+          >
+            {currentTrack.title} · {currentTrack.artist}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() =>
+            setActiveView((prev) => (prev === "queue" ? "player" : "queue"))
+          }
+          aria-label="Toggle queue"
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+            activeView === "queue"
+              ? "bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 shadow-md"
+              : "pulse-liquid-glass text-zinc-800 dark:text-zinc-100"
+          }`}
+        >
+          <ListMusic className="h-4.5 w-4.5" />
+        </button>
+
+        {sleepMenuOpen && (
+          <div className="absolute right-0 bottom-12 z-20 flex items-center gap-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg">
+            {[
+              { label: "Off", val: null },
+              { label: "15m", val: { mode: "minutes" as const, minutes: 15 } },
+              { label: "30m", val: { mode: "minutes" as const, minutes: 30 } },
+              { label: "End of track", val: { mode: "end_of_track" as const } },
+            ].map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  onSetSleepTimer(opt.val);
+                  setSleepMenuOpen(false);
+                }}
+                className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Seek Slider with isolated time updates */}
+      <NowPlayingScrubber
+        initialTime={currentTime}
+        effectiveDuration={effectiveDuration}
+        subscribePlaybackTime={subscribePlaybackTime}
+        onSeek={onSeek}
+      />
+
+      {/* Transport Controls */}
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onToggleShuffle}
+          aria-label="Toggle shuffle"
+          className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
+            shuffle
+              ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+              : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+          }`}
+        >
+          <Shuffle className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onPointerDown={() => startHoldScrub(-1)}
+          onPointerUp={stopHoldScrub}
+          onPointerCancel={stopHoldScrub}
+          onPointerLeave={stopHoldScrub}
+          onClick={() => {
+            if (holdTriggeredRef.current) {
+              holdTriggeredRef.current = false;
+              return;
+            }
+            onPrev();
+          }}
+          aria-label="Previous track (hold to rewind)"
+          className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-900 dark:text-white transition hover:bg-zinc-900/8 dark:hover:bg-white/10 active:scale-95"
+        >
+          <SkipBack className="h-7 w-7 fill-current" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? "Pause" : "Play"}
+          className="pulse-accent-btn flex h-16 w-16 items-center justify-center rounded-full transition active:scale-95"
+        >
+          {isPlaying ? (
+            <Pause className="h-7 w-7 fill-current" />
+          ) : (
+            <Play className="h-7 w-7 fill-current translate-x-0.5" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onPointerDown={() => startHoldScrub(1)}
+          onPointerUp={stopHoldScrub}
+          onPointerCancel={stopHoldScrub}
+          onPointerLeave={stopHoldScrub}
+          onClick={() => {
+            if (holdTriggeredRef.current) {
+              holdTriggeredRef.current = false;
+              return;
+            }
+            onNext();
+          }}
+          aria-label="Next track (hold to fast-forward)"
+          className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-900 dark:text-white transition hover:bg-zinc-900/8 dark:hover:bg-white/10 active:scale-95"
+        >
+          <SkipForward className="h-7 w-7 fill-current" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onCycleRepeat}
+          aria-label={`Repeat mode: ${repeatMode}`}
+          className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
+            repeatMode !== "off"
+              ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+              : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+          }`}
+        >
+          {repeatMode === "one" ? (
+            <Repeat1 className="h-5 w-5" />
+          ) : (
+            <Repeat className="h-5 w-5" />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <AnimatePresence>
       {open && track && (
@@ -643,6 +883,7 @@ export function NowPlayingSheet({
           exit={{ y: "100%", opacity: 0.92 }}
           transition={PULSE_SPRING}
           drag="y"
+          dragDirectionLock
           dragControls={sheetDragControls}
           dragListener={false}
           dragConstraints={{ top: 0, bottom: 0 }}
@@ -660,7 +901,7 @@ export function NowPlayingSheet({
             sheetDragControls.start(e);
           }}
           onDragEnd={(_, info) => {
-            if (info.offset.y > 110 || info.velocity.y > 500) {
+            if (info.offset.y > 90 || info.velocity.y > 420) {
               onClose();
             }
           }}
@@ -668,19 +909,25 @@ export function NowPlayingSheet({
           style={{
             boxShadow: "var(--shadow-sheet)",
             backgroundImage: artworkColor
-              ? `radial-gradient(circle at 50% 18%, ${artworkColor}26 0%, transparent 64%)`
-              : "radial-gradient(circle at 50% 18%, var(--accent-soft) 0%, transparent 64%)",
+              ? `radial-gradient(circle at 28% 18%, ${artworkColor}38 0%, transparent 58%), radial-gradient(circle at 75% 82%, ${artworkColor}22 0%, transparent 62%)`
+              : "radial-gradient(circle at 28% 18%, var(--accent-soft) 0%, transparent 64%)",
           }}
         >
           <div
-            className="flex justify-center pt-2 pb-0.5 touch-none cursor-grab active:cursor-grabbing"
+            className={`flex justify-center pt-2 pb-0.5 touch-none cursor-grab active:cursor-grabbing ${
+              activeView === "player" ? "landscape:hidden md:hidden" : ""
+            }`}
             onPointerDown={(e) => sheetDragControls.start(e)}
           >
             <div className="h-1 w-10 rounded-full bg-zinc-300/80 dark:bg-zinc-700/80" />
           </div>
       {/* Top Header */}
       <div
-        className="flex items-center justify-between px-5 py-3 touch-none"
+        className={`mx-auto flex w-full max-w-2xl items-center justify-between px-5 py-3 touch-none ${
+          activeView === "player"
+            ? "landscape:absolute landscape:inset-x-0 landscape:top-0 landscape:z-20 landscape:max-w-none landscape:pt-[calc(0.75rem+env(safe-area-inset-top))] md:absolute md:inset-x-0 md:top-0 md:z-20 md:max-w-none"
+            : ""
+        }`}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
           sheetDragControls.start(e);
@@ -690,12 +937,16 @@ export function NowPlayingSheet({
           type="button"
           onClick={onClose}
           aria-label="Collapse player"
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
+          className="pulse-liquid-glass flex h-10 w-10 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-100 transition active:scale-95"
         >
           <ChevronDown className="h-5 w-5" />
         </button>
 
-        <div className="flex flex-col items-center">
+        <div
+          className={`flex flex-col items-center ${
+            activeView === "player" ? "landscape:hidden md:hidden" : ""
+          }`}
+        >
           <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
             Now Playing
           </span>
@@ -717,52 +968,14 @@ export function NowPlayingSheet({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              setActiveView((prev) => (prev === "lyrics" ? "player" : "lyrics"))
-            }
-            aria-label="Toggle lyrics"
-            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
-              activeView === "lyrics"
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-            }`}
-          >
-            <Mic2 className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              setActiveView((prev) => (prev === "queue" ? "player" : "queue"))
-            }
-            aria-label="Toggle queue"
-            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
-              activeView === "queue"
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-            }`}
-          >
-            <ListMusic className="h-5 w-5" />
-          </button>
-        </div>
+        <div className="w-10" aria-hidden="true" />
       </div>
 
+      {/* Main Content Area (Lyrics / Queue / Artwork) */}
       {activeView === "lyrics" ? (
         /* Synced Lyrics View */
-        <div className="flex-1 overflow-y-auto px-6 py-4 max-w-lg mx-auto w-full">
-          <div className="mb-4 flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h3 className="truncate text-base font-bold text-zinc-900 dark:text-zinc-100">
-                {track.title}
-              </h3>
-              <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                {track.artist}
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex-1 overflow-y-auto px-6 py-2 max-w-lg mx-auto w-full">
+          <div className="mb-3 flex items-center justify-end gap-1.5">
               {syncedLines.length > 0 && (
                 <button
                   type="button"
@@ -797,7 +1010,6 @@ export function NowPlayingSheet({
                   Card
                 </button>
               )}
-            </div>
           </div>
 
           {lyricsState.trackId !== track.id ? (
@@ -983,85 +1195,170 @@ export function NowPlayingSheet({
           )}
         </div>
       ) : (
-        /* Main Artwork & Controls */
-        <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-2 max-w-lg mx-auto w-full">
-          {/* Album Art (swipe left/right to skip track like Spotify, rAF translate3d) */}
-          <div
-            className="flex flex-1 items-center justify-center py-4"
-            onTouchStart={(e: TouchEvent<HTMLDivElement>) => {
-              if (e.touches.length !== 1) return;
-              const t = e.touches[0];
-              artDragRef.current.startX = t.clientX;
-              artDragRef.current.startY = t.clientY;
-              artDragRef.current.dx = 0;
-              artDragRef.current.active = false;
-            }}
-            onTouchMove={(e: TouchEvent<HTMLDivElement>) => {
-              if (e.touches.length !== 1) return;
-              const t = e.touches[0];
-              const dx = t.clientX - artDragRef.current.startX;
-              const dy = t.clientY - artDragRef.current.startY;
-              if (!artDragRef.current.active && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                artDragRef.current.active = true;
-              }
-              if (artDragRef.current.active) {
-                const clamped = Math.max(-110, Math.min(110, dx));
-                artDragRef.current.dx = clamped;
-                scheduleArtTransform(clamped, true);
-              }
-            }}
-            onTouchEnd={() => {
-              const { active, dx } = artDragRef.current;
-              artDragRef.current.active = false;
-              artDragRef.current.dx = 0;
-              if (active) {
-                scheduleArtTransform(0, false);
-                if (dx <= -50) onNext();
-                else if (dx >= 50) onPrev();
-              }
-            }}
-            onTouchCancel={() => {
-              if (!artDragRef.current.active) return;
-              artDragRef.current.active = false;
-              artDragRef.current.dx = 0;
-              scheduleArtTransform(0, false);
-            }}
-          >
-            <motion.div
-              ref={artBoxRef}
-              layoutId="pulse-player-artwork"
-              transition={PULSE_SPRING}
-              className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800"
-            >
-              {showArtwork ? (
+        /* Full-Bleed Apple Music Artwork Carousel + Centered Title (Portrait stack / Landscape 50-50 split) */
+        <div className="flex flex-1 flex-col landscape:flex-row md:flex-row justify-between overflow-hidden">
+          {(() => {
+            const prevTrack =
+              queue.length > 1
+                ? queue[queueIndex > 0 ? queueIndex - 1 : queue.length - 1]
+                : null;
+            const nextTrack =
+              queue.length > 1
+                ? queue[queueIndex < queue.length - 1 ? queueIndex + 1 : 0]
+                : null;
+
+            const renderSlide = (
+              slideTrack: Track | null,
+              srcOverride?: string
+            ) => {
+              const imgSrc = srcOverride || slideTrack?.image || "";
+              return imgSrc ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={artworkSrc}
-                  alt={track.title}
-                  onError={() => setImgErrorSrc(artworkSrc)}
-                  className="h-full w-full object-cover"
+                  src={imgSrc}
+                  alt={slideTrack?.title || ""}
+                  onError={() => {
+                    if (srcOverride) setImgErrorSrc(srcOverride);
+                  }}
+                  className="h-full w-full object-cover select-none pointer-events-none"
+                  draggable={false}
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-zinc-300 dark:text-zinc-600">
+                <div className="flex h-full w-full items-center justify-center bg-zinc-200/40 dark:bg-zinc-900/60 text-zinc-400">
                   <Music2 className="h-20 w-20" />
                 </div>
-              )}
-            </motion.div>
-          </div>
+              );
+            };
 
-          <div className="space-y-5">
-            {/* Title, Artist & Quick Actions */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+            return (
+              <div
+                className="relative flex-1 w-full landscape:w-1/2 landscape:h-full md:w-1/2 md:h-full overflow-hidden touch-none pulse-art-fade"
+                onTouchStart={(e: TouchEvent<HTMLDivElement>) => {
+                  if (e.touches.length !== 1) return;
+                  clearArtSwipeTimers();
+                  const t = e.touches[0];
+                  artDragRef.current.startX = t.clientX;
+                  artDragRef.current.startY = t.clientY;
+                  artDragRef.current.originX = t.clientX;
+                  artDragRef.current.dx = 0;
+                  artDragRef.current.active = false;
+                }}
+                onTouchMove={(e: TouchEvent<HTMLDivElement>) => {
+                  if (e.touches.length !== 1) return;
+                  const t = e.touches[0];
+                  const rawDx = t.clientX - artDragRef.current.startX;
+                  const dy = t.clientY - artDragRef.current.startY;
+                  if (
+                    !artDragRef.current.active &&
+                    Math.abs(rawDx) > 6 &&
+                    Math.abs(rawDx) > Math.abs(dy) * 1.15
+                  ) {
+                    artDragRef.current.active = true;
+                    artDragRef.current.originX = t.clientX;
+                  }
+                  if (artDragRef.current.active) {
+                    const width = e.currentTarget.clientWidth || 390;
+                    const dx = t.clientX - artDragRef.current.originX;
+                    const clamped = Math.max(-width, Math.min(width, dx));
+                    artDragRef.current.dx = clamped;
+                    applyArtTransform(clamped, true);
+                  }
+                }}
+                onTouchEnd={(e: TouchEvent<HTMLDivElement>) => {
+                  const { active, dx } = artDragRef.current;
+                  artDragRef.current.active = false;
+                  artDragRef.current.dx = 0;
+                  if (!active) return;
+                  const width = e.currentTarget.clientWidth || 390;
+                  const threshold = Math.min(90, width * 0.22);
+                  const commitSwipe = (targetDx: number, cb: () => void) => {
+                    clearArtSwipeTimers();
+                    const finish = () => {
+                      clearArtSwipeTimers();
+                      cb();
+                    };
+                    if (Math.abs(dx - targetDx) < 2) {
+                      finish();
+                      return;
+                    }
+                    artSwipeDoneRef.current = finish;
+                    applyArtTransform(targetDx, false);
+                    artFallbackTimerRef.current = setTimeout(finish, 270);
+                  };
+                  if (dx <= -threshold && nextTrack) {
+                    commitSwipe(-width, onNext);
+                  } else if (dx >= threshold && prevTrack) {
+                    commitSwipe(width, onPrev);
+                  } else {
+                    applyArtTransform(0, false);
+                  }
+                }}
+                onTouchCancel={() => {
+                  if (!artDragRef.current.active) return;
+                  artDragRef.current.active = false;
+                  artDragRef.current.dx = 0;
+                  clearArtSwipeTimers();
+                  applyArtTransform(0, false);
+                }}
+              >
+                <div
+                  ref={artBoxRef}
+                  onTransitionEnd={(e) => {
+                    if (e.target !== artBoxRef.current || e.propertyName !== "transform") {
+                      return;
+                    }
+                    const done = artSwipeDoneRef.current;
+                    if (done) done();
+                  }}
+                  style={{ backfaceVisibility: "hidden" }}
+                  className="relative h-full w-full will-change-transform"
+                >
+                  {prevTrack && (
+                    <div
+                      style={{ backfaceVisibility: "hidden" }}
+                      className="absolute inset-0 -translate-x-full"
+                    >
+                      {renderSlide(prevTrack)}
+                    </div>
+                  )}
+                  <div
+                    style={{ backfaceVisibility: "hidden" }}
+                    className="h-full w-full"
+                  >
+                    {showArtwork ? (
+                      renderSlide(track, artworkSrc)
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-zinc-200/40 dark:bg-zinc-900/60 text-zinc-400">
+                        <Music2 className="h-20 w-20" />
+                      </div>
+                    )}
+                  </div>
+                  {nextTrack && (
+                    <div
+                      style={{ backfaceVisibility: "hidden" }}
+                      className="absolute inset-0 translate-x-full"
+                    >
+                      {renderSlide(nextTrack)}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+            {/* Right / Bottom: Centered Title & Artist + Controls Deck */}
+            <div className="flex w-full shrink-0 flex-col justify-end landscape:w-1/2 landscape:h-full landscape:justify-center landscape:px-6 md:w-1/2 md:h-full md:justify-center md:px-10 lg:px-14">
+              {/* Artwork Title & Artist (centered like Apple Music mobile player) */}
+              <div className="mx-auto w-full max-w-lg px-6 pb-2 text-center space-y-1">
+                <h2 className="truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
                   {track.title}
                 </h2>
-                <div className="mt-0.5 flex items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400 truncate">
+                <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-300 truncate">
                   {onNavigateToArtist ? (
                     <button
                       type="button"
                       onClick={() => onNavigateToArtist(track.artist)}
-                      className="truncate hover:underline hover:text-zinc-800 dark:hover:text-zinc-200 text-left"
+                      className="truncate hover:underline text-center"
                     >
                       {track.artist}
                     </button>
@@ -1075,7 +1372,7 @@ export function NowPlayingSheet({
                         <button
                           type="button"
                           onClick={() => onNavigateToAlbum(track.album)}
-                          className="truncate hover:underline hover:text-zinc-800 dark:hover:text-zinc-200 text-left"
+                          className="truncate hover:underline text-center"
                         >
                           {track.album}
                         </button>
@@ -1086,200 +1383,13 @@ export function NowPlayingSheet({
                   )}
                 </div>
               </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => onDownload(track)}
-                  disabled={isDownloading || isDownloaded}
-                  aria-label="Download offline"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
-                >
-                  {isDownloading ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : isDownloaded ? (
-                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                  ) : (
-                    <ArrowDownToLine className="h-5 w-5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onToggleLike(track)}
-                  aria-label="Toggle like"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
-                >
-                  <Heart
-                    className={`h-5 w-5 ${
-                      isLiked
-                        ? "fill-rose-500 text-rose-500"
-                        : "text-zinc-600 dark:text-zinc-300"
-                    }`}
-                  />
-                </button>
-              </div>
+              {renderPlayerDeck(track)}
             </div>
-
-            {/* Compact Action Row: Add to Playlist, Share, Sleep Timer */}
-            <div className="relative flex flex-wrap items-center justify-between gap-1.5">
-              <button
-                type="button"
-                onClick={() => onAddToPlaylist(track)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
-              >
-                <ListPlus className="h-3.5 w-3.5" />
-                Playlist
-              </button>
-
-              {onOpenShareCard && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenShareCard(
-                      track,
-                      syncedLines.slice(0, 4).map((l) => l.text)
-                    )
-                  }
-                  aria-label="Share card"
-                  className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setSleepMenuOpen((prev) => !prev)}
-                aria-label="Sleep timer"
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                  sleepTimer !== null
-                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-                }`}
-              >
-                <Moon className="h-3.5 w-3.5" />
-                {sleepLabel}
-              </button>
-
-              {sleepMenuOpen && (
-                <div className="absolute right-0 bottom-10 z-20 flex items-center gap-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg">
-                  {[
-                    { label: "Off", val: null },
-                    { label: "15m", val: { mode: "minutes" as const, minutes: 15 } },
-                    { label: "30m", val: { mode: "minutes" as const, minutes: 30 } },
-                    { label: "End of track", val: { mode: "end_of_track" as const } },
-                  ].map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => {
-                        onSetSleepTimer(opt.val);
-                        setSleepMenuOpen(false);
-                      }}
-                      className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Seek Slider with isolated time updates */}
-            <NowPlayingScrubber
-              initialTime={currentTime}
-              effectiveDuration={effectiveDuration}
-              subscribePlaybackTime={subscribePlaybackTime}
-              onSeek={onSeek}
-            />
-
-            {/* Transport Controls */}
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={onToggleShuffle}
-                aria-label="Toggle shuffle"
-                className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
-                  shuffle
-                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                }`}
-              >
-                <Shuffle className="h-5 w-5" />
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={() => startHoldScrub(-1)}
-                onPointerUp={stopHoldScrub}
-                onPointerCancel={stopHoldScrub}
-                onPointerLeave={stopHoldScrub}
-                onClick={() => {
-                  if (holdTriggeredRef.current) {
-                    holdTriggeredRef.current = false;
-                    return;
-                  }
-                  onPrev();
-                }}
-                aria-label="Previous track (hold to rewind)"
-                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
-              >
-                <SkipBack className="h-7 w-7 fill-current" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                aria-label={isPlaying ? "Pause" : "Play"}
-                className="pulse-accent-btn flex h-16 w-16 items-center justify-center rounded-full transition active:scale-95"
-              >
-                {isPlaying ? (
-                  <Pause className="h-7 w-7 fill-current" />
-                ) : (
-                  <Play className="h-7 w-7 fill-current translate-x-0.5" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={() => startHoldScrub(1)}
-                onPointerUp={stopHoldScrub}
-                onPointerCancel={stopHoldScrub}
-                onPointerLeave={stopHoldScrub}
-                onClick={() => {
-                  if (holdTriggeredRef.current) {
-                    holdTriggeredRef.current = false;
-                    return;
-                  }
-                  onNext();
-                }}
-                aria-label="Next track (hold to fast-forward)"
-                className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
-              >
-                <SkipForward className="h-7 w-7 fill-current" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onCycleRepeat}
-                aria-label={`Repeat mode: ${repeatMode}`}
-                className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
-                  repeatMode !== "off"
-                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                    : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                }`}
-              >
-                {repeatMode === "one" ? (
-                  <Repeat1 className="h-5 w-5" />
-                ) : (
-                  <Repeat className="h-5 w-5" />
-                )}
-              </button>
-            </div>
-          </div>
         </div>
       )}
+
+      {/* Persistent Apple Music Bottom Player Deck for Lyrics / Queue views */}
+      {activeView !== "player" && renderPlayerDeck(track)}
         </motion.div>
       )}
     </AnimatePresence>

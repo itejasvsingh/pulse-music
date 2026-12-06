@@ -25,6 +25,8 @@ interface LikesTabProps {
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
 }
 
 export function LikesTab({
@@ -43,6 +45,8 @@ export function LikesTab({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
+  onGoToArtist,
+  onGoToAlbum,
 }: LikesTabProps) {
   const [filterQuery, setFilterQuery] = useState("");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("dateAdded");
@@ -132,6 +136,8 @@ export function LikesTab({
                   onDownload={onDownload}
                   onCancelDownload={onCancelDownload}
                   onAddToPlaylist={onAddToPlaylist}
+                  onGoToArtist={onGoToArtist}
+                  onGoToAlbum={onGoToAlbum}
                 />
               )}
             />

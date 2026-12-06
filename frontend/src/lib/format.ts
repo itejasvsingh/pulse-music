@@ -17,7 +17,7 @@ export function formatBytes(bytes: number): string {
     return `${(bytes / 1024).toFixed(0)} KB`;
   }
   if (mb >= 1024) {
-    return `${(mb / 1024).toFixed(1)} GB`;
+    return `${mb.toFixed(1)} MB (${(mb / 1024).toFixed(2)} GB)`;
   }
   return `${mb.toFixed(1)} MB`;
 }

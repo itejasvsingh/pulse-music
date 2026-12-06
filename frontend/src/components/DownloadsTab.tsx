@@ -38,6 +38,8 @@ interface DownloadsTabProps {
   onDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
   onDeleteOffline: (track: Track) => void;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
 }
 
 export function DownloadsTab({
@@ -58,6 +60,8 @@ export function DownloadsTab({
   onDownload,
   onAddToPlaylist,
   onDeleteOffline,
+  onGoToArtist,
+  onGoToAlbum,
 }: DownloadsTabProps) {
   const [filterQuery, setFilterQuery] = useState("");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("dateAdded");
@@ -239,6 +243,8 @@ export function DownloadsTab({
                     onDownload={onDownload}
                     onAddToPlaylist={onAddToPlaylist}
                     onRemove={onDeleteOffline}
+                    onGoToArtist={onGoToArtist}
+                    onGoToAlbum={onGoToAlbum}
                   />
                 );
               }}

@@ -16,6 +16,7 @@ import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
 import { DownloadsTab } from "@/components/DownloadsTab";
+import { DynamicIsland } from "@/components/DynamicIsland";
 import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
@@ -3708,6 +3709,20 @@ export default function PulseApp() {
               Pulse
             </span>
           </div>
+          {currentTrack && !nowPlayingOpen && (
+            <DynamicIsland
+              track={currentTrack}
+              isPlaying={isPlaying}
+              isLoadingTrack={isLoadingTrack}
+              onTogglePlay={handleTogglePlay}
+              onPrev={handlePrev}
+              onNext={handleNext}
+              onOpenNowPlaying={() => {
+                setNowPlayingInitialView("player");
+                setNowPlayingOpen(true);
+              }}
+            />
+          )}
           <div className="flex items-center gap-2">
             {isOfflinePlayback && currentTrack && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
@@ -3845,6 +3860,17 @@ export default function PulseApp() {
             onDownload={handleDownloadTrack}
             onCancelDownload={handleCancelDownload}
             onAddToPlaylist={setPickerTrack}
+            onGoToArtist={(t) => {
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.artist);
+            }}
+            onGoToAlbum={(t) => {
+              if (!t.album) return;
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.album);
+            }}
           />
         </div>
 
@@ -3867,6 +3893,17 @@ export default function PulseApp() {
             onDownload={handleDownloadTrack}
             onAddToPlaylist={setPickerTrack}
             onDeleteOffline={handleDeleteOffline}
+            onGoToArtist={(t) => {
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.artist);
+            }}
+            onGoToAlbum={(t) => {
+              if (!t.album) return;
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.album);
+            }}
           />
         )}
 
@@ -3887,6 +3924,17 @@ export default function PulseApp() {
             onDownload={handleDownloadTrack}
             onCancelDownload={handleCancelDownload}
             onAddToPlaylist={setPickerTrack}
+            onGoToArtist={(t) => {
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.artist);
+            }}
+            onGoToAlbum={(t) => {
+              if (!t.album) return;
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.album);
+            }}
           />
         )}
 
@@ -4024,6 +4072,17 @@ export default function PulseApp() {
             onDownload={handleDownloadTrack}
             onCancelDownload={handleCancelDownload}
             onAddToPlaylist={setPickerTrack}
+            onGoToArtist={(t) => {
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.artist);
+            }}
+            onGoToAlbum={(t) => {
+              if (!t.album) return;
+              setActiveTab("discover");
+              setDiscoverViewStack([]);
+              setQuery(t.album);
+            }}
           />
         )}
       </main>
@@ -4111,7 +4170,21 @@ export default function PulseApp() {
       )}
 
       {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <BottomNav
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onSearchClick={() => {
+          setActiveTab("discover");
+          setDiscoverViewStack([]);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          setTimeout(() => {
+            const input = document.querySelector<HTMLInputElement>(
+              'input[type="search"], input[placeholder*="Search"]'
+            );
+            input?.focus();
+          }, 120);
+        }}
+      />
 
       {/* Full-Screen Now Playing Sheet */}
       <NowPlayingSheet

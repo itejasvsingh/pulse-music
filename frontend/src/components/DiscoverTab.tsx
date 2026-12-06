@@ -63,13 +63,13 @@ interface DiscoverTabProps {
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
 }
 
 export function DiscoverTab({
   query,
   onQueryChange,
-  sourceFilter,
-  onSourceFilterChange,
   onClearSearch,
   onRunSearch,
   listeningStats,
@@ -103,6 +103,8 @@ export function DiscoverTab({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
+  onGoToArtist,
+  onGoToAlbum,
 }: DiscoverTabProps) {
   const swipeBackHandlers = useSwipeBack(onPopDiscoverView, Boolean(discoverView));
 
@@ -170,37 +172,6 @@ export function DiscoverTab({
           )}
       </form>
 
-      <div className="flex items-center gap-2">
-        {(
-          [
-            { key: "all", label: "All" },
-            { key: "saavn", label: "Saavn" },
-            { key: "youtube", label: "YouTube" },
-          ] as const
-        ).map((chip) => {
-          const active = sourceFilter === chip.key;
-          return (
-            <button
-              key={chip.key}
-              type="button"
-              onClick={() => {
-                onSourceFilterChange(chip.key);
-                if (query.trim()) {
-                  onRunSearch(query, chip.key);
-                }
-              }}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                active
-                  ? "pulse-accent-btn"
-                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-              }`}
-            >
-              {chip.label}
-            </button>
-          );
-        })}
-      </div>
-
       {searching && <TrackListSkeleton count={7} />}
 
       {!searching && searchError && (
@@ -256,6 +227,8 @@ export function DiscoverTab({
             onDownload={onDownload}
             onCancelDownload={onCancelDownload}
             onAddToPlaylist={onAddToPlaylist}
+            onGoToArtist={onGoToArtist}
+            onGoToAlbum={onGoToAlbum}
           />
         ) : (
           <HomeFeed
@@ -309,6 +282,8 @@ export function DiscoverTab({
               onDownload={onDownload}
               onCancelDownload={onCancelDownload}
               onAddToPlaylist={onAddToPlaylist}
+              onGoToArtist={onGoToArtist}
+              onGoToAlbum={onGoToAlbum}
             />
           )}
         />
