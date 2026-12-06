@@ -154,7 +154,9 @@ export const TrackRow = memo(function TrackRow({
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     if (menuOpen || e.touches.length !== 1) return;
     const t = e.touches[0];
-    const edgeTouch = t.clientX <= 44;
+    const edgeTouch =
+      t.clientX <= 44 ||
+      (typeof window !== "undefined" && t.clientX >= window.innerWidth - 44);
     dragRef.current.startX = t.clientX;
     dragRef.current.startY = t.clientY;
     dragRef.current.base = deleteArmed ? -84 : 0;

@@ -45,6 +45,7 @@ interface AccountModalProps {
   onCancelBulkDownload: () => void;
   onExportLibrary: () => Promise<void>;
   onImportLibrary: (file: File) => Promise<string>;
+  onboardingPrompt?: boolean;
   onClose: () => void;
 }
 
@@ -66,10 +67,12 @@ export function AccountModal({
   onCancelBulkDownload,
   onExportLibrary,
   onImportLibrary,
+  onboardingPrompt = false,
   onClose,
 }: AccountModalProps) {
   const [modalTab, setModalTab] = useState<"account" | "settings">("account");
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [modeChoice, setMode] = useState<"signin" | "signup" | null>(null);
+  const mode = modeChoice ?? (onboardingPrompt ? "signup" : "signin");
   const [signupUsePassword, setSignupUsePassword] = useState(false);
   const [identifier, setIdentifier] = useState("");
   const [secret, setSecret] = useState("");
@@ -399,7 +402,16 @@ export function AccountModal({
                   {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Link Email
                 </button>
-              </form>
+                {onboardingPrompt && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-1.5 text-center text-xs font-medium text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              >
+                Continue without account
+              </button>
+            )}
+          </form>
             )}
 
             <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 overflow-hidden">
@@ -518,7 +530,16 @@ export function AccountModal({
                       Send password / PIN reset email to {displayEmail}
                     </button>
                   )}
-                </form>
+                  {onboardingPrompt && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-1.5 text-center text-xs font-medium text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              >
+                Continue without account
+              </button>
+            )}
+          </form>
               )}
             </div>
 
@@ -543,6 +564,14 @@ export function AccountModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
+            {onboardingPrompt && (
+              <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-900 dark:text-cyan-100">
+                <p className="font-semibold">Sync all your music across devices</p>
+                <p className="mt-0.5 text-[11px] opacity-85">
+                  Create an account first to save your likes, playlists, pins, and listening stats to the cloud.
+                </p>
+              </div>
+            )}
             <p className="text-xs text-zinc-500">
               {mode === "signin"
                 ? "Sign in with your email or mobile number and your PIN or password."
@@ -687,6 +716,15 @@ export function AccountModal({
                 {mode === "signin" ? "Create account" : "Sign in"}
               </button>
             </p>
+            {onboardingPrompt && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-1.5 text-center text-xs font-medium text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              >
+                Continue without account
+              </button>
+            )}
           </form>
         )
         )}

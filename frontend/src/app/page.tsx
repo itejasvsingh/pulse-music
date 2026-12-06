@@ -201,6 +201,8 @@ export default function PulseApp() {
   // Firebase Auth & Cloud state
   const [user, setUser] = useState<User | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [onboardingPrompt, setOnboardingPrompt] = useState(false);
+  const authPromptCheckedRef = useRef(false);
   const [cloudLikes, setCloudLikes] = useState<CloudLikedTrack[]>([]);
   const [cloudPlaylists, setCloudPlaylists] = useState<CloudPlaylist[]>([]);
   const [cloudPlaylistTracks, setCloudPlaylistTracks] = useState<
@@ -1000,6 +1002,20 @@ export default function PulseApp() {
     return subscribeAuth((fbUser) => {
       setUser(fbUser);
       setSelectedPlaylistId(null);
+      if (!authPromptCheckedRef.current) {
+        authPromptCheckedRef.current = true;
+        if (!fbUser && typeof window !== "undefined") {
+          const seen = window.localStorage.getItem("pulse_account_prompt_seen");
+          if (seen !== "true") {
+            setOnboardingPrompt(true);
+            setAccountOpen(true);
+          }
+        }
+      }
+      if (fbUser && typeof window !== "undefined") {
+        window.localStorage.setItem("pulse_account_prompt_seen", "true");
+        setOnboardingPrompt(false);
+      }
     });
   }, []);
 
@@ -4291,7 +4307,14 @@ export default function PulseApp() {
         onCancelBulkDownload={handleCancelBulkDownload}
         onExportLibrary={handleExportLibrary}
         onImportLibrary={handleImportLibrary}
-        onClose={() => setAccountOpen(false)}
+        onboardingPrompt={onboardingPrompt}
+        onClose={() => {
+          setAccountOpen(false);
+          if (onboardingPrompt && typeof window !== "undefined") {
+            window.localStorage.setItem("pulse_account_prompt_seen", "true");
+            setOnboardingPrompt(false);
+          }
+        }}
       />
 
       {/* Live Jam Room Modal */}
