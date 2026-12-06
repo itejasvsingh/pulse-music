@@ -198,6 +198,9 @@ export default function PulseApp() {
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingInitialView, setNowPlayingInitialView] = useState<
+    "player" | "queue" | "lyrics"
+  >("player");
   useEffect(() => {
     nowPlayingOpenRef.current = nowPlayingOpen;
   }, [nowPlayingOpen]);
@@ -3048,8 +3051,16 @@ export default function PulseApp() {
           isLoadingTrack={isLoadingTrack}
           currentTime={currentTime}
           duration={duration}
-          onOpenNowPlaying={() => setNowPlayingOpen(true)}
+          onOpenNowPlaying={() => {
+            setNowPlayingInitialView("player");
+            setNowPlayingOpen(true);
+          }}
+          onOpenQueue={() => {
+            setNowPlayingInitialView("queue");
+            setNowPlayingOpen(true);
+          }}
           onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
           onNext={handleNext}
         />
       )}
@@ -3088,6 +3099,8 @@ export default function PulseApp() {
       {/* Full-Screen Now Playing Sheet */}
       <NowPlayingSheet
         open={nowPlayingOpen}
+        view={nowPlayingInitialView}
+        onViewChange={setNowPlayingInitialView}
         track={currentTrack}
         isPlaying={isPlaying}
         isOfflinePlayback={isOfflinePlayback}
@@ -3162,6 +3175,19 @@ export default function PulseApp() {
             const nextIdx = nextQueue.findIndex((t) => t.id === activeId);
             if (nextIdx >= 0) setQueueIndex(nextIdx);
           }
+        }}
+        onRemoveFromQueue={(removeIdx) => {
+          setQueue((prev) => {
+            if (removeIdx < 0 || removeIdx >= prev.length || removeIdx === queueIndex) {
+              return prev;
+            }
+            const next = prev.filter((_, i) => i !== removeIdx);
+            if (removeIdx < queueIndex) {
+              setQueueIndex((qi) => Math.max(0, qi - 1));
+            }
+            return next;
+          });
+          showToast("Removed from queue");
         }}
       />
 

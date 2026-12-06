@@ -87,13 +87,14 @@ export const TrackRow = memo(function TrackRow({
     typeof downloadProgress === "number" && downloadProgress < 100;
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (!onRemove || menuOpen || e.touches.length !== 1) return;
+    if ((!onRemove && !onAddToQueue) || menuOpen || e.touches.length !== 1) return;
     const t = e.touches[0];
+    if (t.clientX <= 44) return;
     swipeStartRef.current = { x: t.clientX, y: t.clientY, base: swipeX };
   };
 
   const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (!onRemove || !swipeStartRef.current || e.touches.length !== 1) return;
+    if (!swipeStartRef.current || e.touches.length !== 1) return;
     const t = e.touches[0];
     const dx = t.clientX - swipeStartRef.current.x;
     const dy = t.clientY - swipeStartRef.current.y;
@@ -102,13 +103,19 @@ export const TrackRow = memo(function TrackRow({
         swipeStartRef.current = null;
         return;
       }
-      if (dx < -10 || (swipeStartRef.current.base < 0 && dx > 10)) {
+      if (
+        (onRemove && dx < -10) ||
+        (onAddToQueue && dx > 10) ||
+        (swipeStartRef.current.base < 0 && dx > 10)
+      ) {
         setSwiping(true);
       } else {
         return;
       }
     }
-    const next = Math.max(-140, Math.min(0, swipeStartRef.current.base + dx));
+    const minX = onRemove ? -140 : 0;
+    const maxX = onAddToQueue && swipeStartRef.current.base === 0 ? 96 : 0;
+    const next = Math.max(minX, Math.min(maxX, swipeStartRef.current.base + dx));
     setSwipeX(next);
   };
 
@@ -117,24 +124,36 @@ export const TrackRow = memo(function TrackRow({
     swipeStartRef.current = null;
     if (!swiping) return;
     setSwiping(false);
+    if (swipeX >= 56 && onAddToQueue) {
+      setSwipeX(0);
+      onAddToQueue(track);
+      return;
+    }
     if (swipeX <= -120 && onRemove) {
       setSwipeX(0);
       onRemove(track);
       return;
     }
-    setSwipeX(swipeX <= -48 ? -84 : 0);
+    setSwipeX(onRemove && swipeX <= -48 ? -84 : 0);
   };
 
   return (
     <div
       data-menu-open={menuOpen ? "true" : undefined}
+      data-swipe-queue={onAddToQueue ? "true" : undefined}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       className={`relative rounded-2xl ${menuOpen ? "z-40" : ""} ${
-        swipeX < 0 ? "overflow-hidden" : ""
+        swipeX !== 0 ? "overflow-hidden" : ""
       }`}
     >
+      {onAddToQueue && swipeX > 0 && (
+        <div className="absolute inset-y-0 left-0 flex w-[96px] items-center justify-center gap-1 bg-emerald-600 text-xs font-semibold text-white">
+          <ListEnd className="h-4 w-4" />
+          Queue
+        </div>
+      )}
       {onRemove && swipeX < 0 && (
         <button
           type="button"
@@ -158,7 +177,7 @@ export const TrackRow = memo(function TrackRow({
             : { transition: swiping ? "none" : "transform 180ms ease-out" }
         }
         className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors ${
-          swipeX < 0 ? "bg-white dark:bg-zinc-950" : ""
+          swipeX !== 0 ? "bg-white dark:bg-zinc-950" : ""
         } ${
           isActive
             ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"

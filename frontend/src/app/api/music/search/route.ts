@@ -6,6 +6,7 @@ import {
   searchSaavn,
   searchYouTube,
 } from "@/lib/music-providers";
+import { parseSearchQuerySource } from "@/lib/search-filter";
 import type { Track } from "@/lib/types";
 
 function interleaveTracks(a: Track[], b: Track[]): Track[] {
@@ -20,17 +21,24 @@ function interleaveTracks(a: Track[], b: Track[]): Track[] {
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const query = searchParams.get("q")?.trim() ?? "";
-  const source = searchParams.get("source") ?? "all";
+  const rawQuery = searchParams.get("q")?.trim() ?? "";
+  const requestedSource = searchParams.get("source") ?? "all";
   const ytFilter =
     searchParams.get("ytFilter") === "videos" ? "videos" : "music_songs";
 
-  if (!query) {
+  if (!rawQuery) {
     return NextResponse.json(
       { error: "Missing search query 'q'" },
       { status: 400 }
     );
   }
+
+  const parsed =
+    requestedSource === "all"
+      ? parseSearchQuerySource(rawQuery)
+      : { cleanQuery: rawQuery, source: requestedSource };
+  const query = parsed.cleanQuery;
+  const source = parsed.source;
 
   try {
     const directYtId = extractYouTubeUrlId(query);

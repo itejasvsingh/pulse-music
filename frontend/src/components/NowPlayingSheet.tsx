@@ -23,8 +23,9 @@ import {
   SkipBack,
   SkipForward,
   WifiOff,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
 import { formatDuration } from "@/lib/format";
@@ -76,6 +77,9 @@ interface NowPlayingSheetProps {
   onToggleAutoPlayRadio: () => void;
   onSelectQueueIndex: (index: number) => void;
   onReorderQueue?: (nextQueue: Track[]) => void;
+  onRemoveFromQueue?: (index: number) => void;
+  view?: "player" | "queue" | "lyrics";
+  onViewChange?: (view: "player" | "queue" | "lyrics") => void;
 }
 
 export function NowPlayingSheet({
@@ -110,10 +114,28 @@ export function NowPlayingSheet({
   onToggleAutoPlayRadio,
   onSelectQueueIndex,
   onReorderQueue,
+  onRemoveFromQueue,
+  view,
+  onViewChange,
 }: NowPlayingSheetProps) {
-  const [activeView, setActiveView] = useState<"player" | "queue" | "lyrics">(
+  const [internalView, setInternalView] = useState<"player" | "queue" | "lyrics">(
     "player"
   );
+  const activeView = view ?? internalView;
+  const setActiveView = (
+    next:
+      | "player"
+      | "queue"
+      | "lyrics"
+      | ((prev: "player" | "queue" | "lyrics") => "player" | "queue" | "lyrics")
+  ) => {
+    const resolved = typeof next === "function" ? next(activeView) : next;
+    setInternalView(resolved);
+    onViewChange?.(resolved);
+  };
+  const [artSwipeX, setArtSwipeX] = useState(0);
+  const [artSwiping, setArtSwiping] = useState(false);
+  const artTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   const [artworkColor, setArtworkColor] = useState<string | null>(null);
@@ -459,6 +481,16 @@ export function NowPlayingSheet({
                         {formatDuration(item.duration)}
                       </span>
                     </button>
+                    {onRemoveFromQueue && !active && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFromQueue(idx)}
+                        aria-label="Remove from queue"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </Reorder.Item>
                 );
               })}
@@ -518,11 +550,45 @@ export function NowPlayingSheet({
       ) : (
         /* Main Artwork & Controls */
         <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-2 max-w-lg mx-auto w-full">
-          {/* Album Art */}
-          <div className="flex flex-1 items-center justify-center py-4">
+          {/* Album Art (swipe left/right to skip track like Spotify) */}
+          <div
+            className="flex flex-1 items-center justify-center py-4"
+            onTouchStart={(e: TouchEvent<HTMLDivElement>) => {
+              if (e.touches.length !== 1) return;
+              const t = e.touches[0];
+              artTouchStartRef.current = { x: t.clientX, y: t.clientY };
+              setArtSwiping(false);
+            }}
+            onTouchMove={(e: TouchEvent<HTMLDivElement>) => {
+              if (!artTouchStartRef.current || e.touches.length !== 1) return;
+              const t = e.touches[0];
+              const dx = t.clientX - artTouchStartRef.current.x;
+              const dy = t.clientY - artTouchStartRef.current.y;
+              if (!artSwiping && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                setArtSwiping(true);
+              }
+              if (artSwiping) {
+                setArtSwipeX(Math.max(-110, Math.min(110, dx)));
+              }
+            }}
+            onTouchEnd={() => {
+              if (!artTouchStartRef.current) return;
+              artTouchStartRef.current = null;
+              if (artSwiping) {
+                if (artSwipeX <= -50) onNext();
+                else if (artSwipeX >= 50) onPrev();
+                setArtSwiping(false);
+                setArtSwipeX(0);
+              }
+            }}
+          >
             <motion.div
               layoutId="pulse-player-artwork"
               transition={PULSE_SPRING}
+              style={{
+                transform: artSwipeX !== 0 ? `translateX(${artSwipeX}px)` : undefined,
+                transition: artSwiping ? "none" : "transform 180ms ease-out",
+              }}
               className="aspect-square w-full max-w-[340px] overflow-hidden rounded-3xl bg-zinc-100 dark:bg-zinc-900 shadow-xl ring-1 ring-zinc-200/80 dark:ring-zinc-800"
             >
               {showArtwork ? (

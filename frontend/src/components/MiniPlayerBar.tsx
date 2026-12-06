@@ -1,8 +1,8 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
-import { useState } from "react";
+import { ListMusic, Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
+import { useRef, useState, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { PULSE_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
@@ -14,7 +14,9 @@ interface MiniPlayerBarProps {
   currentTime?: number;
   duration?: number;
   onOpenNowPlaying: () => void;
+  onOpenQueue?: () => void;
   onTogglePlay: () => void;
+  onPrev?: () => void;
   onNext: () => void;
 }
 
@@ -25,10 +27,15 @@ export function MiniPlayerBar({
   currentTime = 0,
   duration = 0,
   onOpenNowPlaying,
+  onOpenQueue,
   onTogglePlay,
+  onPrev,
   onNext,
 }: MiniPlayerBarProps) {
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
+  const [swipeX, setSwipeX] = useState(0);
+  const [swipingX, setSwipingX] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const artworkSrc = useOfflineArtworkUrl(track.id, track.image);
   const showArtwork = Boolean(artworkSrc) && imgErrorSrc !== artworkSrc;
   const effectiveDuration = duration > 0 ? duration : track.duration || 0;
@@ -36,6 +43,40 @@ export function MiniPlayerBar({
     effectiveDuration > 0
       ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100))
       : 0;
+
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+    setSwipingX(false);
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    if (!touchStartRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    if (!swipingX && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      setSwipingX(true);
+    }
+    if (swipingX) {
+      setSwipeX(Math.max(-90, Math.min(90, dx)));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (!touchStartRef.current) return;
+    touchStartRef.current = null;
+    if (swipingX) {
+      if (swipeX <= -45) {
+        onNext();
+      } else if (swipeX >= 45) {
+        onPrev?.();
+      }
+      setSwipingX(false);
+      setSwipeX(0);
+    }
+  };
 
   return (
     <motion.div
@@ -48,14 +89,21 @@ export function MiniPlayerBar({
           onOpenNowPlaying();
         }
       }}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       transition={PULSE_SPRING}
-      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2 touch-pan-x"
+      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-3 pb-2"
     >
       <div
         className="relative overflow-hidden rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-[var(--surface-elevated)] p-2 backdrop-blur-xl"
-        style={{ boxShadow: "var(--shadow-player)" }}
+        style={{
+          boxShadow: "var(--shadow-player)",
+          transform: swipeX !== 0 ? `translateX(${swipeX}px)` : undefined,
+          transition: swipingX ? "none" : "transform 180ms ease-out",
+        }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={onOpenNowPlaying}
@@ -90,7 +138,17 @@ export function MiniPlayerBar({
             </div>
           </button>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            {onOpenQueue && (
+              <button
+                type="button"
+                onClick={onOpenQueue}
+                aria-label="Open queue"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
+              >
+                <ListMusic className="h-4.5 w-4.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onTogglePlay}

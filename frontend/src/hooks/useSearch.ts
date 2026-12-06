@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { parseSearchQuerySource } from "@/lib/search-filter";
 import type { Track } from "@/lib/types";
 
 const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -47,8 +48,9 @@ export function useSearch() {
     setSearching(true);
     setSearchError(null);
     try {
+      const { cleanQuery, source } = parseSearchQuerySource(trimmed);
       const res = await fetch(
-        `/api/music/search?q=${encodeURIComponent(trimmed)}&source=all`,
+        `/api/music/search?q=${encodeURIComponent(cleanQuery)}&source=${source}`,
         { signal: controller.signal }
       );
       const data = await res.json();
