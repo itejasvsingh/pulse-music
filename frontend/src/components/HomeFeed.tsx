@@ -37,6 +37,16 @@ interface HomeFeedProps {
   onAddToPlaylist: (track: Track) => void;
 }
 
+type TrendingTab = "all" | "spotify" | "hindi" | "punjabi" | "tamil";
+
+const TRENDING_TABS: Array<{ id: TrendingTab; label: string }> = [
+  { id: "all", label: "Top 50 India" },
+  { id: "spotify", label: "Spotify India" },
+  { id: "hindi", label: "Hindi" },
+  { id: "punjabi", label: "Punjabi" },
+  { id: "tamil", label: "Tamil" },
+];
+
 export function HomeFeed({
   recentlyPlayed,
   listeningStats,
@@ -64,6 +74,12 @@ export function HomeFeed({
   const [loading, setLoading] = useState(true);
   const [offlineFallback, setOfflineFallback] = useState(false);
   const [statsWindow, setStatsWindow] = useState<"month" | "all">("month");
+  const [trendingTab, setTrendingTab] = useState<TrendingTab>("all");
+  const [trendingCache, setTrendingCache] = useState<
+    Partial<Record<TrendingTab, { tracks: Track[]; sources: string[] }>>
+  >({});
+  const [trendingLoadingTab, setTrendingLoadingTab] =
+    useState<TrendingTab | null>("all");
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
     null
@@ -77,6 +93,44 @@ export function HomeFeed({
     DiscoverPlaylist[]
   >([]);
   const [categoryLoading, setCategoryLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (trendingCache[trendingTab]) {
+      return;
+    }
+
+    async function loadTrending() {
+      try {
+        const res = await fetch(
+          `/api/music/trending?tab=${encodeURIComponent(trendingTab)}`
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          tracks?: Track[];
+          sources?: string[];
+        };
+        if (!cancelled && Array.isArray(json.tracks)) {
+          setTrendingCache((prev) => ({
+            ...prev,
+            [trendingTab]: {
+              tracks: json.tracks ?? [],
+              sources: Array.isArray(json.sources) ? json.sources : [],
+            },
+          }));
+        }
+      } catch {
+        // Keep fallback trending tracks when offline
+      } finally {
+        if (!cancelled) setTrendingLoadingTab((curr) => (curr === trendingTab ? null : curr));
+      }
+    }
+
+    void loadTrending();
+    return () => {
+      cancelled = true;
+    };
+  }, [trendingTab, trendingCache]);
 
   useEffect(() => {
     let cancelled = false;
@@ -689,56 +743,117 @@ export function HomeFeed({
             </section>
           )}
 
-          {/* Trending Now (Playable Songs) */}
-          {feed.trendingSongs.length > 0 && (
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                  Trending Now
-                </h2>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPlayAll(feed.trendingSongs, 0, false)}
-                    className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95"
-                  >
-                    <Play className="h-3 w-3 fill-current" />
-                    Play all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPlayAll(feed.trendingSongs, 0, true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
-                  >
-                    <Shuffle className="h-3 w-3" />
-                    Shuffle
-                  </button>
+          {/* Trending Now (Daily India & Regional Charts) */}
+          {(() => {
+            const tabEntry = trendingCache[trendingTab];
+            const isTabLoading =
+              trendingLoadingTab === trendingTab && !tabEntry;
+            const activeTrendingTracks =
+              tabEntry?.tracks ??
+              (trendingTab === "all" ? feed.trendingSongs : []);
+            const sourceSubtitle =
+              trendingTab === "all"
+                ? "Updated from Spotify, Apple Music & JioSaavn India charts"
+                : trendingTab === "spotify"
+                ? `Updated from ${tabEntry?.sources?.[0] || "Spotify India"} Top 50`
+                : "Updated from JioSaavn India charts";
+
+            if (
+              !isTabLoading &&
+              activeTrendingTracks.length === 0 &&
+              feed.trendingSongs.length === 0
+            ) {
+              return null;
+            }
+
+            return (
+              <section className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                      Trending Now
+                    </h2>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {sourceSubtitle}
+                    </p>
+                  </div>
+                  {activeTrendingTracks.length > 0 && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onPlayAll(activeTrendingTracks, 0, false)}
+                        className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Play all
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onPlayAll(activeTrendingTracks, 0, true)}
+                        className="inline-flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
+                      >
+                        <Shuffle className="h-3 w-3" />
+                        Shuffle
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
-              <div className="space-y-1">
-                {feed.trendingSongs.map((track, idx) => (
-                  <TrackRow
-                    key={track.id}
-                    track={track}
-                    isActive={currentTrackId === track.id}
-                    isPlaying={isPlaying}
-                    isLiked={likedIdSet.has(track.id)}
-                    isDownloaded={offlineIdSet.has(track.id)}
-                    downloadProgress={downloadProgress[track.id]}
-                    downloadStatus={downloadStatus[track.id]}
-                    downloadError={downloadErrors[track.id]}
-                    onPlay={() => onPlayAll(feed.trendingSongs, idx, false)}
-                    onPlayNext={onPlayNext}
-                    onAddToQueue={onAddToQueue}
-                    onToggleLike={onToggleLike}
-                    onDownload={onDownload}
-                    onCancelDownload={onCancelDownload}
-                    onAddToPlaylist={onAddToPlaylist}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
+
+                {/* Chart Filter Pills */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5">
+                  {TRENDING_TABS.map((pill) => {
+                    const active = trendingTab === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => {
+                          if (!trendingCache[pill.id]) {
+                            setTrendingLoadingTab(pill.id);
+                          }
+                          setTrendingTab(pill.id);
+                        }}
+                        className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                          active
+                            ? "pulse-accent-btn shadow-xs"
+                            : "bg-zinc-100 dark:bg-zinc-800/90 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {isTabLoading && activeTrendingTracks.length === 0 ? (
+                  <TrackListSkeleton count={8} />
+                ) : (
+                  <div className="space-y-1">
+                    {activeTrendingTracks.map((track, idx) => (
+                      <TrackRow
+                        key={`${trendingTab}:${track.id}`}
+                        track={track}
+                        isActive={currentTrackId === track.id}
+                        isPlaying={isPlaying}
+                        isLiked={likedIdSet.has(track.id)}
+                        isDownloaded={offlineIdSet.has(track.id)}
+                        downloadProgress={downloadProgress[track.id]}
+                        downloadStatus={downloadStatus[track.id]}
+                        downloadError={downloadErrors[track.id]}
+                        onPlay={() => onPlayAll(activeTrendingTracks, idx, false)}
+                        onPlayNext={onPlayNext}
+                        onAddToQueue={onAddToQueue}
+                        onToggleLike={onToggleLike}
+                        onDownload={onDownload}
+                        onCancelDownload={onCancelDownload}
+                        onAddToPlaylist={onAddToPlaylist}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
         </>
       )}
     </div>
