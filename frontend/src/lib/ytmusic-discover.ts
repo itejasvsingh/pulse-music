@@ -307,7 +307,7 @@ function isCleanTrendingSong(tr: Track | null, itemType?: unknown): tr is Track 
 
 export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
   const { data, stale } = await fetchCached(
-    "ytm:home:v4",
+    "ytm:home:v5",
     HOME_CACHE_TTL_MS,
     async () => {
       const yt = await getYtMusicClient();
@@ -323,8 +323,10 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
       const artistMap = new Map<string, DiscoverArtist>();
       const categoryMap = new Map<string, DiscoverCategory>();
 
-      const processSectionItems = (items: unknown[], collectSongs = true) => {
-        extractArtistsFromItems(items, artistMap);
+      const processSectionItems = (items: unknown[], categoriesOnly = false) => {
+        if (!categoriesOnly) {
+          extractArtistsFromItems(items, artistMap);
+        }
         for (const item of items) {
           if (!item || typeof item !== "object") continue;
           const obj = item as UnknownObj;
@@ -349,6 +351,8 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
             continue;
           }
 
+          if (categoriesOnly) continue;
+
           if (type === "MusicResponsiveListItem") {
             if (obj.item_type === "album") {
               const alb = mapTwoRowAlbum(obj);
@@ -366,7 +370,7 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
                   image: readThumbnail(obj.thumbnail),
                 });
               }
-            } else if (collectSongs && obj.item_type !== "video") {
+            } else if (obj.item_type !== "video") {
               const tr = mapResponsiveTrack(obj);
               if (isCleanTrendingSong(tr, obj.item_type) && !songMap.has(tr.id)) {
                 songMap.set(tr.id, tr);
@@ -382,7 +386,7 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
             } else if (obj.item_type === "playlist") {
               const pl = mapTwoRowPlaylist(obj);
               if (pl && !chartMap.has(pl.id)) chartMap.set(pl.id, pl);
-            } else if (collectSongs && obj.item_type === "song") {
+            } else if (obj.item_type === "song") {
               const tr = mapResponsiveTrack(obj);
               if (isCleanTrendingSong(tr, obj.item_type) && !songMap.has(tr.id)) {
                 songMap.set(tr.id, tr);
@@ -410,7 +414,7 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         for (const sec of exploreRes.value.sections) {
           try {
             const contents = (sec as unknown as UnknownObj).contents;
-            if (Array.isArray(contents)) processSectionItems(contents, false);
+            if (Array.isArray(contents)) processSectionItems(contents, true);
           } catch {
             // Isolate individual section parser errors
           }
@@ -425,7 +429,7 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         for (const sec of homeRes.value.sections) {
           try {
             const contents = (sec as unknown as UnknownObj).contents;
-            if (Array.isArray(contents)) processSectionItems(contents, false);
+            if (Array.isArray(contents)) processSectionItems(contents, true);
           } catch {
             // Isolate home feed section parse errors
           }
@@ -450,7 +454,7 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         }
       };
 
-      // Always curate Trending Now from official song chart searches (skip raw Explore video/vlog clutter)
+      // Always curate Top Charts, Trending Albums, Trending Artists, and Trending Songs from clean official searches
       fallbackSearches.push(
         yt.music
           .search("Top 50 India", { type: "song" })
@@ -467,32 +471,60 @@ export async function getDiscoverHome(): Promise<DiscoverHomeFeed> {
         yt.music
           .search("Trending Punjabi Songs", { type: "song" })
           .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Top Bollywood Albums", { type: "album" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Popular Punjabi Albums", { type: "album" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Top Pop Albums", { type: "album" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Top 100 India", { type: "playlist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Bollywood Hitlist", { type: "playlist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Punjabi 101", { type: "playlist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Global Top 50", { type: "playlist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Arijit Singh", { type: "artist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Diljit Dosanjh", { type: "artist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Pritam", { type: "artist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Karan Aujla", { type: "artist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Shreya Ghoshal", { type: "artist" })
+          .then(ingestSearchResult)
+          .catch(() => {}),
+        yt.music
+          .search("Anirudh Ravichander", { type: "artist" })
+          .then(ingestSearchResult)
           .catch(() => {})
       );
-      if (albumMap.size === 0) {
-        fallbackSearches.push(
-          yt.music
-            .search("New Hindi Songs", { type: "album" })
-            .then(ingestSearchResult)
-            .catch(() => {})
-        );
-      }
-      if (chartMap.size === 0) {
-        fallbackSearches.push(
-          yt.music
-            .search("India Top Songs", { type: "playlist" })
-            .then(ingestSearchResult)
-            .catch(() => {}),
-          yt.music
-            .search("New Punjabi Songs", { type: "playlist" })
-            .then(ingestSearchResult)
-            .catch(() => {}),
-          yt.music
-            .search("Tamil Hits", { type: "playlist" })
-            .then(ingestSearchResult)
-            .catch(() => {})
-        );
-      }
 
       if (fallbackSearches.length > 0) {
         await Promise.allSettled(fallbackSearches);

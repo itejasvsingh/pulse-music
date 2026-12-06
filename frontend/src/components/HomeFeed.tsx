@@ -136,7 +136,7 @@ export function HomeFeed({
     let cancelled = false;
 
     async function load() {
-      const cached = await db.homeCache.get("home-v4").catch(() => undefined);
+      const cached = await db.homeCache.get("home-v5").catch(() => undefined);
       if (!cancelled && cached?.data) {
         setFeed(cached.data as DiscoverHomeFeed);
         setLoading(false);
@@ -150,7 +150,7 @@ export function HomeFeed({
         setFeed(data);
         setOfflineFallback(Boolean(data.stale));
         await db.homeCache
-          .put({ key: "home-v4", data, updatedAt: Date.now() })
+          .put({ key: "home-v5", data, updatedAt: Date.now() })
           .catch(() => {});
       } catch {
         if (!cancelled && cached?.data) {
