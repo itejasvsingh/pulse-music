@@ -83,7 +83,10 @@ export const TrackRow = memo(function TrackRow({
 
   return (
     <div
+      data-menu-open={menuOpen ? "true" : undefined}
       className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors ${
+        menuOpen ? "z-40" : ""
+      } ${
         isActive
           ? "bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
           : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
@@ -283,10 +286,10 @@ export const TrackRow = memo(function TrackRow({
           {menuOpen && (
             <>
               <div
-                className="fixed inset-0 z-20"
+                className="fixed inset-0 z-30"
                 onClick={() => setMenuOpen(false)}
               />
-              <div className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-lg">
+              <div className="absolute right-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 shadow-xl">
                 <button
                   type="button"
                   onClick={() => {
@@ -395,7 +398,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             onClick={() => onRemove(track)}
             aria-label="Remove"
-            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
+            className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 ${PULSE_PRESS_CLASS}`}
           >
             <Trash2 className="h-4 w-4" />
           </button>

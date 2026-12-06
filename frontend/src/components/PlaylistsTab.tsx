@@ -17,6 +17,7 @@ import {
 import { useState } from "react";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
+import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { PlaylistTrackRecord } from "@/lib/db";
 import type { Track } from "@/lib/types";
 
@@ -103,9 +104,13 @@ export function PlaylistsTab({
   const [menuPlaylistId, setMenuPlaylistId] = useState<string | number | null>(
     null
   );
+  const swipeBackHandlers = useSwipeBack(
+    () => onSelectPlaylistId(null),
+    Boolean(selectedPlaylist)
+  );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" {...swipeBackHandlers}>
       {selectedPlaylist ? (
         <>
           <div className="flex items-center justify-between gap-2">

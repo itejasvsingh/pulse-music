@@ -31,7 +31,12 @@ export function VirtualizedTrackList<T>({
     return (
       <div className="space-y-1">
         {items.map((item, idx) => (
-          <div key={getKey(item, idx)}>{renderItem(item, idx)}</div>
+          <div
+            key={getKey(item, idx)}
+            className="relative focus-within:z-30 [&:has([data-menu-open='true'])]:z-40"
+          >
+            {renderItem(item, idx)}
+          </div>
         ))}
       </div>
     );
@@ -53,6 +58,7 @@ export function VirtualizedTrackList<T>({
             key={getKey(item, virtualRow.index)}
             data-index={virtualRow.index}
             ref={virtualizer.measureElement}
+            className="focus-within:z-30 [&:has([data-menu-open='true'])]:z-40"
             style={{
               position: "absolute",
               top: 0,

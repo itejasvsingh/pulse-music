@@ -6,6 +6,7 @@ import { HomeFeed } from "@/components/HomeFeed";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
+import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { Track } from "@/lib/types";
 
 const ArtistView = dynamic(
@@ -93,8 +94,10 @@ export function DiscoverTab({
   onCancelDownload,
   onAddToPlaylist,
 }: DiscoverTabProps) {
+  const swipeBackHandlers = useSwipeBack(onPopDiscoverView, Boolean(discoverView));
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" {...swipeBackHandlers}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
