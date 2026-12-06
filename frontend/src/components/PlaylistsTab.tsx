@@ -2,28 +2,41 @@
 
 import {
   ArrowLeft,
+  ArrowUpDown,
   Check,
   ChevronRight,
   Download,
+  Folder,
+  FolderPlus,
   Link2,
   ListMusic,
   Loader2,
   MoreVertical,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plus,
+  Radio,
+  Sparkles,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { PullDownFilterBar } from "@/components/PullDownFilterBar";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
+import { usePullDownReveal } from "@/hooks/usePullDownReveal";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { PlaylistTrackRecord } from "@/lib/db";
-import type { Track } from "@/lib/types";
+import { filterAndSortTracks, type LibrarySortKey } from "@/lib/library-sort";
+import type { LibraryPin, PlaylistFolder, Track } from "@/lib/types";
 
 interface PlaylistItem {
   id?: string | number;
   name: string;
+  createdAt?: number;
+  folderId?: string;
+  excludeFromTaste?: boolean;
 }
 
 interface PlaylistsTabProps {
@@ -62,6 +75,23 @@ interface PlaylistsTabProps {
   cloudSyncStatus?: "idle" | "syncing" | "synced" | "failed";
   onRetryCloudSync?: () => void;
   playlistMetaById?: Record<string, { count: number; coverImage?: string }>;
+  pins?: LibraryPin[];
+  folders?: PlaylistFolder[];
+  onTogglePin?: (pin: Omit<LibraryPin, "pinnedAt">) => void;
+  onOpenPin?: (pin: LibraryPin) => void;
+  onCreateFolder?: (name: string) => void;
+  onDeleteFolder?: (folderId: string) => void;
+  onAssignPlaylistFolder?: (
+    playlistId: string | number,
+    folderId: string
+  ) => void;
+  onToggleExcludeFromTaste?: (
+    playlistId: string | number,
+    exclude: boolean
+  ) => void;
+  onSmartReorderPlaylist?: () => void;
+  onOpenLiveJam?: () => void;
+  onOpenAiPlaylist?: () => void;
 }
 
 export function PlaylistsTab({
@@ -100,17 +130,85 @@ export function PlaylistsTab({
   cloudSyncStatus = "idle",
   onRetryCloudSync,
   playlistMetaById = {},
+  pins = [],
+  folders = [],
+  onTogglePin,
+  onOpenPin,
+  onCreateFolder,
+  onDeleteFolder,
+  onAssignPlaylistFolder,
+  onToggleExcludeFromTaste,
+  onSmartReorderPlaylist,
+  onOpenLiveJam,
+  onOpenAiPlaylist,
 }: PlaylistsTabProps) {
   const [menuPlaylistId, setMenuPlaylistId] = useState<string | number | null>(
     null
   );
+  const [activeFolderId, setActiveFolderId] = useState<string>("all");
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [playlistFilterQuery, setPlaylistFilterQuery] = useState("");
+  const [playlistSortBy, setPlaylistSortBy] = useState<"dateAdded" | "title">(
+    "dateAdded"
+  );
+  const [trackFilterQuery, setTrackFilterQuery] = useState("");
+  const [trackSortBy, setTrackSortBy] = useState<LibrarySortKey>("dateAdded");
+  const {
+    revealed: playlistFilterOpen,
+    setRevealed: setPlaylistFilterOpen,
+    pullDownHandlers: playlistPullHandlers,
+  } = usePullDownReveal();
+  const {
+    revealed: trackFilterOpen,
+    setRevealed: setTrackFilterOpen,
+    pullDownHandlers: trackPullHandlers,
+  } = usePullDownReveal();
+
   const swipeBackHandlers = useSwipeBack(
     () => onSelectPlaylistId(null),
     Boolean(selectedPlaylist)
   );
 
+  const pinnedIdSet = useMemo(
+    () => new Set(pins.map((p) => `${p.type}:${p.id}`)),
+    [pins]
+  );
+
+  const visiblePlaylists = useMemo(() => {
+    const q = playlistFilterQuery.trim().toLowerCase();
+    const list = activePlaylists.filter((pl) => {
+      if (activeFolderId !== "all" && (pl.folderId || "") !== activeFolderId) {
+        return false;
+      }
+      if (q && !pl.name.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+    if (playlistSortBy === "title") {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return [...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  }, [activePlaylists, activeFolderId, playlistFilterQuery, playlistSortBy]);
+
+  const filteredSelectedTracks = useMemo(() => {
+    if (!trackFilterQuery.trim() && trackSortBy === "dateAdded") {
+      return selectedPlaylistTracks;
+    }
+    return filterAndSortTracks(
+      selectedPlaylistTracks,
+      trackFilterQuery,
+      trackSortBy
+    );
+  }, [selectedPlaylistTracks, trackFilterQuery, trackSortBy]);
+
   return (
-    <div className="space-y-4" {...swipeBackHandlers}>
+    <div
+      className="space-y-4"
+      {...swipeBackHandlers}
+      {...(selectedPlaylist ? trackPullHandlers : playlistPullHandlers)}
+    >
       {selectedPlaylist ? (
         <>
           <div className="flex items-center justify-between gap-2">
@@ -188,10 +286,43 @@ export function PlaylistsTab({
                 </button>
               </div>
             )}
-            <p className="text-xs text-zinc-500">
-              {selectedPlaylistTracks.length}{" "}
-              {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-zinc-500">
+                {selectedPlaylistTracks.length}{" "}
+                {selectedPlaylistTracks.length === 1 ? "track" : "tracks"}
+              </p>
+              {selectedPlaylist.id !== undefined && onToggleExcludeFromTaste && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleExcludeFromTaste(
+                      selectedPlaylist.id!,
+                      !selectedPlaylist.excludeFromTaste
+                    )
+                  }
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                    selectedPlaylist.excludeFromTaste
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {selectedPlaylist.excludeFromTaste
+                    ? "Excluded from Taste / Radio"
+                    : "Include in Taste / Radio"}
+                </button>
+              )}
+              {onSmartReorderPlaylist && selectedPlaylistTracks.length > 2 && (
+                <button
+                  type="button"
+                  onClick={onSmartReorderPlaylist}
+                  className="inline-flex items-center gap-1 rounded-full bg-cyan-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95"
+                >
+                  <ArrowUpDown className="h-3 w-3" />
+                  Smart Reorder
+                </button>
+              )}
+            </div>
           </div>
 
           {selectedPlaylistTracks.length === 0 ? (
@@ -199,38 +330,59 @@ export function PlaylistsTab({
               This playlist is empty. Add songs from Discover or Likes.
             </p>
           ) : (
-            <VirtualizedTrackList
-              items={selectedPlaylistTracks}
-              getKey={(track) => `${selectedPlaylistId}-${track.id}`}
-              renderItem={(track, idx) => (
-                <TrackRow
-                  track={track}
-                  isActive={currentTrackId === track.id}
-                  isPlaying={isPlaying}
-                  isLiked={likedIdSet.has(track.id)}
-                  isDownloaded={offlineIdSet.has(track.id)}
-                  downloadProgress={downloadProgress[track.id]}
-                  downloadStatus={downloadStatus[track.id]}
-                  downloadError={downloadErrors[track.id]}
-                  onPlay={() => onPlayAll(selectedPlaylistTracks, idx)}
-                  onPlayNext={onPlayNext}
-                  onAddToQueue={onAddToQueue}
-                  onToggleLike={onToggleLike}
-                  onDownload={onDownload}
-                  onCancelDownload={onCancelDownload}
-                  onAddToPlaylist={onAddToPlaylist}
-                  onMoveUp={
-                    idx > 0 ? () => onMovePlaylistTrack(idx, -1) : undefined
-                  }
-                  onMoveDown={
-                    idx < selectedPlaylistTracks.length - 1
-                      ? () => onMovePlaylistTrack(idx, 1)
-                      : undefined
-                  }
-                  onRemove={() => onRemoveTrackFromPlaylist(track)}
+            <>
+              <PullDownFilterBar
+                open={trackFilterOpen}
+                onToggleOpen={setTrackFilterOpen}
+                query={trackFilterQuery}
+                onQueryChange={setTrackFilterQuery}
+                sortBy={trackSortBy}
+                onSortChange={setTrackSortBy}
+                placeholder="Search in playlist..."
+              />
+              {filteredSelectedTracks.length === 0 ? (
+                <p className="py-10 text-center text-sm text-zinc-400">
+                  No tracks match &ldquo;{trackFilterQuery}&rdquo;
+                </p>
+              ) : (
+                <VirtualizedTrackList
+                  items={filteredSelectedTracks}
+                  getKey={(track) => `${selectedPlaylistId}-${track.id}`}
+                  renderItem={(track, idx) => (
+                    <TrackRow
+                      track={track}
+                      isActive={currentTrackId === track.id}
+                      isPlaying={isPlaying}
+                      isLiked={likedIdSet.has(track.id)}
+                      isDownloaded={offlineIdSet.has(track.id)}
+                      downloadProgress={downloadProgress[track.id]}
+                      downloadStatus={downloadStatus[track.id]}
+                      downloadError={downloadErrors[track.id]}
+                      onPlay={() => onPlayAll(filteredSelectedTracks, idx)}
+                      onPlayNext={onPlayNext}
+                      onAddToQueue={onAddToQueue}
+                      onToggleLike={onToggleLike}
+                      onDownload={onDownload}
+                      onCancelDownload={onCancelDownload}
+                      onAddToPlaylist={onAddToPlaylist}
+                      onMoveUp={
+                        idx > 0 && !trackFilterQuery && trackSortBy === "dateAdded"
+                          ? () => onMovePlaylistTrack(idx, -1)
+                          : undefined
+                      }
+                      onMoveDown={
+                        idx < selectedPlaylistTracks.length - 1 &&
+                        !trackFilterQuery &&
+                        trackSortBy === "dateAdded"
+                          ? () => onMovePlaylistTrack(idx, 1)
+                          : undefined
+                      }
+                      onRemove={() => onRemoveTrackFromPlaylist(track)}
+                    />
+                  )}
                 />
               )}
-            />
+            </>
           )}
         </>
       ) : (
@@ -259,6 +411,28 @@ export function PlaylistsTab({
                   className="inline-flex items-center gap-1 rounded-full border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950"
                 >
                   Not synced - retry
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onOpenAiPlaylist && (
+                <button
+                  type="button"
+                  onClick={onOpenAiPlaylist}
+                  className="inline-flex items-center gap-1 rounded-full bg-cyan-500/12 px-3 py-1.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  AI Playlist
+                </button>
+              )}
+              {onOpenLiveJam && (
+                <button
+                  type="button"
+                  onClick={onOpenLiveJam}
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
+                >
+                  <Radio className="h-3.5 w-3.5 text-cyan-500" />
+                  Live Jam
                 </button>
               )}
             </div>
@@ -302,7 +476,165 @@ export function PlaylistsTab({
             </div>
           </form>
 
-          {activePlaylists.length === 0 ? (
+          {pins.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Pinned ({pins.length}/6)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {pins.map((pin) => (
+                  <div
+                    key={`${pin.type}:${pin.id}`}
+                    className="group relative flex items-center gap-2.5 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-2 pr-8"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenPin?.(pin)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-200 dark:bg-zinc-800">
+                        {pin.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={pin.image}
+                            alt={pin.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Pin className="h-4 w-4 text-zinc-500" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          {pin.title}
+                        </p>
+                        <p className="truncate text-[10px] uppercase tracking-wide text-zinc-400">
+                          {pin.type}
+                        </p>
+                      </div>
+                    </button>
+                    {onTogglePin && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePin(pin)}
+                        aria-label={`Unpin ${pin.title}`}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <PinOff className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(folders.length > 0 || onCreateFolder) && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveFolderId("all")}
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    activeFolderId === "all"
+                      ? "pulse-accent-btn"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                  }`}
+                >
+                  All
+                </button>
+                {folders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      activeFolderId === folder.id
+                        ? "pulse-accent-btn"
+                        : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveFolderId(folder.id)}
+                      className="inline-flex items-center gap-1"
+                    >
+                      <Folder className="h-3 w-3" />
+                      {folder.name}
+                    </button>
+                    {onDeleteFolder && activeFolderId === folder.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveFolderId("all");
+                          onDeleteFolder(folder.id);
+                        }}
+                        aria-label={`Delete folder ${folder.name}`}
+                        className="ml-0.5 rounded-full p-0.5 opacity-75 hover:opacity-100"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {onCreateFolder && (
+                  <button
+                    type="button"
+                    onClick={() => setCreatingFolder((prev) => !prev)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-zinc-300 dark:border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  >
+                    <FolderPlus className="h-3 w-3" />
+                    Folder
+                  </button>
+                )}
+              </div>
+              {creatingFolder && onCreateFolder && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = newFolderName.trim();
+                    if (!trimmed) return;
+                    onCreateFolder(trimmed);
+                    setNewFolderName("");
+                    setCreatingFolder(false);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="New folder name..."
+                    className="min-w-0 flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="pulse-accent-btn rounded-xl px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Create
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {activePlaylists.length > 0 && (
+            <PullDownFilterBar
+              open={playlistFilterOpen}
+              onToggleOpen={setPlaylistFilterOpen}
+              query={playlistFilterQuery}
+              onQueryChange={setPlaylistFilterQuery}
+              sortBy={playlistSortBy}
+              onSortChange={setPlaylistSortBy}
+              placeholder="Search playlists..."
+              sortOptions={[
+                { key: "dateAdded", label: "Date Added" },
+                { key: "title", label: "Title" },
+              ]}
+            />
+          )}
+
+          {visiblePlaylists.length === 0 ? (
             <div className="py-16 text-center space-y-2">
               <ListMusic className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-700" />
               <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
@@ -314,7 +646,9 @@ export function PlaylistsTab({
             </div>
           ) : (
             <div className="space-y-2">
-              {activePlaylists.map((pl) => {
+              {visiblePlaylists.map((pl) => {
+                const plIdStr = pl.id !== undefined ? String(pl.id) : "";
+                const isPinned = pinnedIdSet.has(`playlist:${plIdStr}`);
                 const cloudMeta =
                   pl.id !== undefined ? playlistMetaById[String(pl.id)] : undefined;
                 const localTracks = !isSignedIn
@@ -378,7 +712,92 @@ export function PlaylistsTab({
                       <MoreVertical className="h-4 w-4" />
                     </button>
                     {menuOpen && pl.id && (
-                      <div className="absolute right-3 top-14 z-20 min-w-[160px] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1 shadow-lg">
+                      <div className="absolute right-3 top-14 z-20 min-w-[200px] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1 shadow-lg">
+                        {onTogglePin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuPlaylistId(null);
+                              onTogglePin({
+                                id: plIdStr,
+                                type: "playlist",
+                                title: pl.name,
+                                image: coverImage,
+                              });
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          >
+                            {isPinned ? (
+                              <>
+                                <PinOff className="h-3.5 w-3.5" />
+                                Unpin playlist
+                              </>
+                            ) : (
+                              <>
+                                <Pin className="h-3.5 w-3.5" />
+                                Pin to top
+                              </>
+                            )}
+                          </button>
+                        )}
+                        {onToggleExcludeFromTaste && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const id = pl.id;
+                              setMenuPlaylistId(null);
+                              if (id) {
+                                onToggleExcludeFromTaste(
+                                  id,
+                                  !pl.excludeFromTaste
+                                );
+                              }
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {pl.excludeFromTaste
+                              ? "Include in Taste / Radio"
+                              : "Exclude from Taste / Radio"}
+                          </button>
+                        )}
+                        {onAssignPlaylistFolder && folders.length > 0 && (
+                          <div className="border-t border-zinc-100 dark:border-zinc-800 my-1 pt-1">
+                            <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                              Move to folder
+                            </p>
+                            {pl.folderId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const id = pl.id;
+                                  setMenuPlaylistId(null);
+                                  if (id) onAssignPlaylistFolder(id, "");
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                              >
+                                None
+                              </button>
+                            )}
+                            {folders.map((folder) => (
+                              <button
+                                key={folder.id}
+                                type="button"
+                                onClick={() => {
+                                  const id = pl.id;
+                                  setMenuPlaylistId(null);
+                                  if (id) onAssignPlaylistFolder(id, folder.id);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                              >
+                                <span className="truncate">{folder.name}</span>
+                                {pl.folderId === folder.id && (
+                                  <Check className="h-3 w-3 text-cyan-500" />
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

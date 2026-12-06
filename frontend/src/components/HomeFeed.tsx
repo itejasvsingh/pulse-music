@@ -1,6 +1,6 @@
 "use client";
 
-import { Disc3, ListMusic, Music2, Play, Shuffle, WifiOff } from "lucide-react";
+import { Disc3, Flame, ListMusic, Music2, Play, Shuffle, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
@@ -9,11 +9,13 @@ import type {
   DiscoverAlbum,
   DiscoverHomeFeed,
   DiscoverPlaylist,
+  ListeningStatsSummary,
   Track,
 } from "@/lib/types";
 
 interface HomeFeedProps {
   recentlyPlayed: Track[];
+  listeningStats?: ListeningStatsSummary;
   onPlayRecent: (tracks: Track[], index: number) => void;
   onClearRecent: () => void;
   onSelectArtist: (artistId: string) => void;
@@ -37,6 +39,7 @@ interface HomeFeedProps {
 
 export function HomeFeed({
   recentlyPlayed,
+  listeningStats,
   onPlayRecent,
   onClearRecent,
   onSelectArtist,
@@ -60,6 +63,7 @@ export function HomeFeed({
   const [feed, setFeed] = useState<DiscoverHomeFeed | null>(null);
   const [loading, setLoading] = useState(true);
   const [offlineFallback, setOfflineFallback] = useState(false);
+  const [statsWindow, setStatsWindow] = useState<"month" | "all">("month");
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
     null
@@ -240,6 +244,159 @@ export function HomeFeed({
           </div>
         </section>
       )}
+
+      {/* Auto-generated On Repeat */}
+      {listeningStats && listeningStats.onRepeatTracks.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="inline-flex items-center gap-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100">
+              <Flame className="h-4 w-4 text-amber-500" />
+              On Repeat
+            </h2>
+            <button
+              type="button"
+              onClick={() => onPlayAll(listeningStats.onRepeatTracks, 0)}
+              className="pulse-accent-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition active:scale-95"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              Play
+            </button>
+          </div>
+          <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+            {listeningStats.onRepeatTracks.slice(0, 12).map((t, idx) => (
+              <button
+                key={`repeat-${t.id}`}
+                type="button"
+                onClick={() => onPlayAll(listeningStats.onRepeatTracks, idx)}
+                className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+              >
+                <div className="relative h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
+                  {t.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={t.image}
+                      alt={t.title}
+                      className="h-full w-full object-cover transition group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-400">
+                      <Music2 className="h-6 w-6" />
+                    </div>
+                  )}
+                </div>
+                <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {t.title}
+                </p>
+                <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {t.artist}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Monthly & All-Time Top Tracks & Artists */}
+      {listeningStats &&
+        (listeningStats.allTimeTopTracks.length > 0 ||
+          listeningStats.allTimeTopArtists.length > 0) && (
+          <section className="space-y-3 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/70 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                Top Listening
+              </h2>
+              <div className="flex items-center gap-1 rounded-full bg-zinc-200/70 dark:bg-zinc-800 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setStatsWindow("month")}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    statsWindow === "month"
+                      ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsWindow("all")}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    statsWindow === "all"
+                      ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  All Time
+                </button>
+              </div>
+            </div>
+            {(() => {
+              const topTracks =
+                statsWindow === "month"
+                  ? listeningStats.monthlyTopTracks
+                  : listeningStats.allTimeTopTracks;
+              const topArtists =
+                statsWindow === "month"
+                  ? listeningStats.monthlyTopArtists
+                  : listeningStats.allTimeTopArtists;
+              return (
+                <div className="space-y-3">
+                  {topArtists.length > 0 && (
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {topArtists.slice(0, 6).map((artistStat) => (
+                        <div
+                          key={artistStat.artist}
+                          className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/70 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2.5 py-1 text-xs"
+                        >
+                          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                            {artistStat.artist}
+                          </span>
+                          <span className="text-[10px] text-zinc-400">
+                            {artistStat.playCount}×
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {topTracks.length > 0 && (
+                    <div className="space-y-1">
+                      {topTracks.slice(0, 5).map((item, idx) => (
+                        <button
+                          key={`stat-${item.track.id}`}
+                          type="button"
+                          onClick={() =>
+                            onPlayAll(
+                              topTracks.map((t) => t.track),
+                              idx
+                            )
+                          }
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition hover:bg-white dark:hover:bg-zinc-800"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="w-4 text-xs font-bold text-zinc-400">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                                {item.track.title}
+                              </p>
+                              <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {item.track.artist}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] font-medium text-zinc-400">
+                            {item.playCount} plays
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </section>
+        )}
 
       {/* Mood & Language Category Pills */}
       {feed.categories.length > 0 && (

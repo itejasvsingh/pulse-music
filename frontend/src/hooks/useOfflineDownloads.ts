@@ -3,15 +3,18 @@
 import type { User } from "firebase/auth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { runBulkDownload, type BulkDownloadProgress } from "@/lib/bulkDownload";
-import { db } from "@/lib/db";
+import { db, dexieOutboxStore } from "@/lib/db";
 import {
   deleteCloudDownloadManifest,
   upsertCloudDownloadManifest,
 } from "@/lib/firebase";
 import {
   downloadTrackForOffline,
+  isQuotaExceededError,
   revokeOfflineArtworkUrl,
+  STORAGE_FULL_MESSAGE,
 } from "@/lib/offline";
+import { enqueueOutboxOperation } from "@/lib/offline-outbox";
 import type { SaavnQuality, Track } from "@/lib/types";
 
 interface UseOfflineDownloadsOptions {
@@ -104,7 +107,11 @@ export function useOfflineDownloads({
           }
           setDownloadErrors((prev) => ({ ...prev, [next.id]: true }));
           showToast(
-            err instanceof Error ? err.message : "Offline download failed"
+            isQuotaExceededError(err)
+              ? STORAGE_FULL_MESSAGE
+              : err instanceof Error
+              ? err.message
+              : "Offline download failed"
           );
         })
         .finally(() => {
@@ -192,8 +199,13 @@ export function useOfflineDownloads({
             `Download cancelled (${result.completed}/${result.total} saved)`
           );
         } else if (result.failed > 0) {
+          const hitQuota = result.failures.some(
+            (f) => f.error === STORAGE_FULL_MESSAGE || f.error.toLowerCase().includes("storage is full")
+          );
           showToast(
-            `Downloaded ${result.completed}/${result.total} (${result.failed} failed)`
+            hitQuota
+              ? STORAGE_FULL_MESSAGE
+              : `Downloaded ${result.completed}/${result.total} (${result.failed} failed)`
           );
         } else {
           showToast(`Downloaded ${result.completed} tracks`);
@@ -295,7 +307,27 @@ export function useOfflineDownloads({
         }
       );
       if (user) {
-        await deleteCloudDownloadManifest(user.uid, track.id).catch(() => {});
+        const isOffline =
+          typeof navigator !== "undefined" && navigator.onLine === false;
+        if (isOffline) {
+          await enqueueOutboxOperation(
+            dexieOutboxStore,
+            user.uid,
+            "delete_download_manifest",
+            { trackId: track.id }
+          ).catch(() => {});
+        } else {
+          await deleteCloudDownloadManifest(user.uid, track.id).catch(
+            async () => {
+              await enqueueOutboxOperation(
+                dexieOutboxStore,
+                user.uid,
+                "delete_download_manifest",
+                { trackId: track.id }
+              ).catch(() => {});
+            }
+          );
+        }
       }
       setDownloadProgress((prev) => {
         const copy = { ...prev };

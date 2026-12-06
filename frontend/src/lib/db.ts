@@ -1,5 +1,7 @@
 import Dexie, { type Table } from "dexie";
-import type { Track, TrackSource } from "./types";
+import { formatMonthKey } from "./listening-stats";
+import type { OutboxStore, SyncOutboxRecord } from "./offline-outbox";
+import type { PlayHistoryEvent, Track, TrackSource } from "./types";
 
 export interface LikedTrackRecord {
   id: string;
@@ -18,6 +20,8 @@ export interface PlaylistRecord {
   createdAt: number;
   accountUid?: string;
   cloudPlaylistId?: string;
+  folderId?: string;
+  excludeFromTaste?: boolean;
 }
 
 export interface PlaylistTrackRecord {
@@ -107,6 +111,8 @@ export interface LyricsCacheRecord {
   syncedLyrics: string | null;
   plainLyrics: string | null;
   instrumental?: boolean;
+  translatedLyrics?: string | null;
+  translationLang?: string;
   updatedAt: number;
 }
 
@@ -131,6 +137,8 @@ class PulseDatabase extends Dexie {
   recentlyPlayed!: Table<RecentlyPlayedRecord, string>;
   lyricsCache!: Table<LyricsCacheRecord, string>;
   streamCache!: Table<StreamCacheRecord, string>;
+  syncOutbox!: Table<SyncOutboxRecord, number>;
+  playHistory!: Table<PlayHistoryEvent, number>;
 
   constructor() {
     super("pulse_music_db");
@@ -234,7 +242,74 @@ class PulseDatabase extends Dexie {
       lyricsCache: "trackId, updatedAt",
       streamCache: "trackId, lastPlayedAt",
     });
+    this.version(9).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      offlineMeta: "id, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
+      deezerResolved: "deezerId, resolvedAt",
+      homeCache: "key, updatedAt",
+      recentlyPlayed: "id, playedAt",
+      lyricsCache: "trackId, updatedAt",
+      streamCache: "trackId, lastPlayedAt",
+      syncOutbox: "++id, uid, op, createdAt",
+      playHistory: "++id, trackId, playedAt, monthKey",
+    });
+    this.version(10).stores({
+      likedTracks: "id, source, addedAt",
+      playlists: "++id, name, createdAt",
+      playlistTracks: "++entryId, playlistId, id, [playlistId+id], addedAt",
+      offlineDownloads: "id, source, downloadedAt",
+      offlineMeta: "id, downloadedAt",
+      playbackSession: "key, updatedAt",
+      syncMeta: "key, updatedAt",
+      deezerResolved: "deezerId, resolvedAt",
+      homeCache: "key, updatedAt",
+      recentlyPlayed: "id, playedAt",
+      lyricsCache: "trackId, updatedAt",
+      streamCache: "trackId, lastPlayedAt",
+      syncOutbox: "++id, uid, op, createdAt",
+      playHistory: "++id, trackId, playedAt, monthKey",
+    });
   }
+}
+
+export const dexieOutboxStore: OutboxStore = {
+  async add(record) {
+    return db.syncOutbox.add(record);
+  },
+  async listByUid(uid) {
+    return db.syncOutbox.where("uid").equals(uid).toArray();
+  },
+  async remove(id) {
+    await db.syncOutbox.delete(id);
+  },
+  async updateAttempt(id, attempts, lastError) {
+    await db.syncOutbox.update(id, { attempts, lastError });
+  },
+};
+
+export async function recordPlayHistoryEvent(
+  track: Track,
+  playedAt = Date.now()
+): Promise<PlayHistoryEvent | null> {
+  if (!track.id || track.id.startsWith("dz:")) return null;
+  const event: PlayHistoryEvent = {
+    trackId: track.id,
+    source: track.source,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    image: track.image,
+    duration: track.duration,
+    playedAt,
+    monthKey: formatMonthKey(playedAt),
+  };
+  await db.playHistory.add(event);
+  return event;
 }
 
 export async function recordRecentlyPlayed(track: Track): Promise<void> {

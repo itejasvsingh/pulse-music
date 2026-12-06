@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseSearchQuerySource } from "@/lib/search-filter";
+import {
+  parseSearchQuerySource,
+  type SearchProviderFilter,
+} from "@/lib/search-filter";
 import type { Track } from "@/lib/types";
 
 const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -13,6 +16,7 @@ const suggestCache = new Map<
 
 export function useSearch() {
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<SearchProviderFilter>("all");
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -25,63 +29,69 @@ export function useSearch() {
     Map<string, { tracks: Track[]; expiresAt: number }>
   >(new Map());
 
-  const runSearch = useCallback(async (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) return;
-    const cacheKey = trimmed.toLowerCase();
-    const cached = searchCacheRef.current.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
-      searchControllerRef.current?.abort();
-      setShowSuggestions(false);
-      setSearchError(null);
-      setSearching(false);
-      setSearchResults(cached.tracks);
-      return;
-    }
-
-    searchControllerRef.current?.abort();
-    const controller = new AbortController();
-    searchControllerRef.current = controller;
-    const seq = ++searchSeqRef.current;
-
-    setShowSuggestions(false);
-    setSearching(true);
-    setSearchError(null);
-    try {
-      const { cleanQuery, source } = parseSearchQuerySource(trimmed);
-      const res = await fetch(
-        `/api/music/search?q=${encodeURIComponent(cleanQuery)}&source=${source}`,
-        { signal: controller.signal }
-      );
-      const data = await res.json();
-      if (seq !== searchSeqRef.current) return;
-      if (!res.ok) {
-        throw new Error(data?.error || "Search failed");
-      }
-      const tracks: Track[] = data.tracks ?? [];
-      const cache = searchCacheRef.current;
-      const now = Date.now();
-      for (const [k, v] of cache) {
-        if (now >= v.expiresAt) cache.delete(k);
-      }
-      if (cache.size >= 30) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey !== undefined) cache.delete(oldestKey);
-      }
-      cache.set(cacheKey, { tracks, expiresAt: now + 10 * 60 * 1000 });
-      setSearchResults(tracks);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (seq !== searchSeqRef.current) return;
-      setSearchError(
-        err instanceof Error ? err.message : "Could not search tracks"
-      );
-    } finally {
-      if (seq === searchSeqRef.current) {
+  const runSearch = useCallback(
+    async (q: string, overrideSource?: SearchProviderFilter) => {
+      const trimmed = q.trim();
+      if (!trimmed) return;
+      const parsed = parseSearchQuerySource(trimmed);
+      const activeFilter = overrideSource ?? sourceFilter;
+      const effectiveSource =
+        parsed.source !== "all" ? parsed.source : activeFilter;
+      const cacheKey = `${effectiveSource}:${parsed.cleanQuery.toLowerCase()}`;
+      const cached = searchCacheRef.current.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        searchControllerRef.current?.abort();
+        setShowSuggestions(false);
+        setSearchError(null);
         setSearching(false);
+        setSearchResults(cached.tracks);
+        return;
       }
-    }
-  }, []);
+
+      searchControllerRef.current?.abort();
+      const controller = new AbortController();
+      searchControllerRef.current = controller;
+      const seq = ++searchSeqRef.current;
+
+      setShowSuggestions(false);
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const res = await fetch(
+          `/api/music/search?q=${encodeURIComponent(parsed.cleanQuery)}&source=${effectiveSource}`,
+          { signal: controller.signal }
+        );
+        const data = await res.json();
+        if (seq !== searchSeqRef.current) return;
+        if (!res.ok) {
+          throw new Error(data?.error || "Search failed");
+        }
+        const tracks: Track[] = data.tracks ?? [];
+        const cache = searchCacheRef.current;
+        const now = Date.now();
+        for (const [k, v] of cache) {
+          if (now >= v.expiresAt) cache.delete(k);
+        }
+        if (cache.size >= 30) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey !== undefined) cache.delete(oldestKey);
+        }
+        cache.set(cacheKey, { tracks, expiresAt: now + 10 * 60 * 1000 });
+        setSearchResults(tracks);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (seq !== searchSeqRef.current) return;
+        setSearchError(
+          err instanceof Error ? err.message : "Could not search tracks"
+        );
+      } finally {
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
+      }
+    },
+    [sourceFilter]
+  );
 
   const clearSearch = useCallback(() => {
     setQuery("");
@@ -142,6 +152,8 @@ export function useSearch() {
   return {
     query,
     setQuery,
+    sourceFilter,
+    setSourceFilter,
     searchResults,
     searching,
     searchError,

@@ -39,6 +39,18 @@ const PlaylistPickerModal = dynamic(
     ),
   { ssr: false }
 );
+const LiveJamModal = dynamic(
+  () => import("@/components/LiveJamModal").then((m) => m.LiveJamModal),
+  { ssr: false }
+);
+const AiPlaylistModal = dynamic(
+  () => import("@/components/AiPlaylistModal").then((m) => m.AiPlaylistModal),
+  { ssr: false }
+);
+const ShareCardModal = dynamic(
+  () => import("@/components/ShareCardModal").then((m) => m.ShareCardModal),
+  { ssr: false }
+);
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import {
@@ -49,8 +61,10 @@ import {
 import {
   db,
   deleteAccountOwnedCloudPlaylistFromDexie,
+  dexieOutboxStore,
   getAccountOwnedPlaylistsFromDexie,
   putAccountOwnedCloudPlaylistInDexie,
+  recordPlayHistoryEvent,
   recordRecentlyPlayed,
   toTrack,
 } from "@/lib/db";
@@ -59,30 +73,50 @@ import {
   cleanupProbePlaylist,
   createCloudPlaylist,
   deduplicateSeededCloudPlaylists,
+  deleteCloudDownloadManifest,
   deleteCloudPlaylist,
   formatUserIdentifier,
-  getCloudPlaylistSnapshot,
   getCloudLibrarySnapshot,
+  getCloudPlayHistory,
+  getCloudPlaylistSnapshot,
   getUserProfile,
   importCloudLibrary,
+  logCloudPlayHistoryEvent,
   mergeLocalLibraryToFirestore,
-  replaceCloudPlaylistContents,
   removeCloudPlaylistTrack,
   renameCloudPlaylist,
   reorderCloudPlaylistTracks,
+  replaceCloudPlaylistContents,
   subscribeAuth,
   subscribeCloudDownloadsManifest,
+  subscribeCloudLibraryMeta,
   subscribeCloudLikes,
   subscribeCloudPlaylistTracks,
   subscribeCloudPlaylists,
   toggleCloudLike,
+  updateCloudPlaylistMeta,
+  upsertCloudDownloadManifest,
+  upsertCloudLibraryMeta,
   upsertSeededCloudPlaylist,
   type CloudDownloadManifest,
   type CloudLikedTrack,
   type CloudPlaylist,
   type CloudPlaylistTrack,
 } from "@/lib/firebase";
+import {
+  computeCrossfadeGains,
+  createLocalAudioEqGraph,
+  type EqPresetId,
+  type LocalAudioEqGraph,
+} from "@/lib/audio-eq";
 import { isExactTrackMatch } from "@/lib/matcher";
+import { computeListeningStats, shouldLogPlayEvent } from "@/lib/listening-stats";
+import { smartReorderTracks } from "@/lib/smart-reorder";
+import {
+  enqueueOutboxOperation,
+  replayOutboxOperations,
+  type OutboxOperationType,
+} from "@/lib/offline-outbox";
 import {
   applySaavnReplacementsToLatestPlaylist,
   canMigrateSaavnPlaylistsForAccount,
@@ -94,11 +128,23 @@ import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
   getMediaSessionArtworkUrl,
+  getStoragePersistenceStatus,
+  requestPersistentStorage,
   resolveDeezerTrack,
   resolvePlayableAudio,
   shouldDeleteOfflineTrack,
+  type StoragePersistenceStatus,
 } from "@/lib/offline";
-import type { DeezerTrack, RepeatMode, SaavnQuality, ThemeMode, Track } from "@/lib/types";
+import type {
+  DeezerTrack,
+  LibraryPin,
+  PlayHistoryEvent,
+  PlaylistFolder,
+  RepeatMode,
+  SaavnQuality,
+  ThemeMode,
+  Track,
+} from "@/lib/types";
 import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
@@ -113,6 +159,8 @@ export default function PulseApp() {
   const {
     query,
     setQuery,
+    sourceFilter,
+    setSourceFilter,
     searchResults,
     searching,
     searchError,
@@ -177,8 +225,42 @@ export default function PulseApp() {
     onAction?: () => void;
   } | null>(null);
 
-  // Player state
+  // Player state (dual-deck gapless/crossfade + isolated local-only EQ deck)
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioARef = useRef<HTMLAudioElement | null>(null);
+  const audioBRef = useRef<HTMLAudioElement | null>(null);
+  const localEqAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeDeckRef = useRef<"A" | "B" | "EQ">("A");
+  const eqGraphRef = useRef<LocalAudioEqGraph | null>(null);
+  const preloadedNextRef = useRef<{
+    index: number;
+    track: Track;
+    url: string;
+    fallbackUrl?: string;
+    isOffline: boolean;
+    cleanup: () => void;
+    deck: "A" | "B";
+  } | null>(null);
+  const preloadingIndexRef = useRef<number | null>(null);
+  const crossfadeRafRef = useRef<number>(0);
+  const isCrossfadingRef = useRef<boolean>(false);
+  const [crossfadeSeconds, setCrossfadeSeconds] = useState<number>(() => {
+    if (typeof window === "undefined") return 0;
+    const saved = Number(localStorage.getItem("pulse_crossfade_sec") || "0");
+    return Number.isFinite(saved) ? Math.min(12, Math.max(0, saved)) : 0;
+  });
+  const [gaplessEnabled, setGaplessEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return localStorage.getItem("pulse_gapless") !== "false";
+  });
+  const [eqPreset, setEqPreset] = useState<EqPresetId>(() => {
+    if (typeof window === "undefined") return "flat";
+    const saved = localStorage.getItem("pulse_eq_preset") as EqPresetId | null;
+    return saved || "flat";
+  });
+  const crossfadeSecondsRef = useRef<number>(crossfadeSeconds);
+  const gaplessEnabledRef = useRef<boolean>(gaplessEnabled);
+  const eqPresetRef = useRef<EqPresetId>(eqPreset);
   const cleanupRef = useRef<(() => void) | null>(null);
   const playTapTimeRef = useRef<number | null>(null);
   const sessionRestoredRef = useRef<boolean>(false);
@@ -205,6 +287,13 @@ export default function PulseApp() {
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [liveJamOpen, setLiveJamOpen] = useState(false);
+  const [jamRoomFromUrl, setJamRoomFromUrl] = useState<string | null>(null);
+  const [aiPlaylistOpen, setAiPlaylistOpen] = useState(false);
+  const [shareCardData, setShareCardData] = useState<{
+    track: Track;
+    lyricLines?: string[];
+  } | null>(null);
   const [nowPlayingInitialView, setNowPlayingInitialView] = useState<
     "player" | "queue" | "lyrics"
   >("player");
@@ -281,6 +370,25 @@ export default function PulseApp() {
     () => recentRecords.map(toTrack),
     [recentRecords]
   );
+
+  const [storagePersistence, setStoragePersistence] =
+    useState<StoragePersistenceStatus>("best-effort");
+  const [libraryPins, setLibraryPins] = useState<LibraryPin[]>([]);
+  const [playlistFolders, setPlaylistFolders] = useState<PlaylistFolder[]>([]);
+  const [cloudPlayHistory, setCloudPlayHistory] = useState<PlayHistoryEvent[]>(
+    []
+  );
+  const [statsNowMs, setStatsNowMs] = useState(0);
+  useEffect(() => {
+    const id = setTimeout(() => setStatsNowMs(Date.now()), 0);
+    return () => clearTimeout(id);
+  }, []);
+  const localPlayHistory = useLiveQuery(
+    () => db.playHistory.orderBy("playedAt").reverse().limit(300).toArray(),
+    [],
+    []
+  );
+  const loggedPlayTrackIdRef = useRef<string | null>(null);
 
   const activeLikes: Track[] = useMemo(
     () => (user ? cloudLikes : likedRecords.map(toTrack)),
@@ -402,6 +510,45 @@ export default function PulseApp() {
   ]);
 
   useEffect(() => {
+    if (audioARef.current && !audioRef.current) {
+      audioRef.current = audioARef.current;
+    }
+    if (typeof window !== "undefined") {
+      const jam = new URLSearchParams(window.location.search).get("jam");
+      if (jam && jam.trim()) {
+        setTimeout(() => {
+          setJamRoomFromUrl(jam.trim().toUpperCase());
+          setLiveJamOpen(true);
+        }, 0);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    crossfadeSecondsRef.current = crossfadeSeconds;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pulse_crossfade_sec", String(crossfadeSeconds));
+    }
+  }, [crossfadeSeconds]);
+
+  useEffect(() => {
+    gaplessEnabledRef.current = gaplessEnabled;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pulse_gapless", String(gaplessEnabled));
+    }
+  }, [gaplessEnabled]);
+
+  useEffect(() => {
+    eqPresetRef.current = eqPreset;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pulse_eq_preset", eqPreset);
+    }
+    if (eqGraphRef.current) {
+      eqGraphRef.current.applyPreset(eqPreset);
+    }
+  }, [eqPreset]);
+
+  useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate;
     }
@@ -436,12 +583,45 @@ export default function PulseApp() {
     []
   );
 
-  const emitPlaybackTime = useCallback((time: number) => {
-    currentTimeRef.current = time;
-    for (const listener of playbackTimeListenersRef.current) {
-      listener(time);
-    }
-  }, []);
+  const emitPlaybackTime = useCallback(
+    (time: number) => {
+      currentTimeRef.current = time;
+      for (const listener of playbackTimeListenersRef.current) {
+        listener(time);
+      }
+      const active = currentTrackRef.current;
+      if (
+        active &&
+        shouldLogPlayEvent(time, loggedPlayTrackIdRef.current === active.id)
+      ) {
+        loggedPlayTrackIdRef.current = active.id;
+        void recordPlayHistoryEvent(active)
+          .then((event) => {
+            if (!event || !user?.uid) return;
+            const isOffline =
+              typeof navigator !== "undefined" && navigator.onLine === false;
+            if (isOffline) {
+              return enqueueOutboxOperation(
+                dexieOutboxStore,
+                user.uid,
+                "log_play_event",
+                { event }
+              );
+            }
+            return logCloudPlayHistoryEvent(user.uid, event).catch(() =>
+              enqueueOutboxOperation(
+                dexieOutboxStore,
+                user.uid,
+                "log_play_event",
+                { event }
+              )
+            );
+          })
+          .catch(() => {});
+      }
+    },
+    [user]
+  );
 
   const subscribePlaybackTime = useCallback(
     (listener: (time: number) => void) => {
@@ -453,6 +633,192 @@ export default function PulseApp() {
     },
     []
   );
+
+  // Storage persistence status check + request helper
+  useEffect(() => {
+    void getStoragePersistenceStatus().then(setStoragePersistence);
+  }, [offlineRecords.length]);
+
+  const handleRequestPersistence = useCallback(async () => {
+    const status = await requestPersistentStorage();
+    setStoragePersistence(status);
+    showToast(
+      status === "persistent"
+        ? "Persistent storage enabled"
+        : "Browser kept Best-Effort storage — add Pulse to Home Screen on iOS"
+    );
+  }, [showToast]);
+
+  // Library Pins & Folders sync + Cloud Play History + Outbox Replay
+  useEffect(() => {
+    if (!user?.uid) {
+      let cancelled = false;
+      void db.syncMeta
+        .get("library_meta:local")
+        .then((rec) => {
+          if (cancelled || !rec?.value) return;
+          try {
+            const parsed = JSON.parse(rec.value) as {
+              pins?: LibraryPin[];
+              folders?: PlaylistFolder[];
+            };
+            setLibraryPins(Array.isArray(parsed.pins) ? parsed.pins : []);
+            setPlaylistFolders(
+              Array.isArray(parsed.folders) ? parsed.folders : []
+            );
+          } catch {
+            // Ignore malformed local meta
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubMeta = subscribeCloudLibraryMeta(user.uid, (meta) => {
+      setLibraryPins(meta.pins);
+      setPlaylistFolders(meta.folders);
+    });
+    void getCloudPlayHistory(user.uid, 300)
+      .then(setCloudPlayHistory)
+      .catch(() => {});
+
+    const flushOutbox = () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+      void replayOutboxOperations(dexieOutboxStore, user.uid, async (entry) => {
+        const p = entry.payload;
+        switch (entry.op) {
+          case "toggle_like":
+            await toggleCloudLike(
+              user.uid,
+              p.track as Track,
+              Boolean(p.currentlyLiked)
+            );
+            break;
+          case "create_playlist":
+            await createCloudPlaylist(user.uid, String(p.name || "Playlist"));
+            break;
+          case "rename_playlist":
+            await renameCloudPlaylist(
+              user.uid,
+              String(p.playlistId),
+              String(p.name)
+            );
+            break;
+          case "delete_playlist":
+            await deleteCloudPlaylist(user.uid, String(p.playlistId));
+            break;
+          case "add_playlist_track":
+            await addCloudPlaylistTrack(
+              user.uid,
+              String(p.playlistId),
+              p.track as Track
+            );
+            break;
+          case "remove_playlist_track":
+            await removeCloudPlaylistTrack(
+              user.uid,
+              String(p.playlistId),
+              String(p.trackId)
+            );
+            break;
+          case "reorder_playlist_tracks":
+            await reorderCloudPlaylistTracks(
+              user.uid,
+              String(p.playlistId),
+              (p.orderedTrackIds as string[]) || []
+            );
+            break;
+          case "update_playlist_meta":
+            await updateCloudPlaylistMeta(
+              user.uid,
+              String(p.playlistId),
+              (p.meta as { folderId?: string; excludeFromTaste?: boolean }) || {}
+            );
+            break;
+          case "upsert_library_meta":
+            await upsertCloudLibraryMeta(
+              user.uid,
+              p.meta as { pins?: LibraryPin[]; folders?: PlaylistFolder[] }
+            );
+            break;
+          case "upsert_download_manifest":
+            await upsertCloudDownloadManifest(user.uid, p.track as Track);
+            break;
+          case "delete_download_manifest":
+            await deleteCloudDownloadManifest(user.uid, String(p.trackId));
+            break;
+          case "log_play_event":
+            await logCloudPlayHistoryEvent(
+              user.uid,
+              p.event as PlayHistoryEvent
+            );
+            break;
+        }
+      });
+    };
+
+    flushOutbox();
+    window.addEventListener("online", flushOutbox);
+    return () => {
+      unsubMeta();
+      window.removeEventListener("online", flushOutbox);
+    };
+  }, [user?.uid]);
+
+  const syncOrEnqueue = useCallback(
+    async (
+      op: OutboxOperationType,
+      payload: Record<string, unknown>,
+      onlineAction: () => Promise<unknown>
+    ) => {
+      if (!user?.uid) return;
+      const isOffline =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      if (isOffline) {
+        await enqueueOutboxOperation(dexieOutboxStore, user.uid, op, payload);
+        return;
+      }
+      try {
+        await onlineAction();
+      } catch {
+        await enqueueOutboxOperation(dexieOutboxStore, user.uid, op, payload);
+      }
+    },
+    [user]
+  );
+
+  const listeningStats = useMemo(() => {
+    const excludedIds = new Set<string>();
+    const excludedPlaylistIds = new Set(
+      activePlaylists
+        .filter((pl) => pl.excludeFromTaste && pl.id !== undefined)
+        .map((pl) => String(pl.id))
+    );
+    if (excludedPlaylistIds.size > 0 && !user) {
+      for (const pt of allPlaylistTracks) {
+        if (excludedPlaylistIds.has(String(pt.playlistId))) {
+          excludedIds.add(pt.id);
+        }
+      }
+    }
+    const mergedEvents = [...localPlayHistory, ...cloudPlayHistory];
+    const dedup = new Map<string, PlayHistoryEvent>();
+    for (const ev of mergedEvents) {
+      dedup.set(`${ev.playedAt}:${ev.trackId}`, ev);
+    }
+    return computeListeningStats([...dedup.values()], excludedIds, statsNowMs);
+  }, [
+    activePlaylists,
+    allPlaylistTracks,
+    cloudPlayHistory,
+    localPlayHistory,
+    statsNowMs,
+    user,
+  ]);
 
   const reportPlayRejection = useCallback(
     (error: unknown, trackId?: string) => {
@@ -747,21 +1113,82 @@ export default function PulseApp() {
     }
   }, []);
 
+  const cancelPreloadAndCrossfade = useCallback(() => {
+    if (crossfadeRafRef.current) {
+      cancelAnimationFrame(crossfadeRafRef.current);
+      crossfadeRafRef.current = 0;
+    }
+    isCrossfadingRef.current = false;
+    preloadingIndexRef.current = null;
+    if (preloadedNextRef.current) {
+      const pre = preloadedNextRef.current;
+      preloadedNextRef.current = null;
+      const standby = pre.deck === "A" ? audioARef.current : audioBRef.current;
+      if (standby && standby !== audioRef.current) {
+        standby.pause();
+        standby.volume = 1;
+        standby.removeAttribute("src");
+        standby.load();
+      }
+      pre.cleanup();
+    }
+    if (audioRef.current) {
+      audioRef.current.volume = 1;
+    }
+  }, []);
+
+  const computeNextQueueIndex = useCallback(
+    (
+      curQueue: Track[],
+      curIdx: number,
+      curRepeat: RepeatMode,
+      curShuffle: boolean
+    ): number | null => {
+      if (curQueue.length === 0 || curRepeat === "one") return null;
+      if (curShuffle && curQueue.length > 1) {
+        let nextIdx = curIdx;
+        let guard = 0;
+        while (nextIdx === curIdx && guard < 8) {
+          nextIdx = Math.floor(Math.random() * curQueue.length);
+          guard++;
+        }
+        return nextIdx === curIdx ? (curIdx + 1) % curQueue.length : nextIdx;
+      }
+      const nextIdx = curIdx + 1;
+      if (nextIdx >= curQueue.length) {
+        return curRepeat === "all" ? 0 : null;
+      }
+      return nextIdx;
+    },
+    []
+  );
+
+  const loadAndPlayIndexRef = useRef<
+    (list: Track[], index: number, resumeAtSeconds?: number) => Promise<void>
+  >(async () => {});
+
   // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
     async (list: Track[], index: number, resumeAtSeconds?: number) => {
       let track = list[index];
-      const audio = audioRef.current;
-      if (!track || !audio) return;
+      const primaryDeckEl = audioARef.current ?? audioRef.current;
+      if (!track || !primaryDeckEl) return;
 
+      cancelPreloadAndCrossfade();
       const reqId = ++playReqSeqRef.current;
       userPausedRef.current = true;
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
+      for (const el of [audioARef.current, audioBRef.current, localEqAudioRef.current]) {
+        if (el) {
+          el.pause();
+          el.volume = 1;
+          el.removeAttribute("src");
+          el.load();
+        }
+      }
       if (playTapTimeRef.current === null) {
         playTapTimeRef.current = performance.now();
       }
+      loggedPlayTrackIdRef.current = null;
       setQueueIndex(index);
       setIsLoadingTrack(true);
       setCurrentTime(
@@ -775,6 +1202,7 @@ export default function PulseApp() {
       }
 
       let resumeCleanup: (() => void) | null = null;
+      let targetAudio: HTMLAudioElement = primaryDeckEl;
 
       try {
         setYtEmbedTrack(null);
@@ -825,19 +1253,37 @@ export default function PulseApp() {
         activeFallbackUrlRef.current = resolved.fallbackUrl ?? null;
         ytRetryStageRef.current[track.id] = 0;
         setIsOfflinePlayback(resolved.isOffline);
-        audio.src = resolved.url;
-        audio.playbackRate = playbackRateRef.current;
+
+        // Route local IndexedDB blob playback with active EQ to the isolated localEqAudioRef
+        // so audioARef/audioBRef are never tainted by createMediaElementSource().
+        if (resolved.isOffline && eqPresetRef.current !== "flat" && localEqAudioRef.current) {
+          targetAudio = localEqAudioRef.current;
+          activeDeckRef.current = "EQ";
+          if (!eqGraphRef.current) {
+            eqGraphRef.current = createLocalAudioEqGraph(localEqAudioRef.current);
+          }
+          eqGraphRef.current?.applyPreset(eqPresetRef.current);
+          await eqGraphRef.current?.resume();
+        } else {
+          const nextDeck: "A" | "B" = activeDeckRef.current === "B" ? "B" : "A";
+          targetAudio = (nextDeck === "B" ? audioBRef.current : audioARef.current) ?? primaryDeckEl;
+          activeDeckRef.current = nextDeck;
+        }
+        audioRef.current = targetAudio;
+        targetAudio.volume = 1;
+        targetAudio.src = resolved.url;
+        targetAudio.playbackRate = playbackRateRef.current;
         if (resumeAtSeconds && resumeAtSeconds > 0) {
           const applyResumeSeek = () => {
             if (reqId !== playReqSeqRef.current) return;
-            const dur = audio.duration;
+            const dur = targetAudio.duration;
             const target =
               Number.isFinite(dur) && dur > 0
                 ? Math.min(resumeAtSeconds, dur)
                 : resumeAtSeconds;
-            audio.currentTime = target;
+            targetAudio.currentTime = target;
           };
-          if (audio.readyState >= 1) {
+          if (targetAudio.readyState >= 1) {
             applyResumeSeek();
           } else {
             const onLoaded = () => {
@@ -848,15 +1294,15 @@ export default function PulseApp() {
               resumeCleanup?.();
             };
             resumeCleanup = () => {
-              audio.removeEventListener("loadedmetadata", onLoaded);
-              audio.removeEventListener("error", onErr);
+              targetAudio.removeEventListener("loadedmetadata", onLoaded);
+              targetAudio.removeEventListener("error", onErr);
               resumeCleanup = null;
             };
-            audio.addEventListener("loadedmetadata", onLoaded, { once: true });
-            audio.addEventListener("error", onErr, { once: true });
+            targetAudio.addEventListener("loadedmetadata", onLoaded, { once: true });
+            targetAudio.addEventListener("error", onErr, { once: true });
           }
         }
-        await audio.play();
+        await targetAudio.play();
         if (reqId !== playReqSeqRef.current) {
           resumeCleanup?.();
           return;
@@ -875,12 +1321,28 @@ export default function PulseApp() {
           reportPlayRejection(err, track.id);
           return;
         }
+        if (track.fallbackTrack) {
+          const fallback = track.fallbackTrack;
+          setQueue((prev) => {
+            const next = [...prev];
+            if (next[index]?.id === track.id) {
+              next[index] = fallback;
+            }
+            return next;
+          });
+          showToast(`Switched to ${fallback.source === "youtube" ? "YouTube" : "Saavn"} stream`);
+          void loadAndPlayIndexRef.current(
+            list.map((item, i) => (i === index ? fallback : item)),
+            index
+          );
+          return;
+        }
         if (track.source === "youtube" && !track.id.startsWith("dz:")) {
           userPausedRef.current = true;
           wasInterruptedRef.current = false;
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
+          targetAudio.pause();
+          targetAudio.removeAttribute("src");
+          targetAudio.load();
           setYtEmbedTrack(track);
           setIsPlaying(true);
           showToast("Playing in YouTube player: works only while the screen is on.");
@@ -903,8 +1365,12 @@ export default function PulseApp() {
         }
       }
     },
-    [findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast]
+    [cancelPreloadAndCrossfade, findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast]
   );
+
+  useEffect(() => {
+    loadAndPlayIndexRef.current = loadAndPlayIndex;
+  }, [loadAndPlayIndex]);
 
   const handlePlayDiscoverList = useCallback(
     (tracks: Track[], index: number, doShuffle = false) => {
@@ -1094,10 +1560,12 @@ export default function PulseApp() {
     } else {
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
+      cancelPreloadAndCrossfade();
       audio.pause();
       setIsPlaying(false);
     }
   }, [
+    cancelPreloadAndCrossfade,
     currentTrack,
     isPlaying,
     loadAndPlayIndex,
@@ -1157,6 +1625,7 @@ export default function PulseApp() {
 
   const handleSeek = useCallback(
     (time: number) => {
+      cancelPreloadAndCrossfade();
       if (ytEmbedTrack) {
         sendYtCommand("seekTo", [time, true]);
         emitPlaybackTime(time);
@@ -1175,7 +1644,7 @@ export default function PulseApp() {
       emitPlaybackTime(time);
       setCurrentTime(time);
     },
-    [emitPlaybackTime, sendYtCommand, ytEmbedTrack]
+    [cancelPreloadAndCrossfade, emitPlaybackTime, sendYtCommand, ytEmbedTrack]
   );
 
   // Sync hidden YouTube IFrame player state & progress into Mini-Player
@@ -1214,223 +1683,395 @@ export default function PulseApp() {
     return () => window.removeEventListener("message", onMessage);
   }, [emitPlaybackTime, ytEmbedTrack, handleNext]);
 
-  // Audio element event listeners
+  // Audio element event listeners (dual-deck gapless/crossfade + isolated local EQ)
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const decks: Array<{ deck: "A" | "B" | "EQ"; audio: HTMLAudioElement }> = [];
+    if (audioARef.current) decks.push({ deck: "A", audio: audioARef.current });
+    if (audioBRef.current) decks.push({ deck: "B", audio: audioBRef.current });
+    if (localEqAudioRef.current) decks.push({ deck: "EQ", audio: localEqAudioRef.current });
+    if (decks.length === 0) return;
 
-    const isSilentUnlock = () =>
-      audio.src.startsWith("data:audio/wav") ||
-      audio.currentSrc.startsWith("data:audio/wav");
+    const completeStandbyHandoff = (outgoingAudio: HTMLAudioElement) => {
+      const pre = preloadedNextRef.current;
+      if (!pre) return false;
+      const incoming = pre.deck === "A" ? audioARef.current : audioBRef.current;
+      if (!incoming) return false;
 
-    const onTimeUpdate = () => {
-      if (isSilentUnlock()) return;
-      emitPlaybackTime(audio.currentTime || 0);
-    };
-    const onLoadedMetadata = () => {
-      if (isSilentUnlock()) return;
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
+      if (crossfadeRafRef.current) {
+        cancelAnimationFrame(crossfadeRafRef.current);
+        crossfadeRafRef.current = 0;
       }
-    };
-    const onPlay = () => {
-      if (isSilentUnlock()) return;
-      wasInterruptedRef.current = false;
+      isCrossfadingRef.current = false;
+      preloadedNextRef.current = null;
+      preloadingIndexRef.current = null;
+
+      outgoingAudio.pause();
+      outgoingAudio.volume = 1;
+      outgoingAudio.removeAttribute("src");
+      outgoingAudio.load();
+      if (cleanupRef.current) {
+        cleanupRef.current();
+      }
+
+      activeDeckRef.current = pre.deck;
+      audioRef.current = incoming;
+      cleanupRef.current = pre.cleanup;
+      activeFallbackUrlRef.current = pre.fallbackUrl ?? null;
+      ytRetryStageRef.current[pre.track.id] = 0;
+      loggedPlayTrackIdRef.current = null;
+      incoming.volume = 1;
+      incoming.playbackRate = playbackRateRef.current;
+      if (incoming.paused) {
+        incoming.play().catch((error: unknown) => {
+          reportPlayRejection(error, pre.track.id);
+        });
+      }
+
+      setQueueIndex(pre.index);
+      setIsOfflinePlayback(pre.isOffline);
+      setCurrentTime(incoming.currentTime || 0);
+      setDuration(
+        Number.isFinite(incoming.duration) && incoming.duration > 0
+          ? incoming.duration
+          : pre.track.duration || 0
+      );
       setIsPlaying(true);
+      recordRecentlyPlayed(pre.track).catch(() => {});
+      return true;
     };
-    const onPlaying = () => {
-      if (isSilentUnlock()) return;
-      const active = currentTrackRef.current;
-      if (playTapTimeRef.current !== null) {
-        const elapsed = performance.now() - playTapTimeRef.current;
-        console.log(
-          `[Pulse] Tap -> first audio (${active?.source ?? "unknown"}, ${
-            audio.src.startsWith("blob:") ? "offline" : "network"
-          }): ${elapsed.toFixed(0)} ms`
-        );
-        playTapTimeRef.current = null;
-      }
-    };
-    const onPause = () => {
-      if (isSilentUnlock()) return;
-      if (!userPausedRef.current && !audio.ended) {
-        wasInterruptedRef.current = true;
-      }
-      setIsPlaying(false);
-    };
-    const onEnded = () => {
-      if (isSilentUnlock()) return;
-      wasInterruptedRef.current = false;
-      if (sleepTimerRef.current?.mode === "end_of_track") {
-        setSleepTimer(null);
-        setIsPlaying(false);
-        showToast("Sleep timer paused playback");
-        return;
-      }
+
+    const maybePreloadNextDeck = (curAudio: HTMLAudioElement, remainingSec: number) => {
+      if (repeatModeRef.current === "one") return;
+      if (!gaplessEnabledRef.current && crossfadeSecondsRef.current <= 0) return;
+      if (preloadedNextRef.current || preloadingIndexRef.current !== null) return;
+      if (remainingSec > Math.max(crossfadeSecondsRef.current + 5, 8)) return;
 
       const curQueue = queueRef.current;
-      const curIdx = queueIndexRef.current;
-      const active = currentTrackRef.current;
-      const isAtEnd =
-        repeatModeRef.current === "off" &&
-        !shuffleRef.current &&
-        curQueue.length > 0 &&
-        curIdx >= curQueue.length - 1;
+      const nextIdx = computeNextQueueIndex(
+        curQueue,
+        queueIndexRef.current,
+        repeatModeRef.current,
+        shuffleRef.current
+      );
+      if (nextIdx === null) return;
+      const nextTrack = curQueue[nextIdx];
+      if (!nextTrack || nextTrack.id.startsWith("dz:")) return;
 
-      if (
-        isAtEnd &&
-        autoPlayRadioRef.current &&
-        active &&
-        !active.id.startsWith("dz:") &&
-        (typeof navigator === "undefined" || navigator.onLine !== false)
-      ) {
-        const params = new URLSearchParams({
-          id: active.id,
-          source: active.source,
-          title: active.title,
-          artist: active.artist,
+      const standbyDeck: "A" | "B" = activeDeckRef.current === "B" ? "A" : "B";
+      const standbyEl = standbyDeck === "A" ? audioARef.current : audioBRef.current;
+      if (!standbyEl || standbyEl === curAudio) return;
+
+      preloadingIndexRef.current = nextIdx;
+      void resolvePlayableAudio(nextTrack, saavnQualityRef.current)
+        .then((resolved) => {
+          if (
+            preloadingIndexRef.current !== nextIdx ||
+            queueRef.current[nextIdx]?.id !== nextTrack.id
+          ) {
+            resolved.cleanup();
+            return;
+          }
+          // If local EQ is active and next track is also offline, skip standby preload so EQ deck handles it
+          if (resolved.isOffline && eqPresetRef.current !== "flat") {
+            resolved.cleanup();
+            preloadingIndexRef.current = null;
+            return;
+          }
+          standbyEl.preload = "auto";
+          standbyEl.volume = 1;
+          standbyEl.src = resolved.url;
+          standbyEl.load();
+          preloadedNextRef.current = {
+            index: nextIdx,
+            track: nextTrack,
+            url: resolved.url,
+            fallbackUrl: resolved.fallbackUrl,
+            isOffline: resolved.isOffline,
+            cleanup: resolved.cleanup,
+            deck: standbyDeck,
+          };
+          preloadingIndexRef.current = null;
+        })
+        .catch(() => {
+          preloadingIndexRef.current = null;
         });
-        void fetch(`/api/music/related?${params.toString()}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data: { tracks?: Track[] } | null) => {
-            const existingIds = new Set(curQueue.map((t) => t.id));
-            const newTracks = (data?.tracks ?? []).filter(
-              (t) => t?.id && !existingIds.has(t.id)
-            );
-            if (newTracks.length > 0) {
-              const updated = [...curQueue, ...newTracks];
-              setQueue(updated);
-              setQueueIndex(curQueue.length);
-              void loadAndPlayIndex(updated, curQueue.length);
-            } else {
-              setIsPlaying(false);
-            }
-          })
-          .catch(() => {
-            setIsPlaying(false);
-          });
-        return;
-      }
+    };
 
-      handleNext();
-    };
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearStallTimer = () => {
-      if (stallTimer) {
-        clearTimeout(stallTimer);
-        stallTimer = null;
-      }
-    };
-    const onStalled = () => {
-      if (isSilentUnlock() || userPausedRef.current || audio.ended || !audio.src) {
-        return;
-      }
-      clearStallTimer();
-      stallTimer = setTimeout(() => {
-        if (userPausedRef.current || audio.ended || !audio.src || isSilentUnlock()) {
+    const maybeStartCrossfade = (outgoingAudio: HTMLAudioElement, remainingSec: number) => {
+      const cf = crossfadeSecondsRef.current;
+      if (cf <= 0 || repeatModeRef.current === "one") return;
+      if (isCrossfadingRef.current || !preloadedNextRef.current) return;
+      if (remainingSec > cf || remainingSec <= 0.25) return;
+
+      const pre = preloadedNextRef.current;
+      const incoming = pre.deck === "A" ? audioARef.current : audioBRef.current;
+      if (!incoming || incoming.readyState < 2) return;
+
+      isCrossfadingRef.current = true;
+      const startTimeMs = performance.now();
+      const fadeDurationMs = Math.max(400, remainingSec * 1000);
+      incoming.volume = 0;
+      incoming.playbackRate = playbackRateRef.current;
+      incoming.play().catch(() => {
+        isCrossfadingRef.current = false;
+      });
+
+      const step = () => {
+        if (!isCrossfadingRef.current) return;
+        const elapsed = performance.now() - startTimeMs;
+        const progress = Math.min(1, elapsed / fadeDurationMs);
+        const { outgoing, incoming: incomingGain } = computeCrossfadeGains(progress);
+        try {
+          outgoingAudio.volume = outgoing;
+          incoming.volume = incomingGain;
+        } catch {
+          // iOS Safari treats HTMLAudioElement.volume as read-only
+        }
+        if (progress >= 1) {
+          completeStandbyHandoff(outgoingAudio);
           return;
         }
-        if (audio.paused) {
-          audio.play().catch(() => {});
-        }
-      }, 450);
+        crossfadeRafRef.current = requestAnimationFrame(step);
+      };
+      crossfadeRafRef.current = requestAnimationFrame(step);
     };
-    const onError = () => {
-      clearStallTimer();
-      if (isSilentUnlock()) return;
-      if (!audio.currentSrc && !audio.getAttribute("src")) return;
-      const active = currentTrackRef.current;
-      if (!active) return;
-      if (process.env.NODE_ENV === "development") {
-        console.warn("[Pulse] Audio element error", {
-          trackId: active.id,
-          source: active.source,
-          mediaErrorCode: audio.error?.code,
-          mediaErrorMessage: audio.error?.message,
-          currentSrc: audio.currentSrc,
-          networkState: audio.networkState,
-          readyState: audio.readyState,
-        });
-      }
-      const stopForYtEmbed = (trackToEmbed: Track) => {
-        userPausedRef.current = true;
+
+    const cleanups = decks.map(({ deck, audio }) => {
+      const isActiveDeck = () => activeDeckRef.current === deck;
+      const isSilentUnlock = () =>
+        audio.src.startsWith("data:audio/wav") ||
+        audio.currentSrc.startsWith("data:audio/wav");
+
+      const onTimeUpdate = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        const cur = audio.currentTime || 0;
+        emitPlaybackTime(cur);
+        const dur = audio.duration;
+        if (Number.isFinite(dur) && dur > 5 && !audio.paused) {
+          const remaining = dur - cur;
+          maybePreloadNextDeck(audio, remaining);
+          maybeStartCrossfade(audio, remaining);
+        }
+      };
+      const onLoadedMetadata = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          setDuration(audio.duration);
+        }
+      };
+      const onPlay = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
         wasInterruptedRef.current = false;
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.load();
-        setYtEmbedTrack(trackToEmbed);
         setIsPlaying(true);
       };
-      const stage = ytRetryStageRef.current[active.id] ?? 0;
-      if (stage < 1 && activeFallbackUrlRef.current) {
-        ytRetryStageRef.current[active.id] = 1;
-        const fallbackUrl = activeFallbackUrlRef.current;
-        activeFallbackUrlRef.current = null;
-        audio.src = fallbackUrl;
-        void audio.play().catch((error: unknown) => {
-          reportPlayRejection(error, active.id);
-        });
-        return;
-      }
-
-      if (active.source === "youtube") {
-        evictCachedStreamUrl(active, saavnQualityRef.current);
-
-        // 2. Otherwise retry once with Render yt-dlp (?provider=render)
-        if (stage < 2) {
-          ytRetryStageRef.current[active.id] = 2;
-          void fetchYouTubeRenderStreamUrl(active, saavnQualityRef.current).then(
-            (renderUrl) => {
-              if (renderUrl && currentTrackRef.current?.id === active.id) {
-                audio.src = renderUrl;
-                void audio.play().catch((error: unknown) => {
-                  reportPlayRejection(error, active.id);
-                  showToast("Playing in YouTube player: works only while the screen is on.");
-                  stopForYtEmbed(active);
-                });
-                return;
-              }
-              showToast("Playing in YouTube player: works only while the screen is on.");
-              stopForYtEmbed(active);
-            }
+      const onPlaying = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        const active = currentTrackRef.current;
+        if (playTapTimeRef.current !== null) {
+          const elapsed = performance.now() - playTapTimeRef.current;
+          console.log(
+            `[Pulse] Tap -> first audio (${active?.source ?? "unknown"}, ${
+              audio.src.startsWith("blob:") ? "offline" : "network"
+            }): ${elapsed.toFixed(0)} ms`
           );
+          playTapTimeRef.current = null;
+        }
+      };
+      const onPause = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        if (isCrossfadingRef.current) return;
+        if (!userPausedRef.current && !audio.ended) {
+          wasInterruptedRef.current = true;
+        }
+        setIsPlaying(false);
+      };
+      const onEnded = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        wasInterruptedRef.current = false;
+        if (sleepTimerRef.current?.mode === "end_of_track") {
+          cancelPreloadAndCrossfade();
+          setSleepTimer(null);
+          setIsPlaying(false);
+          showToast("Sleep timer paused playback");
           return;
         }
 
-        showToast("Playing in YouTube player: works only while the screen is on.");
-        stopForYtEmbed(active);
-      } else {
-        evictCachedStreamUrl(active, saavnQualityRef.current);
-        setIsPlaying(false);
-        showToast(
-          active.source === "saavn"
-            ? "Saavn stream failed. Try playing again to refresh it."
-            : "Audio stream failed to load"
-        );
-      }
-    };
+        if (
+          repeatModeRef.current !== "one" &&
+          (gaplessEnabledRef.current || crossfadeSecondsRef.current > 0) &&
+          preloadedNextRef.current
+        ) {
+          const pre = preloadedNextRef.current;
+          const standby = pre.deck === "A" ? audioARef.current : audioBRef.current;
+          if (standby && standby.readyState >= 2 && completeStandbyHandoff(audio)) {
+            return;
+          }
+        }
 
-    audio.addEventListener("timeupdate", onTimeUpdate);
-    audio.addEventListener("loadedmetadata", onLoadedMetadata);
-    audio.addEventListener("play", onPlay);
-    audio.addEventListener("playing", onPlaying);
-    audio.addEventListener("pause", onPause);
-    audio.addEventListener("ended", onEnded);
-    audio.addEventListener("stalled", onStalled);
-    audio.addEventListener("error", onError);
+        const curQueue = queueRef.current;
+        const curIdx = queueIndexRef.current;
+        const active = currentTrackRef.current;
+        const isAtEnd =
+          repeatModeRef.current === "off" &&
+          !shuffleRef.current &&
+          curQueue.length > 0 &&
+          curIdx >= curQueue.length - 1;
+
+        if (
+          isAtEnd &&
+          autoPlayRadioRef.current &&
+          active &&
+          !active.id.startsWith("dz:") &&
+          (typeof navigator === "undefined" || navigator.onLine !== false)
+        ) {
+          const params = new URLSearchParams({
+            id: active.id,
+            source: active.source,
+            title: active.title,
+            artist: active.artist,
+          });
+          void fetch(`/api/music/related?${params.toString()}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { tracks?: Track[] } | null) => {
+              const existingIds = new Set(curQueue.map((t) => t.id));
+              const newTracks = (data?.tracks ?? []).filter(
+                (t) => t?.id && !existingIds.has(t.id)
+              );
+              if (newTracks.length > 0) {
+                const updated = [...curQueue, ...newTracks];
+                setQueue(updated);
+                setQueueIndex(curQueue.length);
+                void loadAndPlayIndex(updated, curQueue.length);
+              } else {
+                setIsPlaying(false);
+              }
+            })
+            .catch(() => {
+              setIsPlaying(false);
+            });
+          return;
+        }
+
+        handleNext();
+      };
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearStallTimer = () => {
+        if (stallTimer) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+      };
+      const onStalled = () => {
+        if (isSilentUnlock() || !isActiveDeck() || userPausedRef.current || audio.ended || !audio.src) {
+          return;
+        }
+        clearStallTimer();
+        stallTimer = setTimeout(() => {
+          if (userPausedRef.current || audio.ended || !audio.src || isSilentUnlock()) {
+            return;
+          }
+          if (audio.paused) {
+            audio.play().catch(() => {});
+          }
+        }, 450);
+      };
+      const onError = () => {
+        clearStallTimer();
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        if (!audio.currentSrc && !audio.getAttribute("src")) return;
+        const active = currentTrackRef.current;
+        if (!active) return;
+        const stopForYtEmbed = (trackToEmbed: Track) => {
+          userPausedRef.current = true;
+          wasInterruptedRef.current = false;
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+          setYtEmbedTrack(trackToEmbed);
+          setIsPlaying(true);
+        };
+        const stage = ytRetryStageRef.current[active.id] ?? 0;
+        if (stage < 1 && activeFallbackUrlRef.current) {
+          ytRetryStageRef.current[active.id] = 1;
+          const fallbackUrl = activeFallbackUrlRef.current;
+          activeFallbackUrlRef.current = null;
+          audio.src = fallbackUrl;
+          void audio.play().catch((error: unknown) => {
+            reportPlayRejection(error, active.id);
+          });
+          return;
+        }
+
+        if (active.source === "youtube") {
+          evictCachedStreamUrl(active, saavnQualityRef.current);
+
+          if (stage < 2) {
+            ytRetryStageRef.current[active.id] = 2;
+            void fetchYouTubeRenderStreamUrl(active, saavnQualityRef.current).then(
+              (renderUrl) => {
+                if (renderUrl && currentTrackRef.current?.id === active.id) {
+                  audio.src = renderUrl;
+                  void audio.play().catch((error: unknown) => {
+                    reportPlayRejection(error, active.id);
+                    showToast("Playing in YouTube player: works only while the screen is on.");
+                    stopForYtEmbed(active);
+                  });
+                  return;
+                }
+                showToast("Playing in YouTube player: works only while the screen is on.");
+                stopForYtEmbed(active);
+              }
+            );
+            return;
+          }
+
+          showToast("Playing in YouTube player: works only while the screen is on.");
+          stopForYtEmbed(active);
+        } else {
+          evictCachedStreamUrl(active, saavnQualityRef.current);
+          setIsPlaying(false);
+          showToast(
+            active.source === "saavn"
+              ? "Saavn stream failed. Try playing again to refresh it."
+              : "Audio stream failed to load"
+          );
+        }
+      };
+
+      audio.addEventListener("timeupdate", onTimeUpdate);
+      audio.addEventListener("loadedmetadata", onLoadedMetadata);
+      audio.addEventListener("play", onPlay);
+      audio.addEventListener("playing", onPlaying);
+      audio.addEventListener("pause", onPause);
+      audio.addEventListener("ended", onEnded);
+      audio.addEventListener("stalled", onStalled);
+      audio.addEventListener("error", onError);
+
+      return () => {
+        clearStallTimer();
+        audio.removeEventListener("timeupdate", onTimeUpdate);
+        audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+        audio.removeEventListener("play", onPlay);
+        audio.removeEventListener("playing", onPlaying);
+        audio.removeEventListener("pause", onPause);
+        audio.removeEventListener("ended", onEnded);
+        audio.removeEventListener("stalled", onStalled);
+        audio.removeEventListener("error", onError);
+      };
+    });
 
     return () => {
-      clearStallTimer();
-      audio.removeEventListener("timeupdate", onTimeUpdate);
-      audio.removeEventListener("loadedmetadata", onLoadedMetadata);
-      audio.removeEventListener("play", onPlay);
-      audio.removeEventListener("playing", onPlaying);
-      audio.removeEventListener("pause", onPause);
-      audio.removeEventListener("ended", onEnded);
-      audio.removeEventListener("stalled", onStalled);
-      audio.removeEventListener("error", onError);
+      cleanups.forEach((fn) => fn());
     };
-  }, [emitPlaybackTime, handleNext, loadAndPlayIndex, reportPlayRejection, showToast]);
+  }, [
+    cancelPreloadAndCrossfade,
+    computeNextQueueIndex,
+    emitPlaybackTime,
+    handleNext,
+    loadAndPlayIndex,
+    reportPlayRejection,
+    showToast,
+  ]);
 
   // Restore last playback session paused on app open
   useEffect(() => {
@@ -2064,7 +2705,11 @@ export default function PulseApp() {
 
       try {
         if (user) {
-          await toggleCloudLike(user.uid, track, currentlyLiked);
+          await syncOrEnqueue(
+            "toggle_like",
+            { track, currentlyLiked },
+            () => toggleCloudLike(user.uid, track, currentlyLiked)
+          );
         } else if (currentlyLiked) {
           await db.likedTracks.delete(track.id);
         } else {
@@ -2089,7 +2734,7 @@ export default function PulseApp() {
         });
       }
     },
-    [likedIdSet, showToast, user]
+    [likedIdSet, showToast, syncOrEnqueue, user]
   );
 
   const handleSwipeLike = useCallback(
@@ -2127,8 +2772,30 @@ export default function PulseApp() {
   const handleAddTrackToPlaylist = useCallback(
     async (playlistId: string | number, track: Track) => {
       if (user && typeof playlistId === "string") {
-        const added = await addCloudPlaylistTrack(user.uid, playlistId, track);
-        showToast(added ? "Added to playlist" : "Already in playlist");
+        const isOffline =
+          typeof navigator !== "undefined" && navigator.onLine === false;
+        if (isOffline) {
+          await enqueueOutboxOperation(
+            dexieOutboxStore,
+            user.uid,
+            "add_playlist_track",
+            { playlistId, track }
+          );
+          showToast("Queued for sync when online");
+          return;
+        }
+        try {
+          const added = await addCloudPlaylistTrack(user.uid, playlistId, track);
+          showToast(added ? "Added to playlist" : "Already in playlist");
+        } catch {
+          await enqueueOutboxOperation(
+            dexieOutboxStore,
+            user.uid,
+            "add_playlist_track",
+            { playlistId, track }
+          );
+          showToast("Saved offline — will sync when online");
+        }
         return;
       }
       const numericId = Number(playlistId);
@@ -2159,7 +2826,11 @@ export default function PulseApp() {
   const handleDeletePlaylist = useCallback(
     async (playlistId: string | number) => {
       if (user && typeof playlistId === "string") {
-        await deleteCloudPlaylist(user.uid, playlistId);
+        await syncOrEnqueue(
+          "delete_playlist",
+          { playlistId },
+          () => deleteCloudPlaylist(user.uid, playlistId)
+        );
       } else {
         const numericId = Number(playlistId);
         await db.transaction("rw", db.playlists, db.playlistTracks, async () => {
@@ -2175,7 +2846,139 @@ export default function PulseApp() {
       }
       showToast("Playlist deleted");
     },
-    [selectedPlaylistId, showToast, user]
+    [selectedPlaylistId, showToast, syncOrEnqueue, user]
+  );
+
+  const persistLibraryMeta = useCallback(
+    async (nextPins: LibraryPin[], nextFolders: PlaylistFolder[]) => {
+      setLibraryPins(nextPins);
+      setPlaylistFolders(nextFolders);
+      if (user?.uid) {
+        await syncOrEnqueue(
+          "upsert_library_meta",
+          { meta: { pins: nextPins, folders: nextFolders } },
+          () =>
+            upsertCloudLibraryMeta(user.uid, {
+              pins: nextPins,
+              folders: nextFolders,
+            })
+        );
+      } else {
+        await db.syncMeta
+          .put({
+            key: "library_meta:local",
+            value: JSON.stringify({ pins: nextPins, folders: nextFolders }),
+            updatedAt: Date.now(),
+          })
+          .catch(() => {});
+      }
+    },
+    [syncOrEnqueue, user]
+  );
+
+  const handleTogglePin = useCallback(
+    (pinInput: Omit<LibraryPin, "pinnedAt">) => {
+      const exists = libraryPins.some(
+        (p) => p.type === pinInput.type && p.id === pinInput.id
+      );
+      if (exists) {
+        const next = libraryPins.filter(
+          (p) => !(p.type === pinInput.type && p.id === pinInput.id)
+        );
+        void persistLibraryMeta(next, playlistFolders);
+        showToast(`Unpinned "${pinInput.title}"`);
+        return;
+      }
+      if (libraryPins.length >= 6) {
+        showToast("You can pin up to 6 items");
+        return;
+      }
+      const next: LibraryPin[] = [
+        { ...pinInput, pinnedAt: Date.now() },
+        ...libraryPins,
+      ];
+      void persistLibraryMeta(next, playlistFolders);
+      showToast(`Pinned "${pinInput.title}"`);
+    },
+    [libraryPins, persistLibraryMeta, playlistFolders, showToast]
+  );
+
+  const handleOpenPin = useCallback(
+    (pin: LibraryPin) => {
+      if (pin.type === "playlist") {
+        setSelectedPlaylistId(pin.id);
+        setActiveTab("playlists");
+      } else {
+        setDiscoverViewStack((prev) => [
+          ...prev,
+          { type: pin.type === "artist" ? "artist" : "album", id: pin.id },
+        ]);
+        setActiveTab("discover");
+      }
+    },
+    []
+  );
+
+  const handleCreateFolder = useCallback(
+    (name: string) => {
+      const folder: PlaylistFolder = {
+        id: `fld_${Date.now()}`,
+        name: name.trim().slice(0, 60),
+        createdAt: Date.now(),
+      };
+      const next = [...playlistFolders, folder];
+      void persistLibraryMeta(libraryPins, next);
+      showToast(`Created folder "${folder.name}"`);
+    },
+    [libraryPins, persistLibraryMeta, playlistFolders, showToast]
+  );
+
+  const handleDeleteFolder = useCallback(
+    (folderId: string) => {
+      const next = playlistFolders.filter((f) => f.id !== folderId);
+      void persistLibraryMeta(libraryPins, next);
+      showToast("Deleted folder");
+    },
+    [libraryPins, persistLibraryMeta, playlistFolders, showToast]
+  );
+
+  const handleAssignPlaylistFolder = useCallback(
+    async (playlistId: string | number, folderId: string) => {
+      if (user && typeof playlistId === "string") {
+        await syncOrEnqueue(
+          "update_playlist_meta",
+          { playlistId, meta: { folderId } },
+          () => updateCloudPlaylistMeta(user.uid, playlistId, { folderId })
+        );
+      } else if (typeof playlistId === "number") {
+        await db.playlists.update(playlistId, { folderId });
+      }
+      showToast(folderId ? "Moved to folder" : "Removed from folder");
+    },
+    [showToast, syncOrEnqueue, user]
+  );
+
+  const handleToggleExcludeFromTaste = useCallback(
+    async (playlistId: string | number, exclude: boolean) => {
+      if (user && typeof playlistId === "string") {
+        await syncOrEnqueue(
+          "update_playlist_meta",
+          { playlistId, meta: { excludeFromTaste: exclude } },
+          () =>
+            updateCloudPlaylistMeta(user.uid, playlistId, {
+              excludeFromTaste: exclude,
+            })
+        );
+      } else if (typeof playlistId === "number") {
+        await db.playlists.update(playlistId, { excludeFromTaste: exclude });
+      }
+      showToast(
+        exclude
+          ? "Excluded from Taste & On Repeat"
+          : "Included in Taste & On Repeat"
+      );
+    },
+    [showToast, syncOrEnqueue, user]
   );
 
   const handleExportLibrary = useCallback(async () => {
@@ -2381,6 +3184,65 @@ export default function PulseApp() {
     },
     [selectedPlaylistId, showToast, user]
   );
+
+  const handleSmartReorderPlaylist = useCallback(async () => {
+    if (!selectedPlaylistId || selectedPlaylistTracks.length <= 2) return;
+    const prevTracks = [...selectedPlaylistTracks];
+    const reordered = smartReorderTracks(prevTracks);
+
+    if (user && typeof selectedPlaylistId === "string") {
+      const prevCloud = cloudPlaylistTracks;
+      const byId = new Map(prevCloud.map((t) => [t.id, t]));
+      const nextCloud: CloudPlaylistTrack[] = [];
+      for (let i = 0; i < reordered.length; i++) {
+        const match = byId.get(reordered[i].id);
+        if (match) nextCloud.push({ ...match, order: i });
+      }
+      setCloudPlaylistTracks(nextCloud);
+      try {
+        await reorderCloudPlaylistTracks(
+          user.uid,
+          selectedPlaylistId,
+          reordered.map((t) => t.id)
+        );
+        showToast("Reordered by BPM & key", {
+          label: "Undo",
+          onAction: () => {
+            setCloudPlaylistTracks(prevCloud);
+            void reorderCloudPlaylistTracks(
+              user.uid,
+              selectedPlaylistId,
+              prevTracks.map((t) => t.id)
+            );
+          },
+        });
+      } catch {
+        setCloudPlaylistTracks(prevCloud);
+        showToast("Could not smart reorder playlist");
+      }
+    } else if (typeof selectedPlaylistId === "number") {
+      const numericId = selectedPlaylistId;
+      try {
+        await db.transaction("rw", db.playlistTracks, async () => {
+          for (let i = 0; i < reordered.length; i++) {
+            await db.playlistTracks
+              .where("[playlistId+id]")
+              .equals([numericId, reordered[i].id])
+              .modify({ order: i });
+          }
+        });
+        showToast("Reordered by BPM & key");
+      } catch {
+        showToast("Could not smart reorder playlist");
+      }
+    }
+  }, [
+    cloudPlaylistTracks,
+    selectedPlaylistId,
+    selectedPlaylistTracks,
+    showToast,
+    user,
+  ]);
 
   const handleMovePlaylistTrack = useCallback(
     async (idx: number, delta: -1 | 1) => {
@@ -2825,8 +3687,10 @@ export default function PulseApp() {
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh overflow-x-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
-      {/* Hidden native audio elements (primary + preloader) */}
-      <audio ref={audioRef} playsInline preload="none" />
+      {/* Hidden native audio elements (dual deck for gapless/crossfade + isolated local EQ deck) */}
+      <audio ref={audioARef} playsInline preload="none" />
+      <audio ref={audioBRef} playsInline preload="none" />
+      <audio ref={localEqAudioRef} playsInline preload="none" />
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-200/70 dark:border-zinc-800/80 bg-[var(--surface-elevated)] backdrop-blur-xl pt-[env(safe-area-inset-top)]">
@@ -2938,8 +3802,11 @@ export default function PulseApp() {
           <DiscoverTab
             query={query}
             onQueryChange={setQuery}
+            sourceFilter={sourceFilter}
+            onSourceFilterChange={setSourceFilter}
             onClearSearch={clearSearch}
             onRunSearch={runSearch}
+            listeningStats={listeningStats}
             suggestions={suggestions}
             showSuggestions={showSuggestions}
             onShowSuggestionsChange={setShowSuggestions}
@@ -2985,6 +3852,8 @@ export default function PulseApp() {
             offlineRecords={offlineRecords}
             totalOfflineBytes={totalOfflineBytes}
             storageEstimate={storageEstimate}
+            storagePersistence={storagePersistence}
+            onRequestPersistence={() => void handleRequestPersistence()}
             missingManifestTracksCount={missingManifestTracks.length}
             restoringDownloads={restoringDownloads}
             onRestoreDownloads={handleRestoreDownloads}
@@ -3032,6 +3901,14 @@ export default function PulseApp() {
             playlistMetaById={playlistMetaById}
             cloudSyncStatus={cloudSyncStatus}
             onRetryCloudSync={() => void handleRetryCloudSync()}
+            pins={libraryPins}
+            folders={playlistFolders}
+            onTogglePin={handleTogglePin}
+            onOpenPin={handleOpenPin}
+            onCreateFolder={handleCreateFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onAssignPlaylistFolder={handleAssignPlaylistFolder}
+            onToggleExcludeFromTaste={handleToggleExcludeFromTaste}
             newPlaylistName={newPlaylistName}
             onNewPlaylistNameChange={setNewPlaylistName}
             editingPlaylistName={editingPlaylistName}
@@ -3043,6 +3920,9 @@ export default function PulseApp() {
             onRenamePlaylist={handleRenamePlaylist}
             onDeletePlaylist={handleDeletePlaylist}
             onOpenImportPlaylist={() => setImportPlaylistOpen(true)}
+            onSmartReorderPlaylist={handleSmartReorderPlaylist}
+            onOpenLiveJam={() => setLiveJamOpen(true)}
+            onOpenAiPlaylist={() => setAiPlaylistOpen(true)}
             onMovePlaylistTrack={handleMovePlaylistTrack}
             onRemoveTrackFromPlaylist={async (track) => {
               const removedKey = user?.uid
@@ -3072,10 +3952,15 @@ export default function PulseApp() {
                 .catch(() => {});
               const wasOffline = offlineIdSet.has(track.id);
               if (user && typeof selectedPlaylistId === "string") {
-                await removeCloudPlaylistTrack(
-                  user.uid,
-                  selectedPlaylistId,
-                  track.id
+                await syncOrEnqueue(
+                  "remove_playlist_track",
+                  { playlistId: selectedPlaylistId, trackId: track.id },
+                  () =>
+                    removeCloudPlaylistTrack(
+                      user.uid,
+                      selectedPlaylistId,
+                      track.id
+                    )
                 );
               } else if (typeof selectedPlaylistId === "number") {
                 await db.playlistTracks
@@ -3321,6 +4206,21 @@ export default function PulseApp() {
           });
           showToast("Removed from queue");
         }}
+        eqPreset={eqPreset}
+        onChangeEqPreset={setEqPreset}
+        onNavigateToArtist={(artistName) => {
+          setNowPlayingOpen(false);
+          setActiveTab("discover");
+          setQuery(artistName);
+        }}
+        onNavigateToAlbum={(albumName) => {
+          setNowPlayingOpen(false);
+          setActiveTab("discover");
+          setQuery(albumName);
+        }}
+        onOpenShareCard={(t, lines) => {
+          setShareCardData({ track: t, lyricLines: lines });
+        }}
       />
 
       {/* Add-to-Playlist Modal */}
@@ -3372,6 +4272,10 @@ export default function PulseApp() {
         onChangeThemeMode={setThemeMode}
         saavnQuality={saavnQuality}
         onChangeSaavnQuality={setSaavnQuality}
+        crossfadeSeconds={crossfadeSeconds}
+        onChangeCrossfadeSeconds={setCrossfadeSeconds}
+        gaplessEnabled={gaplessEnabled}
+        onChangeGaplessEnabled={setGaplessEnabled}
         offlineCount={offlineRecords.length}
         offlineBytes={totalOfflineBytes}
         bulkProgress={bulkProgress}
@@ -3388,6 +4292,66 @@ export default function PulseApp() {
         onExportLibrary={handleExportLibrary}
         onImportLibrary={handleImportLibrary}
         onClose={() => setAccountOpen(false)}
+      />
+
+      {/* Live Jam Room Modal */}
+      <LiveJamModal
+        open={liveJamOpen}
+        onClose={() => {
+          setLiveJamOpen(false);
+          setJamRoomFromUrl(null);
+        }}
+        userUid={user?.uid ?? null}
+        userName={
+          user ? formatUserIdentifier(user) : "Guest"
+        }
+        initialRoomCode={jamRoomFromUrl}
+        currentTrack={currentTrack}
+        onPlayTrack={(t) => playTrackList([t], 0)}
+      />
+
+      {/* AI Prompted Playlist Modal */}
+      <AiPlaylistModal
+        open={aiPlaylistOpen}
+        onClose={() => setAiPlaylistOpen(false)}
+        onPlayTracks={(tracks) => {
+          if (tracks.length > 0) playTrackList(tracks, 0);
+        }}
+        onSavePlaylist={async (playlistName, tracks) => {
+          const playlistId = await handleCreatePlaylist(playlistName);
+          if (user && typeof playlistId === "string") {
+            for (let i = 0; i < tracks.length; i++) {
+              await addCloudPlaylistTrack(user.uid, playlistId, tracks[i], i);
+            }
+          } else if (typeof playlistId === "number") {
+            const now = Date.now();
+            for (let i = 0; i < tracks.length; i++) {
+              const t = tracks[i];
+              await db.playlistTracks.add({
+                playlistId,
+                id: t.id,
+                source: t.source,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                image: t.image,
+                duration: t.duration,
+                addedAt: now + i,
+                order: i,
+              });
+            }
+          }
+          showToast(`Saved "${playlistName}"`);
+        }}
+      />
+
+      {/* Shareable Lyric / Stat Card Modal */}
+      <ShareCardModal
+        open={shareCardData !== null}
+        onClose={() => setShareCardData(null)}
+        track={shareCardData?.track ?? null}
+        lyricLines={shareCardData?.lyricLines}
+        stats={listeningStats}
       />
 
       {/* Hidden in-app YouTube audio fallback player (controlled by Mini-Player) */}

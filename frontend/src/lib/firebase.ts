@@ -48,7 +48,15 @@ import {
   verifyServerPlaylistSync,
 } from "./cloud-sync-verify";
 import { db } from "./db";
-import type { Track, TrackSource } from "./types";
+import type {
+  JamQueueItem,
+  JamRoomState,
+  LibraryPin,
+  PlayHistoryEvent,
+  PlaylistFolder,
+  Track,
+  TrackSource,
+} from "./types";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -701,6 +709,14 @@ export interface CloudPlaylist {
   id: string;
   name: string;
   createdAt: number;
+  folderId?: string;
+  excludeFromTaste?: boolean;
+}
+
+export interface CloudLibraryMeta {
+  pins: LibraryPin[];
+  folders: PlaylistFolder[];
+  updatedAt: number;
 }
 
 export interface CloudPlaylistTrack extends Track {
@@ -947,11 +963,22 @@ export function subscribeCloudPlaylists(
   );
   return onSnapshot(q, (snap) => {
     const list: CloudPlaylist[] = snap.docs.map((d) => {
-      const data = d.data() as { name: string; createdAt: number };
+      const data = d.data() as {
+        name: string;
+        createdAt: number;
+        folderId?: string;
+        excludeFromTaste?: boolean;
+      };
       return {
         id: d.id,
         name: data.name,
         createdAt: data.createdAt,
+        ...(typeof data.folderId === "string" && data.folderId
+          ? { folderId: data.folderId }
+          : {}),
+        ...(typeof data.excludeFromTaste === "boolean"
+          ? { excludeFromTaste: data.excludeFromTaste }
+          : {}),
       };
     });
     cb(list);
@@ -1501,6 +1528,106 @@ export async function renameCloudPlaylist(
   });
 }
 
+export async function updateCloudPlaylistMeta(
+  uid: string,
+  playlistId: string,
+  meta: { folderId?: string; excludeFromTaste?: boolean }
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const payload: Record<string, unknown> = {};
+  if (meta.folderId !== undefined) {
+    payload.folderId = meta.folderId.slice(0, 100);
+  }
+  if (meta.excludeFromTaste !== undefined) {
+    payload.excludeFromTaste = Boolean(meta.excludeFromTaste);
+  }
+  if (Object.keys(payload).length === 0) return;
+  await updateDoc(
+    doc(fb.firestore, "users", uid, "playlists", playlistId),
+    payload
+  );
+}
+
+export function subscribeCloudLibraryMeta(
+  uid: string,
+  cb: (meta: CloudLibraryMeta) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  const ref = doc(fb.firestore, "users", uid, "libraryMeta", "default");
+  return onSnapshot(ref, (snap) => {
+    if (!snap.exists()) {
+      cb({ pins: [], folders: [], updatedAt: 0 });
+      return;
+    }
+    const data = snap.data() as Partial<CloudLibraryMeta>;
+    cb({
+      pins: Array.isArray(data.pins) ? data.pins.slice(0, 6) : [],
+      folders: Array.isArray(data.folders) ? data.folders.slice(0, 50) : [],
+      updatedAt: typeof data.updatedAt === "number" ? data.updatedAt : 0,
+    });
+  });
+}
+
+export async function upsertCloudLibraryMeta(
+  uid: string,
+  meta: { pins?: LibraryPin[]; folders?: PlaylistFolder[] }
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const ref = doc(fb.firestore, "users", uid, "libraryMeta", "default");
+  const snap = await getDoc(ref);
+  const existing = snap.exists()
+    ? (snap.data() as Partial<CloudLibraryMeta>)
+    : {};
+  const pins = (meta.pins ?? existing.pins ?? []).slice(0, 6);
+  const folders = (meta.folders ?? existing.folders ?? []).slice(0, 50);
+  await setDoc(ref, {
+    pins,
+    folders,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function logCloudPlayHistoryEvent(
+  uid: string,
+  event: PlayHistoryEvent
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const eventId = `${event.playedAt}_${String(event.trackId).slice(0, 60)}`;
+  await setDoc(
+    doc(fb.firestore, "users", uid, "playHistory", eventId),
+    stripUndefinedFields({
+      trackId: String(event.trackId).slice(0, 256),
+      source: event.source,
+      title: (event.title || "Untitled").slice(0, 500),
+      artist: (event.artist || "Unknown Artist").slice(0, 500),
+      album: (event.album || "").slice(0, 500),
+      image: (event.image || "").slice(0, 2048),
+      duration: Math.max(0, Number(event.duration) || 0),
+      playedAt: event.playedAt,
+      monthKey: String(event.monthKey).slice(0, 20),
+    })
+  );
+}
+
+export async function getCloudPlayHistory(
+  uid: string,
+  maxEvents = 250
+): Promise<PlayHistoryEvent[]> {
+  const fb = ensureFirebase();
+  if (!fb) return [];
+  const q = query(
+    collection(fb.firestore, "users", uid, "playHistory"),
+    orderBy("playedAt", "desc"),
+    limit(maxEvents)
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data() as PlayHistoryEvent);
+}
+
 export async function reorderCloudPlaylistTracks(
   uid: string,
   playlistId: string,
@@ -1684,4 +1811,137 @@ export async function deleteCloudDownloadManifest(
   const fb = ensureFirebase();
   if (!fb) return;
   await deleteDoc(doc(fb.firestore, "users", uid, "downloads", trackId));
+}
+
+export async function createJamRoom(
+  hostUid: string,
+  hostName: string,
+  roomName: string,
+  initialTrack: Track | null
+): Promise<string> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is not configured");
+  const roomCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const now = Date.now();
+  await setDoc(doc(fb.firestore, "jamRooms", roomCode), {
+    roomCode,
+    name: roomName.trim().slice(0, 120) || "Pulse Live Jam",
+    hostUid,
+    hostName: hostName.slice(0, 120),
+    isPlaying: Boolean(initialTrack),
+    positionSec: 0,
+    currentTrack: initialTrack ? stripUndefinedFields(trackFields(initialTrack)) : null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return roomCode;
+}
+
+export function subscribeJamRoom(
+  roomCode: string,
+  cb: (room: JamRoomState | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb || !roomCode) return () => {};
+  return onSnapshot(
+    doc(fb.firestore, "jamRooms", roomCode),
+    (snap) => {
+      if (!snap.exists()) {
+        cb(null);
+        return;
+      }
+      const d = snap.data() as JamRoomState;
+      cb({
+        roomCode: d.roomCode || roomCode,
+        name: d.name || "Pulse Live Jam",
+        hostUid: d.hostUid || "",
+        hostName: d.hostName || "Host",
+        isPlaying: Boolean(d.isPlaying),
+        positionSec: typeof d.positionSec === "number" ? d.positionSec : 0,
+        currentTrack: d.currentTrack ?? null,
+        createdAt: typeof d.createdAt === "number" ? d.createdAt : Date.now(),
+        updatedAt: typeof d.updatedAt === "number" ? d.updatedAt : Date.now(),
+      });
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeJamQueue(
+  roomCode: string,
+  cb: (items: JamQueueItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb || !roomCode) return () => {};
+  const q = query(
+    collection(fb.firestore, "jamRooms", roomCode, "queue"),
+    orderBy("order", "asc")
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: JamQueueItem[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data() as Omit<JamQueueItem, "itemId">;
+        return {
+          ...d,
+          itemId: docSnap.id,
+        };
+      });
+      cb(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function addTrackToJamQueue(
+  roomCode: string,
+  track: Track,
+  addedByUid: string,
+  addedByName: string,
+  order: number
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const itemId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  await setDoc(doc(fb.firestore, "jamRooms", roomCode, "queue", itemId), {
+    ...trackFields(track),
+    addedByUid,
+    addedByName: addedByName.slice(0, 120),
+    addedAt: Date.now(),
+    order,
+  });
+}
+
+export async function removeTrackFromJamQueue(
+  roomCode: string,
+  itemId: string
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  await deleteDoc(doc(fb.firestore, "jamRooms", roomCode, "queue", itemId));
+}
+
+export async function updateJamPlaybackState(
+  roomCode: string,
+  patch: {
+    currentTrack?: Track | null;
+    isPlaying?: boolean;
+    positionSec?: number;
+  }
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const payload: Record<string, unknown> = {
+    updatedAt: Date.now(),
+  };
+  if (patch.currentTrack !== undefined) {
+    payload.currentTrack = patch.currentTrack
+      ? stripUndefinedFields(trackFields(patch.currentTrack))
+      : null;
+  }
+  if (patch.isPlaying !== undefined) payload.isPlaying = patch.isPlaying;
+  if (patch.positionSec !== undefined) payload.positionSec = Math.max(0, patch.positionSec);
+  await updateDoc(doc(fb.firestore, "jamRooms", roomCode), payload);
 }

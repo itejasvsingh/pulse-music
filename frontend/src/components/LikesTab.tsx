@@ -1,8 +1,12 @@
 "use client";
 
 import { Download, Heart, Play } from "lucide-react";
+import { useMemo, useState } from "react";
+import { PullDownFilterBar } from "@/components/PullDownFilterBar";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
+import { usePullDownReveal } from "@/hooks/usePullDownReveal";
+import { filterAndSortTracks, type LibrarySortKey } from "@/lib/library-sort";
 import type { Track } from "@/lib/types";
 
 interface LikesTabProps {
@@ -40,8 +44,17 @@ export function LikesTab({
   onCancelDownload,
   onAddToPlaylist,
 }: LikesTabProps) {
+  const [filterQuery, setFilterQuery] = useState("");
+  const [sortBy, setSortBy] = useState<LibrarySortKey>("dateAdded");
+  const { revealed, setRevealed, pullDownHandlers } = usePullDownReveal();
+
+  const filteredLikes = useMemo(
+    () => filterAndSortTracks(activeLikes, filterQuery, sortBy),
+    [activeLikes, filterQuery, sortBy]
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" {...pullDownHandlers}>
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
@@ -84,29 +97,46 @@ export function LikesTab({
           </p>
         </div>
       ) : (
-        <VirtualizedTrackList
-          items={activeLikes}
-          getKey={(track) => track.id}
-          renderItem={(track, idx) => (
-            <TrackRow
-              track={track}
-              isActive={currentTrackId === track.id}
-              isPlaying={isPlaying}
-              isLiked={true}
-              isDownloaded={offlineIdSet.has(track.id)}
-              downloadProgress={downloadProgress[track.id]}
-              downloadStatus={downloadStatus[track.id]}
-              downloadError={downloadErrors[track.id]}
-              onPlay={() => onPlayAll(activeLikes, idx)}
-              onPlayNext={onPlayNext}
-              onAddToQueue={onAddToQueue}
-              onToggleLike={onToggleLike}
-              onDownload={onDownload}
-              onCancelDownload={onCancelDownload}
-              onAddToPlaylist={onAddToPlaylist}
+        <>
+          <PullDownFilterBar
+            open={revealed}
+            onToggleOpen={setRevealed}
+            query={filterQuery}
+            onQueryChange={setFilterQuery}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            placeholder="Search liked songs..."
+          />
+          {filteredLikes.length === 0 ? (
+            <p className="py-10 text-center text-sm text-zinc-400">
+              No liked songs match &ldquo;{filterQuery}&rdquo;
+            </p>
+          ) : (
+            <VirtualizedTrackList
+              items={filteredLikes}
+              getKey={(track) => track.id}
+              renderItem={(track, idx) => (
+                <TrackRow
+                  track={track}
+                  isActive={currentTrackId === track.id}
+                  isPlaying={isPlaying}
+                  isLiked={true}
+                  isDownloaded={offlineIdSet.has(track.id)}
+                  downloadProgress={downloadProgress[track.id]}
+                  downloadStatus={downloadStatus[track.id]}
+                  downloadError={downloadErrors[track.id]}
+                  onPlay={() => onPlayAll(filteredLikes, idx)}
+                  onPlayNext={onPlayNext}
+                  onAddToQueue={onAddToQueue}
+                  onToggleLike={onToggleLike}
+                  onDownload={onDownload}
+                  onCancelDownload={onCancelDownload}
+                  onAddToPlaylist={onAddToPlaylist}
+                />
+              )}
             />
           )}
-        />
+        </>
       )}
     </div>
   );

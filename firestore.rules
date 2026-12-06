@@ -35,6 +35,28 @@ service cloud.firestore {
     // Fields:
     //   - name: string (required, 1..200 chars) - Playlist name
     //   - createdAt: number (required, > 0, immutable) - Epoch timestamp in ms
+    //   - folderId: string (optional, 0..100 chars) - Parent folder ID
+    //   - excludeFromTaste: bool (optional) - Exclude playlist from taste profile
+    //
+    // Collection: users/{uid}/libraryMeta
+    // Document ID: {docId} (e.g. 'default')
+    // Fields:
+    //   - pins: list (optional, max 6 items) - Pinned library items
+    //   - folders: list (optional, max 50 items) - Playlist folders
+    //   - updatedAt: number (required, > 0) - Epoch timestamp in ms
+    //
+    // Collection: users/{uid}/playHistory
+    // Document ID: {eventId}
+    // Fields:
+    //   - trackId: string (required, 1..256 chars) - Track identifier
+    //   - source: string (required, in ['saavn', 'youtube']) - Music provider
+    //   - title: string (required, 1..500 chars) - Track title
+    //   - artist: string (required, 0..500 chars) - Artist name(s)
+    //   - album: string (required, 0..500 chars) - Album name
+    //   - image: string (required, 0..2048 chars) - Artwork URL or path
+    //   - duration: number (required, >= 0) - Duration in seconds
+    //   - playedAt: number (required, > 0) - Epoch timestamp in ms
+    //   - monthKey: string (required, 1..20 chars) - Month bucket key
     //
     // Collection: users/{uid}/playlists/{playlistId}/tracks
     // Document ID: {trackId}
@@ -86,6 +108,34 @@ service cloud.firestore {
     //   - phoneNumber: string (required, 1..40 chars) - Linked phone number
     //   - updatedAt: number (required, > 0) - Epoch timestamp in ms
     //
+    // Collection: jamRooms
+    // Document ID: {roomId}
+    // Fields:
+    //   - roomCode: string (required, 1..32 chars) - Shareable room code
+    //   - name: string (required, 1..120 chars) - Room display name
+    //   - hostUid: string (required, 1..128 chars, immutable) - Host Firebase Auth UID
+    //   - hostName: string (required, 0..120 chars) - Host display name
+    //   - isPlaying: bool (required) - Playback state
+    //   - positionSec: number (required, >= 0) - Current playback position in seconds
+    //   - createdAt: number (required, > 0, immutable) - Epoch timestamp in ms
+    //   - updatedAt: number (required, > 0) - Epoch timestamp in ms
+    //   - currentTrack: map or null (optional, max 20 keys if map) - Active track snapshot
+    //
+    // Collection: jamRooms/{roomId}/queue
+    // Document ID: {itemId}
+    // Fields:
+    //   - id: string (required, 1..256 chars, immutable) - Track identifier
+    //   - source: string (required, in ['saavn', 'youtube']) - Music provider
+    //   - title: string (required, 1..500 chars) - Track title
+    //   - artist: string (required, 0..500 chars) - Artist name(s)
+    //   - album: string (required, 0..500 chars) - Album name
+    //   - image: string (required, 0..2048 chars) - Artwork URL or path
+    //   - duration: number (required, >= 0) - Duration in seconds
+    //   - addedByUid: string (required, 1..128 chars, immutable) - Adder Firebase Auth UID
+    //   - addedByName: string (required, 0..120 chars) - Adder display name
+    //   - addedAt: number (required, > 0, immutable) - Epoch timestamp in ms
+    //   - order: number (required, >= 0) - Queue position
+    //
     // ===============================================================
 
     // ===============================================================
@@ -122,6 +172,12 @@ service cloud.firestore {
     // Validate that specified fields have not changed on update
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Check if the authenticated user is the host of the given jam room
+    function isJamRoomHost(roomId) {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/jamRooms/$(roomId)).data.hostUid == request.auth.uid;
     }
 
     // ===============================================================
@@ -178,12 +234,46 @@ service cloud.firestore {
 
     // Validate users/{uid}/playlists/{playlistId}
     function isValidPlaylist(data) {
-      let allowedFields = ['name', 'createdAt'];
-      return hasRequiredFields(allowedFields) &&
+      let requiredFields = ['name', 'createdAt'];
+      let allowedFields = ['name', 'createdAt', 'folderId', 'excludeFromTaste'];
+      return hasRequiredFields(requiredFields) &&
         hasOnlyAllowedFields(allowedFields) &&
         validStringLength(data.name, 1, 200) &&
         data.createdAt is number &&
-        data.createdAt > 0;
+        data.createdAt > 0 &&
+        (!('folderId' in data) || validStringLength(data.folderId, 0, 100)) &&
+        (!('excludeFromTaste' in data) || data.excludeFromTaste is bool);
+    }
+
+    // Validate users/{uid}/libraryMeta/{docId}
+    function isValidLibraryMeta(data) {
+      let requiredFields = ['updatedAt'];
+      let allowedFields = ['pins', 'folders', 'updatedAt'];
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        (!('pins' in data) || (data.pins is list && data.pins.size() <= 6)) &&
+        (!('folders' in data) || (data.folders is list && data.folders.size() <= 50)) &&
+        data.updatedAt is number &&
+        data.updatedAt > 0;
+    }
+
+    // Validate users/{uid}/playHistory/{eventId}
+    function isValidPlayHistoryEvent(data) {
+      let allowedFields = ['trackId', 'source', 'title', 'artist', 'album', 'image', 'duration', 'playedAt', 'monthKey'];
+      return hasRequiredFields(allowedFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        validStringLength(data.trackId, 1, 256) &&
+        data.source is string &&
+        data.source in ['saavn', 'youtube'] &&
+        validStringLength(data.title, 1, 500) &&
+        validStringLength(data.artist, 0, 500) &&
+        validStringLength(data.album, 0, 500) &&
+        validStringLength(data.image, 0, 2048) &&
+        data.duration is number &&
+        data.duration >= 0 &&
+        data.playedAt is number &&
+        data.playedAt > 0 &&
+        validStringLength(data.monthKey, 1, 20);
     }
 
     // Validate users/{uid}/downloads/{trackId}
@@ -205,6 +295,42 @@ service cloud.firestore {
         validStringLength(data.phoneNumber, 1, 40) &&
         data.updatedAt is number &&
         data.updatedAt > 0;
+    }
+
+    // Validate jamRooms/{roomId}
+    function isValidJamRoom(data) {
+      let requiredFields = ['roomCode', 'name', 'hostUid', 'hostName', 'isPlaying', 'positionSec', 'createdAt', 'updatedAt'];
+      let allowedFields = ['roomCode', 'name', 'hostUid', 'hostName', 'isPlaying', 'positionSec', 'createdAt', 'updatedAt', 'currentTrack'];
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        validStringLength(data.roomCode, 1, 32) &&
+        validStringLength(data.name, 1, 120) &&
+        validStringLength(data.hostUid, 1, 128) &&
+        validStringLength(data.hostName, 0, 120) &&
+        data.isPlaying is bool &&
+        data.positionSec is number &&
+        data.positionSec >= 0 &&
+        data.createdAt is number &&
+        data.createdAt > 0 &&
+        data.updatedAt is number &&
+        data.updatedAt > 0 &&
+        (!('currentTrack' in data) ||
+          data.currentTrack == null ||
+          (data.currentTrack is map && data.currentTrack.keys().size() <= 20));
+    }
+
+    // Validate jamRooms/{roomId}/queue/{itemId}
+    function isValidJamQueueItem(data) {
+      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedByUid', 'addedByName', 'addedAt', 'order'];
+      return hasRequiredFields(allowedFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidTrackCore(data) &&
+        validStringLength(data.addedByUid, 1, 128) &&
+        validStringLength(data.addedByName, 0, 120) &&
+        data.addedAt is number &&
+        data.addedAt > 0 &&
+        data.order is number &&
+        data.order >= 0;
     }
 
     // ===============================================================
@@ -249,6 +375,22 @@ service cloud.firestore {
         allow update: if isOwner(uid) && isValidDownloadedTrack(request.resource.data);
         allow delete: if isOwner(uid);
       }
+
+      // Library metadata (pins, folders)
+      match /libraryMeta/{docId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidLibraryMeta(request.resource.data);
+        allow update: if isOwner(uid) && isValidLibraryMeta(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Play history events
+      match /playHistory/{eventId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidPlayHistoryEvent(request.resource.data);
+        allow update: if isOwner(uid) && isValidPlayHistoryEvent(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
     }
 
     // Server-only collection storing phone-number + bcrypt PIN hashes.
@@ -286,6 +428,35 @@ service cloud.firestore {
         resource.data.uid == request.auth.uid;
       allow delete: if isAuthenticated() &&
         resource.data.uid == request.auth.uid;
+    }
+
+    // Live Jam Rooms: authenticated users can read rooms; only the host can create, update, or delete.
+    match /jamRooms/{roomId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidJamRoom(request.resource.data) &&
+        request.resource.data.hostUid == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid &&
+        isValidJamRoom(request.resource.data) &&
+        areImmutableFieldsUnchanged(['hostUid', 'createdAt']);
+      allow delete: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid;
+
+      // Shared Jam Room queue: authenticated users can read and add items;
+      // item adder or room host can delete; only the room host can update.
+      match /queue/{itemId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/jamRooms/$(roomId)) &&
+          isValidJamQueueItem(request.resource.data) &&
+          request.resource.data.addedByUid == request.auth.uid;
+        allow update: if isJamRoomHost(roomId) &&
+          isValidJamQueueItem(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'addedByUid', 'addedAt']);
+        allow delete: if isAuthenticated() &&
+          (resource.data.addedByUid == request.auth.uid || isJamRoomHost(roomId));
+      }
     }
 
     // ===============================================================

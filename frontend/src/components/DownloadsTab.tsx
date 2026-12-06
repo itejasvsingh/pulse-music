@@ -1,16 +1,31 @@
 "use client";
 
-import { CloudDownload, Download, HardDrive, Loader2, Play } from "lucide-react";
+import {
+  CloudDownload,
+  Download,
+  HardDrive,
+  Loader2,
+  Play,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { PullDownFilterBar } from "@/components/PullDownFilterBar";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
+import { usePullDownReveal } from "@/hooks/usePullDownReveal";
 import { toTrack, type OfflineMetaRecord } from "@/lib/db";
 import { formatBytes } from "@/lib/format";
+import { filterAndSortTracks, type LibrarySortKey } from "@/lib/library-sort";
+import type { StoragePersistenceStatus } from "@/lib/offline";
 import type { Track } from "@/lib/types";
 
 interface DownloadsTabProps {
   offlineRecords: OfflineMetaRecord[];
   totalOfflineBytes: number;
   storageEstimate: { usage: number; quota: number } | null;
+  storagePersistence?: StoragePersistenceStatus;
+  onRequestPersistence?: () => void;
   missingManifestTracksCount: number;
   restoringDownloads: boolean;
   onRestoreDownloads: () => void;
@@ -29,6 +44,8 @@ export function DownloadsTab({
   offlineRecords,
   totalOfflineBytes,
   storageEstimate,
+  storagePersistence = "best-effort",
+  onRequestPersistence,
   missingManifestTracksCount,
   restoringDownloads,
   onRestoreDownloads,
@@ -42,8 +59,21 @@ export function DownloadsTab({
   onAddToPlaylist,
   onDeleteOffline,
 }: DownloadsTabProps) {
+  const [filterQuery, setFilterQuery] = useState("");
+  const [sortBy, setSortBy] = useState<LibrarySortKey>("dateAdded");
+  const { revealed, setRevealed, pullDownHandlers } = usePullDownReveal();
+
+  const filteredRecords = useMemo(
+    () => filterAndSortTracks(offlineRecords, filterQuery, sortBy),
+    [offlineRecords, filterQuery, sortBy]
+  );
+  const filteredTracks = useMemo(
+    () => filteredRecords.map(toTrack),
+    [filteredRecords]
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" {...pullDownHandlers}>
       <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-3">
@@ -106,6 +136,36 @@ export function DownloadsTab({
             </p>
           </div>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800">
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {storagePersistence === "persistent" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                Persistent storage
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                <ShieldAlert className="h-3 w-3" />
+                Best-Effort storage
+              </span>
+            )}
+          </div>
+          {storagePersistence !== "persistent" && onRequestPersistence && (
+            <button
+              type="button"
+              onClick={onRequestPersistence}
+              className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline"
+            >
+              Request persistent
+            </button>
+          )}
+        </div>
+        {storagePersistence !== "persistent" && (
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            iOS Safari can evict browser storage after 7 days of inactivity. Install Pulse to your Home Screen (Share → Add to Home Screen) to protect offline downloads.
+          </p>
+        )}
       </div>
 
       {missingManifestTracksCount > 0 && (
@@ -147,27 +207,44 @@ export function DownloadsTab({
           </p>
         </div>
       ) : (
-        <VirtualizedTrackList
-          items={offlineRecords}
-          getKey={(rec) => rec.id}
-          renderItem={(rec, idx) => {
-            const track = toTrack(rec);
-            return (
-              <TrackRow
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                isLiked={likedIdSet.has(track.id)}
-                isDownloaded={true}
-                onPlay={() => onPlayAll(offlineRecords.map(toTrack), idx)}
-                onToggleLike={onToggleLike}
-                onDownload={onDownload}
-                onAddToPlaylist={onAddToPlaylist}
-                onRemove={onDeleteOffline}
-              />
-            );
-          }}
-        />
+        <>
+          <PullDownFilterBar
+            open={revealed}
+            onToggleOpen={setRevealed}
+            query={filterQuery}
+            onQueryChange={setFilterQuery}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            placeholder="Search downloads..."
+          />
+          {filteredRecords.length === 0 ? (
+            <p className="py-10 text-center text-sm text-zinc-400">
+              No downloads match &ldquo;{filterQuery}&rdquo;
+            </p>
+          ) : (
+            <VirtualizedTrackList
+              items={filteredRecords}
+              getKey={(rec) => rec.id}
+              renderItem={(rec, idx) => {
+                const track = filteredTracks[idx] ?? toTrack(rec);
+                return (
+                  <TrackRow
+                    track={track}
+                    isActive={currentTrackId === track.id}
+                    isPlaying={isPlaying}
+                    isLiked={likedIdSet.has(track.id)}
+                    isDownloaded={true}
+                    onPlay={() => onPlayAll(filteredTracks, idx)}
+                    onToggleLike={onToggleLike}
+                    onDownload={onDownload}
+                    onAddToPlaylist={onAddToPlaylist}
+                    onRemove={onDeleteOffline}
+                  />
+                );
+              }}
+            />
+          )}
+        </>
       )}
     </div>
   );

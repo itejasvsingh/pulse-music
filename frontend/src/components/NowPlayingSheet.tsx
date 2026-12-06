@@ -8,6 +8,7 @@ import {
   Gauge,
   GripVertical,
   Heart,
+  Languages,
   ListMusic,
   ListPlus,
   Loader2,
@@ -19,15 +20,18 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   WifiOff,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { extractArtworkAccentColor } from "@/lib/artwork-color";
+import { EQ_PRESETS, type EqPresetId } from "@/lib/audio-eq";
 import { formatDuration } from "@/lib/format";
 import { PULSE_SPRING } from "@/lib/motion";
 import {
@@ -35,7 +39,7 @@ import {
   parseLrc,
   type LyricsPayload,
 } from "@/lib/lyrics";
-import { fetchTrackLyrics } from "@/lib/offline";
+import { fetchTrackLyrics, fetchTranslatedLyricsLines } from "@/lib/offline";
 import type { RepeatMode, Track } from "@/lib/types";
 
 export type SleepTimerState =
@@ -79,6 +83,11 @@ interface NowPlayingSheetProps {
   onSelectQueueIndex: (index: number) => void;
   onReorderQueue?: (nextQueue: Track[]) => void;
   onRemoveFromQueue?: (index: number) => void;
+  eqPreset?: EqPresetId;
+  onChangeEqPreset?: (preset: EqPresetId) => void;
+  onNavigateToArtist?: (artist: string) => void;
+  onNavigateToAlbum?: (album: string) => void;
+  onOpenShareCard?: (track: Track, lyricsLines?: string[]) => void;
   view?: "player" | "queue" | "lyrics";
   onViewChange?: (view: "player" | "queue" | "lyrics") => void;
 }
@@ -99,6 +108,14 @@ function NowPlayingScrubber({
   const [time, setTime] = useState(initialTime);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
+  const [scrubSpeed, setScrubSpeed] = useState<1 | 0.5 | 0.25>(1);
+  const sliderRef = useRef<HTMLInputElement | null>(null);
+  const fineDragRef = useRef<{
+    active: boolean;
+    startY: number;
+    lastX: number;
+    curTime: number;
+  }>({ active: false, startY: 0, lastX: 0, curTime: 0 });
 
   useEffect(() => {
     if (!subscribePlaybackTime) return;
@@ -111,39 +128,119 @@ function NowPlayingScrubber({
       ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100))
       : 0;
 
+  const computeSpeedFromDy = (dyAbs: number): 1 | 0.5 | 0.25 => {
+    if (dyAbs >= 80) return 0.25;
+    if (dyAbs >= 36) return 0.5;
+    return 1;
+  };
+
   return (
     <div className="relative space-y-1.5">
       {isScrubbing && (
         <div
-          className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-full bg-zinc-900 dark:bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
+          className="pointer-events-none absolute -top-7 -translate-x-1/2 whitespace-nowrap rounded-full bg-zinc-900 dark:bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-white dark:text-zinc-900 tabular-nums shadow-md"
           style={{ left: `${scrubPct}%` }}
         >
           {formatDuration(displayedTime)}
+          {scrubSpeed < 1 ? ` · ${scrubSpeed}x Fine` : ""}
         </div>
       )}
       <input
+        ref={sliderRef}
         type="range"
         aria-label="Seek audio position"
         min={0}
         max={effectiveDuration || 100}
-        step={1}
+        step={0.5}
         value={Math.min(displayedTime, effectiveDuration || 100)}
-        onPointerDown={() => {
+        onPointerDown={(e) => {
+          fineDragRef.current = {
+            active: true,
+            startY: e.clientY,
+            lastX: e.clientX,
+            curTime: time,
+          };
+          setScrubSpeed(1);
           setScrubTime(time);
           setIsScrubbing(true);
         }}
-        onTouchStart={() => {
+        onPointerMove={(e) => {
+          if (!fineDragRef.current.active) return;
+          const dyAbs = Math.abs(e.clientY - fineDragRef.current.startY);
+          const speed = computeSpeedFromDy(dyAbs);
+          setScrubSpeed(speed);
+          if (speed < 1 && effectiveDuration > 0) {
+            const width = Math.max(120, sliderRef.current?.clientWidth ?? 280);
+            const dx = e.clientX - fineDragRef.current.lastX;
+            const deltaSec = (dx / width) * effectiveDuration * speed;
+            const next = Math.max(
+              0,
+              Math.min(effectiveDuration, fineDragRef.current.curTime + deltaSec)
+            );
+            fineDragRef.current.curTime = next;
+            fineDragRef.current.lastX = e.clientX;
+            setScrubTime(next);
+            onSeek(next);
+          } else {
+            fineDragRef.current.lastX = e.clientX;
+          }
+        }}
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          fineDragRef.current = {
+            active: true,
+            startY: t?.clientY ?? 0,
+            lastX: t?.clientX ?? 0,
+            curTime: time,
+          };
+          setScrubSpeed(1);
           setScrubTime(time);
           setIsScrubbing(true);
+        }}
+        onTouchMove={(e) => {
+          if (!fineDragRef.current.active || !e.touches[0]) return;
+          const t = e.touches[0];
+          const dyAbs = Math.abs(t.clientY - fineDragRef.current.startY);
+          const speed = computeSpeedFromDy(dyAbs);
+          setScrubSpeed(speed);
+          if (speed < 1 && effectiveDuration > 0) {
+            const width = Math.max(120, sliderRef.current?.clientWidth ?? 280);
+            const dx = t.clientX - fineDragRef.current.lastX;
+            const deltaSec = (dx / width) * effectiveDuration * speed;
+            const next = Math.max(
+              0,
+              Math.min(effectiveDuration, fineDragRef.current.curTime + deltaSec)
+            );
+            fineDragRef.current.curTime = next;
+            fineDragRef.current.lastX = t.clientX;
+            setScrubTime(next);
+            onSeek(next);
+          } else {
+            fineDragRef.current.lastX = t.clientX;
+          }
         }}
         onChange={(e) => {
+          if (scrubSpeed < 1) return;
           const val = Number(e.target.value);
+          fineDragRef.current.curTime = val;
           setScrubTime(val);
           onSeek(val);
         }}
-        onPointerUp={() => setIsScrubbing(false)}
-        onTouchEnd={() => setIsScrubbing(false)}
-        onBlur={() => setIsScrubbing(false)}
+        onPointerUp={() => {
+          fineDragRef.current.active = false;
+          setIsScrubbing(false);
+          setScrubSpeed(1);
+        }}
+        onTouchEnd={() => {
+          fineDragRef.current.active = false;
+          setIsScrubbing(false);
+          setScrubSpeed(1);
+        }}
+        onBlur={() => {
+          fineDragRef.current.active = false;
+          setIsScrubbing(false);
+          setScrubSpeed(1);
+        }}
         className="pulse-slider w-full"
       />
       <div className="flex justify-between text-xs font-medium text-zinc-400 tabular-nums">
@@ -156,6 +253,8 @@ function NowPlayingScrubber({
 
 interface SyncedLyricsListProps {
   syncedLines: Array<{ time: number; text: string }>;
+  translatedLines?: string[] | null;
+  showTranslation?: boolean;
   initialTime: number;
   subscribePlaybackTime?: (listener: (time: number) => void) => () => void;
   onSeek: (time: number) => void;
@@ -163,6 +262,8 @@ interface SyncedLyricsListProps {
 
 function SyncedLyricsList({
   syncedLines,
+  translatedLines,
+  showTranslation = false,
   initialTime,
   subscribePlaybackTime,
   onSeek,
@@ -193,6 +294,10 @@ function SyncedLyricsList({
     <div className="space-y-3 py-6">
       {syncedLines.map((line, i) => {
         const isActive = i === activeLyricIdx;
+        const translated =
+          showTranslation && translatedLines && translatedLines[i]
+            ? translatedLines[i]
+            : null;
         return (
           <button
             key={`${line.time}-${i}`}
@@ -205,7 +310,18 @@ function SyncedLyricsList({
                 : "text-base font-medium text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
             }`}
           >
-            {line.text}
+            <span>{line.text}</span>
+            {translated && translated.toLowerCase() !== line.text.toLowerCase() && (
+              <span
+                className={`mt-0.5 block text-xs font-normal ${
+                  isActive
+                    ? "text-cyan-600 dark:text-cyan-400"
+                    : "text-zinc-400/80 dark:text-zinc-500/80"
+                }`}
+              >
+                {translated}
+              </span>
+            )}
           </button>
         );
       })}
@@ -335,6 +451,11 @@ export function NowPlayingSheet({
   onSelectQueueIndex,
   onReorderQueue,
   onRemoveFromQueue,
+  eqPreset = "flat",
+  onChangeEqPreset,
+  onNavigateToArtist,
+  onNavigateToAlbum,
+  onOpenShareCard,
   view,
   onViewChange,
 }: NowPlayingSheetProps) {
@@ -380,7 +501,58 @@ export function NowPlayingSheet({
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [eqMenuOpen, setEqMenuOpen] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [translatedState, setTranslatedState] = useState<{
+    trackId: string;
+    lines: string[] | null;
+  }>({ trackId: "", lines: null });
   const [nowMs, setNowMs] = useState<number>(0);
+  const liveTimeRef = useRef<number>(currentTime);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const holdTriggeredRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    liveTimeRef.current = currentTime;
+    if (!subscribePlaybackTime) return;
+    return subscribePlaybackTime((t) => {
+      liveTimeRef.current = t;
+    });
+  }, [currentTime, subscribePlaybackTime]);
+
+  const stopHoldScrub = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  };
+
+  const startHoldScrub = (direction: -1 | 1) => {
+    stopHoldScrub();
+    holdTriggeredRef.current = false;
+    holdTimerRef.current = setTimeout(() => {
+      holdTriggeredRef.current = true;
+      let ticks = 0;
+      const step = () => {
+        ticks++;
+        const stepSec = ticks > 8 ? 10 : 5;
+        const maxDur = effectiveDuration > 0 ? effectiveDuration : 600;
+        const next = Math.max(
+          0,
+          Math.min(maxDur, liveTimeRef.current + direction * stepSec)
+        );
+        liveTimeRef.current = next;
+        onSeek(next);
+      };
+      step();
+      holdIntervalRef.current = setInterval(step, 180);
+    }, 350);
+  };
   const [artworkColor, setArtworkColor] = useState<string | null>(null);
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
   const artworkSrc = useOfflineArtworkUrl(
@@ -444,6 +616,37 @@ export function NowPlayingSheet({
     if (!lrc) return [];
     return parseLrc(lrc);
   }, [lyricsState.data]);
+
+  const translatedLines =
+    translatedState.trackId === trackId ? translatedState.lines : null;
+  const translating =
+    showTranslation &&
+    syncedLines.length > 0 &&
+    translatedState.trackId !== trackId;
+
+  useEffect(() => {
+    if (!showTranslation || !track || syncedLines.length === 0) return;
+    if (translatedState.trackId === track.id) return;
+    let cancelled = false;
+    void fetchTranslatedLyricsLines(
+      track,
+      syncedLines.map((l) => l.text),
+      "en"
+    )
+      .then((lines) => {
+        if (!cancelled) {
+          setTranslatedState({ trackId: track.id, lines });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTranslatedState({ trackId: track.id, lines: null });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTranslation, track, syncedLines, translatedState.trackId]);
 
   const trackImage = track?.image || "";
   useEffect(() => {
@@ -572,13 +775,51 @@ export function NowPlayingSheet({
       {activeView === "lyrics" ? (
         /* Synced Lyrics View */
         <div className="flex-1 overflow-y-auto px-6 py-4 max-w-lg mx-auto w-full">
-          <div className="mb-4">
-            <h3 className="truncate text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {track.title}
-            </h3>
-            <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-              {track.artist}
-            </p>
+          <div className="mb-4 flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-base font-bold text-zinc-900 dark:text-zinc-100">
+                {track.title}
+              </h3>
+              <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                {track.artist}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {syncedLines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowTranslation((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 ${
+                    showTranslation
+                      ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+                  }`}
+                >
+                  {translating ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Languages className="h-3 w-3" />
+                  )}
+                  Translate
+                </button>
+              )}
+              {onOpenShareCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenShareCard(
+                      track,
+                      syncedLines.slice(0, 4).map((l) => l.text)
+                    )
+                  }
+                  aria-label="Share lyric card"
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 transition active:scale-95"
+                >
+                  <Share2 className="h-3 w-3" />
+                  Card
+                </button>
+              )}
+            </div>
           </div>
 
           {lyricsState.trackId !== track.id ? (
@@ -589,6 +830,8 @@ export function NowPlayingSheet({
           ) : syncedLines.length > 0 ? (
             <SyncedLyricsList
               syncedLines={syncedLines}
+              translatedLines={translatedLines}
+              showTranslation={showTranslation}
               initialTime={currentTime}
               subscribePlaybackTime={subscribePlaybackTime}
               onSeek={onSeek}
@@ -835,9 +1078,35 @@ export function NowPlayingSheet({
                 <h2 className="truncate text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
                   {track.title}
                 </h2>
-                <p className="truncate text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  {track.artist}
-                </p>
+                <div className="mt-0.5 flex items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400 truncate">
+                  {onNavigateToArtist ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToArtist(track.artist)}
+                      className="truncate hover:underline hover:text-zinc-800 dark:hover:text-zinc-200 text-left"
+                    >
+                      {track.artist}
+                    </button>
+                  ) : (
+                    <span className="truncate">{track.artist}</span>
+                  )}
+                  {track.album && (
+                    <>
+                      <span className="shrink-0 opacity-60">·</span>
+                      {onNavigateToAlbum ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToAlbum(track.album)}
+                          className="truncate hover:underline hover:text-zinc-800 dark:hover:text-zinc-200 text-left"
+                        >
+                          {track.album}
+                        </button>
+                      ) : (
+                        <span className="truncate">{track.album}</span>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-1">
@@ -874,8 +1143,8 @@ export function NowPlayingSheet({
               </div>
             </div>
 
-            {/* Compact Action Row: Add to Playlist, Speed, Sleep Timer */}
-            <div className="relative flex items-center justify-between gap-2">
+            {/* Compact Action Row: Add to Playlist, Speed, EQ, Sleep Timer, Share */}
+            <div className="relative flex flex-wrap items-center justify-between gap-1.5">
               <button
                 type="button"
                 onClick={() => onAddToPlaylist(track)}
@@ -899,9 +1168,47 @@ export function NowPlayingSheet({
                 {playbackRate}x
               </button>
 
+              {onChangeEqPreset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEqMenuOpen((prev) => !prev);
+                    setSleepMenuOpen(false);
+                  }}
+                  aria-label="EQ presets"
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    eqPreset !== "flat"
+                      ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  EQ
+                </button>
+              )}
+
+              {onOpenShareCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenShareCard(
+                      track,
+                      syncedLines.slice(0, 4).map((l) => l.text)
+                    )
+                  }
+                  aria-label="Share card"
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setSleepMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setSleepMenuOpen((prev) => !prev);
+                  setEqMenuOpen(false);
+                }}
                 aria-label="Sleep timer"
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                   sleepTimer !== null
@@ -912,6 +1219,35 @@ export function NowPlayingSheet({
                 <Moon className="h-3.5 w-3.5" />
                 {sleepLabel}
               </button>
+
+              {eqMenuOpen && onChangeEqPreset && (
+                <div className="absolute left-0 right-0 bottom-11 z-20 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2.5 shadow-lg space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {EQ_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeEqPreset(preset.id);
+                          setEqMenuOpen(false);
+                        }}
+                        className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                          eqPreset === preset.id
+                            ? "pulse-accent-btn"
+                            : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  {!isOfflinePlayback && (
+                    <p className="text-[10px] text-zinc-400">
+                      EQ applies to downloaded offline tracks; online streaming uses Flat to preserve playback.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {sleepMenuOpen && (
                 <div className="absolute right-0 bottom-10 z-20 flex items-center gap-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg">
@@ -962,8 +1298,18 @@ export function NowPlayingSheet({
 
               <button
                 type="button"
-                onClick={onPrev}
-                aria-label="Previous track"
+                onPointerDown={() => startHoldScrub(-1)}
+                onPointerUp={stopHoldScrub}
+                onPointerCancel={stopHoldScrub}
+                onPointerLeave={stopHoldScrub}
+                onClick={() => {
+                  if (holdTriggeredRef.current) {
+                    holdTriggeredRef.current = false;
+                    return;
+                  }
+                  onPrev();
+                }}
+                aria-label="Previous track (hold to rewind)"
                 className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
               >
                 <SkipBack className="h-7 w-7 fill-current" />
@@ -984,8 +1330,18 @@ export function NowPlayingSheet({
 
               <button
                 type="button"
-                onClick={onNext}
-                aria-label="Next track"
+                onPointerDown={() => startHoldScrub(1)}
+                onPointerUp={stopHoldScrub}
+                onPointerCancel={stopHoldScrub}
+                onPointerLeave={stopHoldScrub}
+                onClick={() => {
+                  if (holdTriggeredRef.current) {
+                    holdTriggeredRef.current = false;
+                    return;
+                  }
+                  onNext();
+                }}
+                aria-label="Next track (hold to fast-forward)"
                 className="flex h-12 w-12 items-center justify-center rounded-full text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95"
               >
                 <SkipForward className="h-7 w-7 fill-current" />

@@ -84,10 +84,14 @@ export async function GET(request: NextRequest) {
         );
       }
 
+      const saavnWithFallback = saavnTracks.map((sv) => {
+        const matchYt = ytTracks.find((yt) => isExactTrackMatch(sv, yt));
+        return matchYt ? { ...sv, fallbackTrack: matchYt } : sv;
+      });
       const dedupedYt = ytTracks.filter(
         (yt) => !saavnTracks.some((sv) => isExactTrackMatch(sv, yt))
       );
-      const tracks = interleaveTracks(saavnTracks, dedupedYt);
+      const tracks = interleaveTracks(saavnWithFallback, dedupedYt);
       return NextResponse.json({ query, source, tracks });
     }
 

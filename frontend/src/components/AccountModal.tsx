@@ -34,6 +34,10 @@ interface AccountModalProps {
   onChangeThemeMode: (mode: ThemeMode) => void;
   saavnQuality: SaavnQuality;
   onChangeSaavnQuality: (q: SaavnQuality) => void;
+  crossfadeSeconds: number;
+  onChangeCrossfadeSeconds: (sec: number) => void;
+  gaplessEnabled: boolean;
+  onChangeGaplessEnabled: (enabled: boolean) => void;
   offlineCount: number;
   offlineBytes: number;
   bulkProgress: BulkDownloadProgress | null;
@@ -51,6 +55,10 @@ export function AccountModal({
   onChangeThemeMode,
   saavnQuality,
   onChangeSaavnQuality,
+  crossfadeSeconds,
+  onChangeCrossfadeSeconds,
+  gaplessEnabled,
+  onChangeGaplessEnabled,
   offlineCount,
   offlineBytes,
   bulkProgress,
@@ -738,6 +746,61 @@ export function AccountModal({
                     {q === "160kbps" ? "160k" : "320k"}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Gapless & Crossfade */}
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Gapless Playback
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Preload next track for zero silence between songs
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={gaplessEnabled}
+                  onClick={() => onChangeGaplessEnabled(!gaplessEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                    gaplessEnabled
+                      ? "bg-cyan-500"
+                      : "bg-zinc-300 dark:bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                      gaplessEnabled ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Crossfade
+                  </span>
+                  <span className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 tabular-nums">
+                    {crossfadeSeconds === 0 ? "Off" : `${crossfadeSeconds}s`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Crossfade duration in seconds"
+                  min={0}
+                  max={12}
+                  step={1}
+                  value={crossfadeSeconds}
+                  onChange={(e) => onChangeCrossfadeSeconds(Number(e.target.value))}
+                  className="pulse-slider w-full"
+                />
+                <p className="text-[10px] text-zinc-400">
+                  Smoothly blends between tracks (disabled when Repeat One is active)
+                </p>
               </div>
             </div>
 

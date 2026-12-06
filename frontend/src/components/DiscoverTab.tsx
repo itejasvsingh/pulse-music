@@ -7,7 +7,8 @@ import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
-import type { Track } from "@/lib/types";
+import type { SearchProviderFilter } from "@/lib/search-filter";
+import type { ListeningStatsSummary, Track } from "@/lib/types";
 
 const ArtistView = dynamic(
   () => import("@/components/ArtistView").then((m) => m.ArtistView),
@@ -26,8 +27,12 @@ export type DiscoverViewTarget = {
 interface DiscoverTabProps {
   query: string;
   onQueryChange: (value: string) => void;
+  sourceFilter: SearchProviderFilter;
+  onSourceFilterChange: (source: SearchProviderFilter) => void;
   onClearSearch: () => void;
-  onRunSearch: (q: string) => void;
+  onRunSearch: (q: string, overrideSource?: SearchProviderFilter) => void;
+  listeningStats?: ListeningStatsSummary;
+  onOpenCollection?: (view: DiscoverViewTarget) => void;
   suggestions: string[];
   showSuggestions: boolean;
   onShowSuggestionsChange: (show: boolean) => void;
@@ -63,8 +68,11 @@ interface DiscoverTabProps {
 export function DiscoverTab({
   query,
   onQueryChange,
+  sourceFilter,
+  onSourceFilterChange,
   onClearSearch,
   onRunSearch,
+  listeningStats,
   suggestions,
   showSuggestions,
   onShowSuggestionsChange,
@@ -162,6 +170,37 @@ export function DiscoverTab({
           )}
       </form>
 
+      <div className="flex items-center gap-2">
+        {(
+          [
+            { key: "all", label: "All" },
+            { key: "saavn", label: "Saavn" },
+            { key: "youtube", label: "YouTube" },
+          ] as const
+        ).map((chip) => {
+          const active = sourceFilter === chip.key;
+          return (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={() => {
+                onSourceFilterChange(chip.key);
+                if (query.trim()) {
+                  onRunSearch(query, chip.key);
+                }
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                active
+                  ? "pulse-accent-btn"
+                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+              }`}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
+      </div>
+
       {searching && <TrackListSkeleton count={7} />}
 
       {!searching && searchError && (
@@ -221,6 +260,7 @@ export function DiscoverTab({
         ) : (
           <HomeFeed
             recentlyPlayed={recentlyPlayed}
+            listeningStats={listeningStats}
             onPlayRecent={onPlayRecent}
             onClearRecent={onClearRecent}
             onSelectArtist={(id) => onPushDiscoverView({ type: "artist", id })}

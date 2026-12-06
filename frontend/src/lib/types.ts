@@ -12,6 +12,81 @@ export interface Track {
   streamUrl?: string;
   streamUrl160?: string;
   streamUrl320?: string;
+  fallbackTrack?: Track;
+  bpm?: number;
+  musicalKey?: string;
+}
+
+export interface JamRoomState {
+  roomCode: string;
+  name: string;
+  hostUid: string;
+  hostName: string;
+  isPlaying: boolean;
+  positionSec: number;
+  currentTrack: Track | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface JamQueueItem extends Track {
+  itemId: string;
+  addedByUid: string;
+  addedByName: string;
+  addedAt: number;
+  order: number;
+}
+
+export interface PlaylistFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export type LibraryPinType = "playlist" | "album" | "artist";
+
+export interface LibraryPin {
+  id: string;
+  type: LibraryPinType;
+  title: string;
+  subtitle?: string;
+  image?: string;
+  source?: TrackSource;
+  pinnedAt: number;
+}
+
+export interface PlayHistoryEvent {
+  id?: number;
+  trackId: string;
+  source: TrackSource;
+  title: string;
+  artist: string;
+  album: string;
+  image: string;
+  duration: number;
+  playedAt: number;
+  monthKey: string;
+}
+
+export interface TopTrackStat {
+  track: Track;
+  playCount: number;
+  lastPlayedAt: number;
+}
+
+export interface TopArtistStat {
+  artist: string;
+  playCount: number;
+  image: string;
+}
+
+export interface ListeningStatsSummary {
+  monthKey: string;
+  monthlyTopTracks: TopTrackStat[];
+  allTimeTopTracks: TopTrackStat[];
+  monthlyTopArtists: TopArtistStat[];
+  allTimeTopArtists: TopArtistStat[];
+  onRepeatTracks: Track[];
 }
 
 export type RepeatMode = "off" | "all" | "one";

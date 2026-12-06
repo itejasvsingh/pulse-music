@@ -7,6 +7,8 @@ export interface LyricsPayload {
   syncedLyrics: string | null;
   plainLyrics: string | null;
   instrumental?: boolean;
+  translatedLyrics?: string | null;
+  translationLang?: string;
 }
 
 const NOISE_PATTERNS = [

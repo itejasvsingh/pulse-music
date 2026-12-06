@@ -6,6 +6,7 @@ import {
   revokeOfflineArtworkUrl,
   setCachedOfflineArtworkObjectUrl,
 } from "./artwork-cache";
+import { runWithQuotaGuard } from "./offline-quota";
 import { db } from "./db";
 import type { LyricsPayload } from "./lyrics";
 import {
@@ -23,6 +24,8 @@ export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
       syncedLyrics: cached.syncedLyrics,
       plainLyrics: cached.plainLyrics,
       instrumental: cached.instrumental,
+      translatedLyrics: cached.translatedLyrics ?? null,
+      translationLang: cached.translationLang,
     };
   }
 
@@ -50,6 +53,63 @@ export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
     })
     .catch(() => {});
   return data;
+}
+
+export async function fetchTranslatedLyricsLines(
+  track: Track,
+  lines: string[],
+  targetLang = "en"
+): Promise<string[] | null> {
+  if (lines.length === 0) return null;
+  const cached = await db.lyricsCache.get(track.id).catch(() => undefined);
+  if (cached?.translatedLyrics && cached.translationLang === targetLang) {
+    try {
+      const parsed = JSON.parse(cached.translatedLyrics) as unknown;
+      if (Array.isArray(parsed) && parsed.length === lines.length) {
+        return parsed.map((item) => String(item ?? ""));
+      }
+    } catch {
+      // Ignore malformed cache
+    }
+  }
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return null;
+  }
+
+  const res = await fetch("/api/music/lyrics/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lines, targetLang }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { translatedLines?: string[] };
+  if (!Array.isArray(data.translatedLines) || data.translatedLines.length !== lines.length) {
+    return null;
+  }
+
+  if (cached) {
+    await db.lyricsCache
+      .update(track.id, {
+        translatedLyrics: JSON.stringify(data.translatedLines),
+        translationLang: targetLang,
+        updatedAt: Date.now(),
+      })
+      .catch(() => {});
+  } else {
+    await db.lyricsCache
+      .put({
+        trackId: track.id,
+        syncedLyrics: null,
+        plainLyrics: null,
+        translatedLyrics: JSON.stringify(data.translatedLines),
+        translationLang: targetLang,
+        updatedAt: Date.now(),
+      })
+      .catch(() => {});
+  }
+
+  return data.translatedLines;
 }
 
 const inflightDeezerResolve = new Map<string, Promise<Track | null>>();
@@ -418,46 +478,49 @@ export async function resolvePlayableAudio(
   };
 }
 
-let storagePersistRequested = false;
+export type StoragePersistenceStatus =
+  | "persistent"
+  | "best-effort"
+  | "unsupported";
 
-async function ensurePersistentStorage(): Promise<void> {
-  if (storagePersistRequested) return;
-  storagePersistRequested = true;
+export async function getStoragePersistenceStatus(): Promise<StoragePersistenceStatus> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.storage ||
+    typeof navigator.storage.persisted !== "function"
+  ) {
+    return "unsupported";
+  }
   try {
-    if (
-      typeof navigator !== "undefined" &&
-      navigator.storage &&
-      typeof navigator.storage.persist === "function"
-    ) {
-      await navigator.storage.persist();
-    }
+    const persisted = await navigator.storage.persisted();
+    return persisted ? "persistent" : "best-effort";
   } catch {
-    // Best-effort persistence request
+    return "unsupported";
   }
 }
 
-function isQuotaExceededError(error: unknown): boolean {
-  const seen = new Set<object>();
-  let current = error;
-  while (current && typeof current === "object" && !seen.has(current)) {
-    seen.add(current);
-    const candidate = current as {
-      name?: unknown;
-      code?: unknown;
-      inner?: unknown;
-      cause?: unknown;
-    };
-    if (
-      candidate.name === "QuotaExceededError" ||
-      candidate.name === "QuotaExceeded" ||
-      candidate.code === 22 ||
-      candidate.code === 1014
-    ) {
-      return true;
-    }
-    current = candidate.inner ?? candidate.cause;
+let storagePersistPromise: Promise<StoragePersistenceStatus> | null = null;
+
+export async function requestPersistentStorage(): Promise<StoragePersistenceStatus> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.storage ||
+    typeof navigator.storage.persist !== "function"
+  ) {
+    return "unsupported";
   }
-  return false;
+  if (!storagePersistPromise) {
+    storagePersistPromise = navigator.storage
+      .persist()
+      .then((granted): StoragePersistenceStatus =>
+        granted ? "persistent" : "best-effort"
+      )
+      .catch((): StoragePersistenceStatus => "best-effort")
+      .finally(() => {
+        storagePersistPromise = null;
+      });
+  }
+  return storagePersistPromise;
 }
 
 export async function downloadTrackForOffline(
@@ -467,7 +530,7 @@ export async function downloadTrackForOffline(
   quality: SaavnQuality = "160kbps",
   onStatus?: (status: string) => void
 ): Promise<{ usedSaavnFallback: boolean }> {
-  await ensurePersistentStorage();
+  await requestPersistentStorage();
   onProgress?.(2);
 
   const existingOffline = await getOfflineDownload(track.id);
@@ -809,7 +872,7 @@ export async function downloadTrackForOffline(
 
   const sizeBytes = audioBlob.size + (artworkBlob?.size ?? 0);
   const downloadedAt = Date.now();
-  try {
+  await runWithQuotaGuard(async () => {
     await db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
       await db.offlineDownloads.put({
         id: track.id,
@@ -837,15 +900,7 @@ export async function downloadTrackForOffline(
         downloadedAt,
       });
     });
-  } catch (error) {
-    if (isQuotaExceededError(error)) {
-      throw new Error(
-        "Device storage is full. Remove some offline downloads and try again.",
-        { cause: error }
-      );
-    }
-    throw error;
-  }
+  });
 
   onProgress?.(100);
   if (typeof navigator === "undefined" || navigator.onLine !== false) {
@@ -854,4 +909,9 @@ export async function downloadTrackForOffline(
   return { usedSaavnFallback: false };
 }
 
+export {
+  isQuotaExceededError,
+  QuotaExceededStorageError,
+  STORAGE_FULL_MESSAGE,
+} from "./offline-quota";
 export { shouldDeleteOfflineTrack } from "./offline-refcount";
