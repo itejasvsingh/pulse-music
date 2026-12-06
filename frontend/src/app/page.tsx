@@ -2678,6 +2678,28 @@ export default function PulseApp() {
     );
   };
 
+  const handleSelectTab = (tab: TabId) => {
+    if (tab !== activeTab) {
+      setActiveTab(tab);
+      return;
+    }
+    if (tab === "playlists" && selectedPlaylistId !== null) {
+      setSelectedPlaylistId(null);
+      return;
+    }
+    if (tab === "discover") {
+      if (discoverViewStack.length > 0) {
+        setDiscoverViewStack([]);
+        return;
+      }
+      if (query.trim().length > 0 || searchResults.length > 0) {
+        clearSearch();
+        return;
+      }
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
@@ -3017,7 +3039,7 @@ export default function PulseApp() {
       )}
 
       {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
 
       {/* Full-Screen Now Playing Sheet */}
       <NowPlayingSheet
