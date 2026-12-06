@@ -1408,6 +1408,61 @@ export async function deleteCloudPlaylist(
   }
 }
 
+const SEEDED_DEDUPE_NAMES = new Set([
+  "the one",
+  "gym",
+  "gym mix",
+  "gym playlist",
+  "spotify liked songs",
+]);
+
+const CANONICAL_SEED_IDS = new Set([
+  "spotify_7m28QleWQtDVWWJ0t9QzRJ",
+  "spotify_3iAkQBNdvmvmXJ5ppEoRYY",
+  "spotify_liked_12052026",
+]);
+
+/**
+ * Remove duplicate cloud playlists that share a seeded playlist name (e.g. 2x "The one"),
+ * keeping the copy with the most Saavn-migrated tracks (then total tracks / canonical ID).
+ */
+export async function deduplicateSeededCloudPlaylists(
+  uid: string
+): Promise<Array<{ removedId: string; keptId: string; name: string }>> {
+  const existing = await getCloudPlaylistSnapshot(uid);
+  const byName = new Map<string, typeof existing>();
+  for (const pl of existing) {
+    const norm = pl.name.trim().toLowerCase();
+    if (!SEEDED_DEDUPE_NAMES.has(norm)) continue;
+    const list = byName.get(norm) ?? [];
+    list.push(pl);
+    byName.set(norm, list);
+  }
+
+  const removed: Array<{ removedId: string; keptId: string; name: string }> = [];
+  for (const [, group] of byName) {
+    if (group.length <= 1) continue;
+    const sorted = [...group].sort((a, b) => {
+      const aSaavn = a.tracks.filter((t) => t.source === "saavn").length;
+      const bSaavn = b.tracks.filter((t) => t.source === "saavn").length;
+      if (bSaavn !== aSaavn) return bSaavn - aSaavn;
+      if (b.tracks.length !== a.tracks.length) {
+        return b.tracks.length - a.tracks.length;
+      }
+      const aCanon = CANONICAL_SEED_IDS.has(a.id) ? 1 : 0;
+      const bCanon = CANONICAL_SEED_IDS.has(b.id) ? 1 : 0;
+      if (bCanon !== aCanon) return bCanon - aCanon;
+      return a.createdAt - b.createdAt;
+    });
+    const winner = sorted[0];
+    for (const loser of sorted.slice(1)) {
+      await deleteCloudPlaylist(uid, loser.id);
+      removed.push({ removedId: loser.id, keptId: winner.id, name: winner.name });
+    }
+  }
+  return removed;
+}
+
 export async function addCloudPlaylistTrack(
   uid: string,
   playlistId: string,

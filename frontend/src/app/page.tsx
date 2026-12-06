@@ -42,11 +42,13 @@ const PlaylistPickerModal = dynamic(
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import {
+  findExistingCloudPlaylistId,
   isPrimarySeedAccount,
   STARTER_PLAYLIST_NAME,
 } from "@/lib/account-seed";
 import {
   db,
+  deleteAccountOwnedCloudPlaylistFromDexie,
   getAccountOwnedPlaylistsFromDexie,
   putAccountOwnedCloudPlaylistInDexie,
   recordRecentlyPlayed,
@@ -56,6 +58,7 @@ import {
   addCloudPlaylistTrack,
   cleanupProbePlaylist,
   createCloudPlaylist,
+  deduplicateSeededCloudPlaylists,
   deleteCloudPlaylist,
   formatUserIdentifier,
   getCloudPlaylistSnapshot,
@@ -1390,7 +1393,70 @@ export default function PulseApp() {
     };
   }, []);
 
+  const deduplicateAccountPlaylists = useCallback(
+    async (activeUid: string) => {
+      try {
+        const removedCloud = await deduplicateSeededCloudPlaylists(activeUid);
+        for (const item of removedCloud) {
+          await deleteAccountOwnedCloudPlaylistFromDexie(
+            activeUid,
+            item.removedId
+          ).catch(() => {});
+          if (selectedPlaylistIdRef.current === item.removedId) {
+            setSelectedPlaylistId(item.keptId);
+          }
+        }
+        const [cloudNow, dexieNow] = await Promise.all([
+          getCloudPlaylistSnapshot(activeUid).catch(() => []),
+          getAccountOwnedPlaylistsFromDexie(activeUid).catch(() => []),
+        ]);
+        const cloudIds = new Set(cloudNow.map((p) => p.id));
+        const seededNames = new Set([
+          "the one",
+          "gym",
+          "gym mix",
+          "gym playlist",
+          "spotify liked songs",
+        ]);
+        const dexieByName = new Map<string, typeof dexieNow>();
+        for (const pl of dexieNow) {
+          const norm = pl.name.trim().toLowerCase();
+          if (!seededNames.has(norm)) continue;
+          const list = dexieByName.get(norm) ?? [];
+          list.push(pl);
+          dexieByName.set(norm, list);
+        }
+        for (const [, group] of dexieByName) {
+          if (group.length <= 1) continue;
+          const sorted = [...group].sort((a, b) => {
+            const aInCloud = cloudIds.has(a.id) ? 1 : 0;
+            const bInCloud = cloudIds.has(b.id) ? 1 : 0;
+            if (bInCloud !== aInCloud) return bInCloud - aInCloud;
+            const aSaavn = a.tracks.filter((t) => t.source === "saavn").length;
+            const bSaavn = b.tracks.filter((t) => t.source === "saavn").length;
+            if (bSaavn !== aSaavn) return bSaavn - aSaavn;
+            return b.tracks.length - a.tracks.length;
+          });
+          const winner = sorted[0];
+          for (const loser of sorted.slice(1)) {
+            await deleteAccountOwnedCloudPlaylistFromDexie(
+              activeUid,
+              loser.id
+            ).catch(() => {});
+            if (selectedPlaylistIdRef.current === loser.id) {
+              setSelectedPlaylistId(winner.id);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[Pulse] Playlist deduplication skipped:", err);
+      }
+    },
+    []
+  );
+
   const ensurePrimarySeedPlaylists = useCallback(async (activeUid: string): Promise<boolean> => {
+    await deduplicateAccountPlaylists(activeUid);
     const defaultIds = ["7m28QleWQtDVWWJ0t9QzRJ", "3iAkQBNdvmvmXJ5ppEoRYY"];
     const [dexiePlaylists, existingCloud] = await Promise.all([
       getAccountOwnedPlaylistsFromDexie(activeUid).catch(() => []),
@@ -1511,6 +1577,9 @@ export default function PulseApp() {
         pl.playlistKey === SPOTIFY_LIKED_SEED_SYNC_KEY
           ? "spotify_liked_12052026"
           : pl.playlistKey;
+      const dexieTargetId =
+        findExistingCloudPlaylistId(existingCloud, cloudKey, pl.title) ??
+        cloudKey;
       const eligibleTracks = pl.tracks.filter(
         (t) => !excludedTrackIds.has(t.id)
       );
@@ -1519,7 +1588,7 @@ export default function PulseApp() {
       // Persist to Dexie first so Firestore transport errors never block local expansion
       await putAccountOwnedCloudPlaylistInDexie(
         activeUid,
-        { id: cloudKey, name: pl.title, createdAt: Date.now() },
+        { id: dexieTargetId, name: pl.title, createdAt: Date.now() },
         eligibleTracks.map((track, order) => ({
           ...track,
           addedAt: Date.now() + order,
@@ -1557,7 +1626,7 @@ export default function PulseApp() {
     }
     setCloudSyncStatus(allSynced ? "synced" : "failed");
     return allSynced;
-  }, []);
+  }, [deduplicateAccountPlaylists]);
 
   // Seed featured Spotify playlists for the 8130595547 account, or a starter playlist for other users.
   useEffect(() => {
@@ -2365,7 +2434,7 @@ export default function PulseApp() {
         const unattemptedTracks = dedupedInputTracks.filter(
           (t) =>
             t.source !== "saavn" &&
-            (isTheOne || forceRecheck || !attemptedIds.has(t.id))
+            (forceRecheck || !attemptedIds.has(t.id))
         );
         const hadDuplicates =
           dedupedInputTracks.length !== targetPl.tracks.length;
@@ -2537,15 +2606,31 @@ export default function PulseApp() {
           ...dexieOwned,
           ...cloud,
         ]);
-        const hasUnattemptedNonSaavn = targetCombined.some((pl) => {
-          const isTheOne = pl.name.trim().toLowerCase() === "the one";
-          if (isTheOne && !checkedTheOneInSessionRef.current) {
-            return pl.tracks.some((t) => t.source !== "saavn");
+        const seededNames = new Set([
+          "the one",
+          "gym",
+          "gym mix",
+          "gym playlist",
+          "spotify liked songs",
+        ]);
+        const hasDuplicateSeeded = (() => {
+          for (const list of [cloud, dexieOwned]) {
+            const names = new Set<string>();
+            for (const pl of list) {
+              const norm = pl.name.trim().toLowerCase();
+              if (!seededNames.has(norm)) continue;
+              if (names.has(norm)) return true;
+              names.add(norm);
+            }
           }
-          return pl.tracks.some(
-            (t) => t.source !== "saavn" && !attemptedIds.has(t.id)
-          );
-        });
+          return false;
+        })();
+        if (hasDuplicateSeeded) {
+          await deduplicateAccountPlaylists(activeUid);
+        }
+        const hasUnattemptedNonSaavn = targetCombined.some((pl) =>
+          pl.tracks.some((t) => t.source !== "saavn" && !attemptedIds.has(t.id))
+        );
         const cloudLiked = cloud.find(
           (pl) =>
             pl.id === "spotify_liked_12052026" ||
@@ -2581,6 +2666,7 @@ export default function PulseApp() {
     };
   }, [
     canMigrateSaavnPlaylists,
+    deduplicateAccountPlaylists,
     ensurePrimarySeedPlaylists,
     handleMigrateSaavnPlaylists,
     user,

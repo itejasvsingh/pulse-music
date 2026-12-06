@@ -426,6 +426,34 @@ export async function getAccountOwnedPlaylistsFromDexie(
   return results;
 }
 
+export async function deleteAccountOwnedCloudPlaylistFromDexie(
+  accountUid: string,
+  cloudPlaylistId: string
+): Promise<void> {
+  const mappingKey = `cloud_playlist:${accountUid}:${cloudPlaylistId}`;
+  await db.transaction(
+    "rw",
+    db.playlists,
+    db.playlistTracks,
+    db.syncMeta,
+    async () => {
+      const matches = await db.playlists
+        .filter(
+          (record) =>
+            record.accountUid === accountUid &&
+            record.cloudPlaylistId === cloudPlaylistId
+        )
+        .toArray();
+      for (const pl of matches) {
+        if (pl.id === undefined) continue;
+        await db.playlistTracks.where("playlistId").equals(pl.id).delete();
+        await db.playlists.delete(pl.id);
+      }
+      await db.syncMeta.delete(mappingKey);
+    }
+  );
+}
+
 export function toTrack(
   rec: Pick<
     LikedTrackRecord | PlaylistTrackRecord | OfflineDownloadRecord | OfflineMetaRecord,
