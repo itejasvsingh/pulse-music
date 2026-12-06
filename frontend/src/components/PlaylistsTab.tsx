@@ -8,11 +8,13 @@ import {
   Link2,
   ListMusic,
   Loader2,
+  MoreVertical,
   Pencil,
   Play,
   Plus,
   Trash2,
 } from "lucide-react";
+import { useState } from "react";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
 import type { PlaylistTrackRecord } from "@/lib/db";
@@ -58,6 +60,7 @@ interface PlaylistsTabProps {
   onAddToPlaylist: (track: Track) => void;
   cloudSyncStatus?: "idle" | "syncing" | "synced" | "failed";
   onRetryCloudSync?: () => void;
+  playlistMetaById?: Record<string, { count: number; coverImage?: string }>;
 }
 
 export function PlaylistsTab({
@@ -95,7 +98,12 @@ export function PlaylistsTab({
   onAddToPlaylist,
   cloudSyncStatus = "idle",
   onRetryCloudSync,
+  playlistMetaById = {},
 }: PlaylistsTabProps) {
+  const [menuPlaylistId, setMenuPlaylistId] = useState<string | number | null>(
+    null
+  );
+
   return (
     <div className="space-y-4">
       {selectedPlaylist ? (
@@ -258,31 +266,35 @@ export function PlaylistsTab({
               await onCreatePlaylist(newPlaylistName);
               onNewPlaylistNameChange("");
             }}
-            className="flex gap-2"
+            className="flex flex-col sm:flex-row gap-2"
           >
             <input
+              id="new-playlist-name"
+              name="playlistName"
               type="text"
               value={newPlaylistName}
               onChange={(e) => onNewPlaylistNameChange(e.target.value)}
               placeholder="Create a new playlist..."
-              className="flex-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 dark:focus:border-zinc-500 focus:bg-white dark:focus:bg-zinc-800"
+              className="min-w-0 flex-1 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400 dark:focus:border-zinc-500 focus:bg-white dark:focus:bg-zinc-800"
             />
-            <button
-              type="submit"
-              disabled={!newPlaylistName.trim()}
-              className="pulse-accent-btn inline-flex items-center gap-1.5 rounded-2xl px-4 py-2.5 text-sm font-medium transition disabled:opacity-40"
-            >
-              <Plus className="h-4 w-4" />
-              New
-            </button>
-            <button
-              type="button"
-              onClick={onOpenImportPlaylist}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2.5 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700"
-            >
-              <Link2 className="h-4 w-4" />
-              Import
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="submit"
+                disabled={!newPlaylistName.trim()}
+                className="pulse-accent-btn inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl px-4 py-2.5 text-sm font-medium transition active:scale-95 disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" />
+                New
+              </button>
+              <button
+                type="button"
+                onClick={onOpenImportPlaylist}
+                className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3.5 py-2.5 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-700 active:scale-95"
+              >
+                <Link2 className="h-4 w-4" />
+                Import
+              </button>
+            </div>
           </form>
 
           {activePlaylists.length === 0 ? (
@@ -298,43 +310,84 @@ export function PlaylistsTab({
           ) : (
             <div className="space-y-2">
               {activePlaylists.map((pl) => {
+                const cloudMeta =
+                  pl.id !== undefined ? playlistMetaById[String(pl.id)] : undefined;
+                const localTracks = !isSignedIn
+                  ? allPlaylistTracks.filter((t) => t.playlistId === pl.id)
+                  : [];
                 const count = isSignedIn
-                  ? null
-                  : allPlaylistTracks.filter((t) => t.playlistId === pl.id)
-                      .length;
+                  ? cloudMeta?.count ?? null
+                  : localTracks.length;
+                const coverImage = isSignedIn
+                  ? cloudMeta?.coverImage
+                  : localTracks.find((t) => Boolean(t.image))?.image;
+                const menuOpen = menuPlaylistId === pl.id;
                 return (
                   <div
                     key={pl.id}
-                    className="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-white p-3 transition hover:bg-zinc-50"
+                    className="relative flex items-center justify-between rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3 transition hover:bg-zinc-50 dark:hover:bg-zinc-800/70"
                   >
                     <button
                       type="button"
-                      onClick={() => pl.id && onSelectPlaylistId(pl.id)}
+                      onClick={() => {
+                        setMenuPlaylistId(null);
+                        if (pl.id) onSelectPlaylistId(pl.id);
+                      }}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700">
-                        <ListMusic className="h-5 w-5" />
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200/60 dark:border-zinc-700/60">
+                        {coverImage ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={coverImage}
+                            alt={pl.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <ListMusic className="h-5 w-5" />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-zinc-900">
+                        <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                           {pl.name}
                         </p>
-                        <p className="text-xs text-zinc-500">
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
                           {count === null
                             ? "Cloud playlist"
                             : `${count} ${count === 1 ? "track" : "tracks"}`}
                         </p>
                       </div>
-                      <ChevronRight className="h-4 w-4 text-zinc-400" />
+                      <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => pl.id && onDeletePlaylist(pl.id)}
-                      aria-label="Delete playlist"
-                      className="ml-2 flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                      onClick={() =>
+                        setMenuPlaylistId((prev) =>
+                          prev === pl.id ? null : (pl.id ?? null)
+                        )
+                      }
+                      aria-label="Playlist options"
+                      className="ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 active:scale-95"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <MoreVertical className="h-4 w-4" />
                     </button>
+                    {menuOpen && pl.id && (
+                      <div className="absolute right-3 top-14 z-20 min-w-[160px] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1 shadow-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const id = pl.id;
+                            setMenuPlaylistId(null);
+                            if (id) onDeletePlaylist(id);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete playlist
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

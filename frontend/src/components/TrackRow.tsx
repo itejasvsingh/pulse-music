@@ -153,24 +153,29 @@ export const TrackRow = memo(function TrackRow({
               </span>
             )}
           </div>
-          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {isDownloading && downloadStatus
-              ? downloadStatus
-              : `${track.artist}${track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}`}
-            <span className="sm:hidden text-zinc-400 dark:text-zinc-500">
-              {` · ${track.source === "saavn" ? "Saavn" : "YT"}`}
+          <div className="flex min-w-0 items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="min-w-0 truncate">
+              {isDownloading && downloadStatus ? downloadStatus : track.artist}
             </span>
-          </p>
+            {!(isDownloading && downloadStatus) && (
+              <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
+                {track.duration > 0 ? `· ${formatDuration(track.duration)} ` : ""}
+                <span className="sm:hidden">
+                  · {track.source === "saavn" ? "Saavn" : "YT"}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </button>
 
       {/* Action buttons */}
-      <div className="flex shrink-0 items-center gap-0 sm:gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
           onClick={() => onToggleLike(track)}
           aria-label={isLiked ? "Unlike track" : "Like track"}
-          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
+          className={`flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
           <motion.span
             animate={isLiked ? { scale: [1, 1.28, 1] } : { scale: 1 }}

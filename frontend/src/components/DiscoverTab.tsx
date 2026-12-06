@@ -104,6 +104,8 @@ export function DiscoverTab({
       >
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
         <input
+          id="discover-search"
+          name="search"
           type="search"
           value={query}
           onFocus={() => onShowSuggestionsChange(true)}

@@ -202,7 +202,7 @@ export function HomeFeed({
             <button
               type="button"
               onClick={onClearRecent}
-              className="text-xs font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
             >
               Clear
             </button>

@@ -276,6 +276,40 @@ export default function PulseApp() {
     () => (user ? cloudPlaylists : playlists),
     [user, cloudPlaylists, playlists]
   );
+  const dexieCloudPlaylistMeta = useLiveQuery(
+    async () => {
+      if (!user?.uid) {
+        return {} as Record<string, { count: number; coverImage?: string }>;
+      }
+      const owned = await getAccountOwnedPlaylistsFromDexie(user.uid);
+      const map: Record<string, { count: number; coverImage?: string }> = {};
+      for (const pl of owned) {
+        map[pl.id] = {
+          count: pl.tracks.length,
+          coverImage: pl.tracks.find((t) => Boolean(t.image))?.image,
+        };
+      }
+      return map;
+    },
+    [user?.uid],
+    {} as Record<string, { count: number; coverImage?: string }>
+  );
+  const playlistMetaById = useMemo(() => {
+    if (!user?.uid) return {};
+    if (
+      typeof selectedPlaylistId === "string" &&
+      cloudPlaylistTracks.length > 0
+    ) {
+      return {
+        ...dexieCloudPlaylistMeta,
+        [selectedPlaylistId]: {
+          count: cloudPlaylistTracks.length,
+          coverImage: cloudPlaylistTracks.find((t) => Boolean(t.image))?.image,
+        },
+      };
+    }
+    return dexieCloudPlaylistMeta;
+  }, [cloudPlaylistTracks, dexieCloudPlaylistMeta, selectedPlaylistId, user?.uid]);
   const canMigrateSaavnPlaylists = Boolean(
     user &&
       saavnAccountCheck?.uid === user.uid &&
@@ -2702,7 +2736,7 @@ export default function PulseApp() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-dvh bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
+    <div className="min-h-dvh overflow-x-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
       {/* Hidden native audio elements (primary + preloader) */}
       <audio ref={audioRef} playsInline preload="none" />
 
@@ -2906,6 +2940,7 @@ export default function PulseApp() {
             activePlaylists={activePlaylists}
             allPlaylistTracks={allPlaylistTracks}
             isSignedIn={Boolean(user)}
+            playlistMetaById={playlistMetaById}
             cloudSyncStatus={cloudSyncStatus}
             onRetryCloudSync={() => void handleRetryCloudSync()}
             newPlaylistName={newPlaylistName}
