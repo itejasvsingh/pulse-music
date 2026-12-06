@@ -612,10 +612,35 @@ export default function PulseApp() {
 
   useEffect(() => {
     if (!user || typeof selectedPlaylistId !== "string") return;
+    const activePlId = selectedPlaylistId;
     return subscribeCloudPlaylistTracks(
       user.uid,
-      selectedPlaylistId,
-      setCloudPlaylistTracks
+      activePlId,
+      (incoming) => {
+        setCloudPlaylistTracks((prev) => {
+          if (
+            prev.length === 0 ||
+            prev[0]?.playlistId !== activePlId ||
+            prev.length !== incoming.length
+          ) {
+            return incoming;
+          }
+          return incoming.map((inc, idx) => {
+            if (inc.source === "saavn") return inc;
+            const prevAtIdx = prev[idx];
+            if (
+              prevAtIdx &&
+              prevAtIdx.source === "saavn" &&
+              (prevAtIdx.id === inc.id ||
+                prevAtIdx.title.trim().toLowerCase() ===
+                  inc.title.trim().toLowerCase())
+            ) {
+              return prevAtIdx;
+            }
+            return inc;
+          });
+        });
+      }
     );
   }, [user, selectedPlaylistId]);
 
@@ -2355,27 +2380,6 @@ export default function PulseApp() {
           addedAt: track.addedAt ?? Date.now() + order,
           order,
         }));
-        // Persist immediately to Dexie and refresh open playlist state so UI flips from YT to Saavn live
-        await putAccountOwnedCloudPlaylistInDexie(
-          migrationUser.uid,
-          {
-            id: playlist.id,
-            name: playlist.name,
-            createdAt: playlist.createdAt,
-          },
-          tracks
-        ).catch((err) => {
-          console.error(
-            `[Pulse] Failed to save Saavn-upgraded playlist "${playlist.name}" to Dexie:`,
-            err
-          );
-        });
-        if (selectedPlaylistIdRef.current === playlist.id) {
-          setCloudPlaylistTracks(
-            tracks.map((t) => ({ ...t, playlistId: playlist.id }))
-          );
-        }
-
         try {
           await replaceCloudPlaylistContents(migrationUser.uid, {
             id: playlist.id,
@@ -2401,6 +2405,27 @@ export default function PulseApp() {
           console.error(
             `[Pulse Firebase] Failed to sync Saavn-upgraded playlist "${playlist.name}" to Firestore:`,
             err
+          );
+        }
+
+        // Persist to Dexie and refresh open playlist state
+        await putAccountOwnedCloudPlaylistInDexie(
+          migrationUser.uid,
+          {
+            id: playlist.id,
+            name: playlist.name,
+            createdAt: playlist.createdAt,
+          },
+          tracks
+        ).catch((err) => {
+          console.error(
+            `[Pulse] Failed to save Saavn-upgraded playlist "${playlist.name}" to Dexie:`,
+            err
+          );
+        });
+        if (selectedPlaylistIdRef.current === playlist.id) {
+          setCloudPlaylistTracks(
+            tracks.map((t) => ({ ...t, playlistId: playlist.id }))
           );
         }
       }

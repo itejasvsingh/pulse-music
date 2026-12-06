@@ -580,6 +580,13 @@ export async function migratePlaylistsToSaavn<
       }
 
       if (!match || claimedIds.has(match.id)) {
+        if (isTheOne) {
+          console.log(
+            `[Pulse Saavn] Track result: "${original.title}" (${original.artist}) stayed youtube (${
+              !match ? "no confident match" : "duplicate Saavn ID"
+            })`
+          );
+        }
         unmatchedCount += 1;
         return original;
       }
