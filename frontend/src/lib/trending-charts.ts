@@ -1,5 +1,9 @@
 import { isStrictTrackMatch, normalizeTrackText } from "./matcher.ts";
-import { decodeHtml, searchSaavn } from "./music-providers.ts";
+import {
+  decodeHtml,
+  findStrictYouTubeTrack,
+  searchSaavn,
+} from "./music-providers.ts";
 import { fetchPublicSpotifyPlaylist } from "./spotify-public.ts";
 import type { Track } from "./types.ts";
 
@@ -253,15 +257,23 @@ export async function resolveEntriesInBatches(
   entries: ChartEntry[],
   searchFn: (query: string, limit?: number) => Promise<Track[]> = (q, l) =>
     searchSaavn(q, l),
-  batchSize = RESOLUTION_BATCH_SIZE
+  batchSize = RESOLUTION_BATCH_SIZE,
+  ytFallbackFn: (entry: ChartEntry) => Promise<Track | null> = (entry) =>
+    findStrictYouTubeTrack(
+      entry.title,
+      extractPrimaryArtist(entry.artist),
+      entry.duration ?? 0
+    ).catch(() => null)
 ): Promise<Array<{ entry: ChartEntry; track: Track }>> {
   const resolved: Array<{ entry: ChartEntry; track: Track }> = [];
   for (let i = 0; i < entries.length; i += batchSize) {
     const batch = entries.slice(i, i + batchSize);
     const batchResults = await Promise.all(
       batch.map(async (entry) => {
-        const track = await resolveEntryToSaavnTrack(entry, searchFn);
-        return track ? { entry, track } : null;
+        const saavnTrack = await resolveEntryToSaavnTrack(entry, searchFn);
+        if (saavnTrack) return { entry, track: saavnTrack };
+        const ytTrack = await ytFallbackFn(entry);
+        return ytTrack ? { entry, track: ytTrack } : null;
       })
     );
     for (const item of batchResults) {

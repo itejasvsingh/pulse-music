@@ -37,26 +37,43 @@ test("extractPrimaryArtist picks the primary artist cleanly", () => {
   assert.equal(extractPrimaryArtist("Diljit Dosanjh feat. Sia"), "Diljit Dosanjh");
 });
 
-test("resolveEntriesInBatches resolves in parallel batches of 6 and excludes unresolved", async () => {
+test("resolveEntriesInBatches tries Saavn first, falls back to YouTube, and excludes unresolved", async () => {
   const entries: ChartEntry[] = [
     { title: "Kesariya", artist: "Arijit Singh, Pritam", sourceChart: "spotify", rank: 1 },
     { title: "Missing Song", artist: "Nobody", sourceChart: "apple", rank: 2 },
     { title: "Luxury", artist: "Cheema Y & Gur Sidhu", sourceChart: "apple", rank: 3 },
+    { title: "English Hit", artist: "Global Artist", sourceChart: "spotify", rank: 4 },
   ];
 
-  const resolved = await resolveEntriesInBatches(entries, async (query) => {
-    if (query.includes("kesariya")) {
-      return [makeTrack("s1", "Kesariya", "Arijit Singh")];
+  const resolved = await resolveEntriesInBatches(
+    entries,
+    async (query) => {
+      if (query.includes("kesariya")) {
+        return [makeTrack("s1", "Kesariya", "Arijit Singh")];
+      }
+      if (query.includes("luxury")) {
+        return [makeTrack("s2", "Luxury", "Cheema Y")];
+      }
+      return [];
+    },
+    6,
+    async (entry) => {
+      if (entry.title === "English Hit") {
+        return {
+          ...makeTrack("yt1", "English Hit", "Global Artist"),
+          source: "youtube",
+        };
+      }
+      return null;
     }
-    if (query.includes("luxury")) {
-      return [makeTrack("s2", "Luxury", "Cheema Y")];
-    }
-    return [];
-  });
+  );
 
-  assert.equal(resolved.length, 2);
+  assert.equal(resolved.length, 3);
   assert.equal(resolved[0].track.id, "s1");
+  assert.equal(resolved[0].track.source, "saavn");
   assert.equal(resolved[1].track.id, "s2");
+  assert.equal(resolved[2].track.id, "yt1");
+  assert.equal(resolved[2].track.source, "youtube");
 });
 
 test("rankAndDeduplicateTracks ranks multi-chart overlap at the top and deduplicates", () => {
