@@ -1191,12 +1191,16 @@ export default function PulseApp() {
 
       cancelPreloadAndCrossfade();
       const reqId = ++playReqSeqRef.current;
-      userPausedRef.current = true;
+      userPausedRef.current = false;
+      const currentActiveEl = audioRef.current;
       for (const el of [audioARef.current, audioBRef.current]) {
-        if (el) {
+        if (el && el !== currentActiveEl) {
           el.pause();
           el.volume = 1;
         }
+      }
+      if ("mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "playing";
       }
       if (playTapTimeRef.current === null) {
         playTapTimeRef.current = performance.now();
@@ -1709,8 +1713,15 @@ export default function PulseApp() {
     const completeStandbyHandoff = (outgoingAudio: HTMLAudioElement) => {
       const pre = preloadedNextRef.current;
       if (!pre) return false;
+
+      const preferSameElement =
+        crossfadeSecondsRef.current <= 0 ||
+        (typeof document !== "undefined" &&
+          document.visibilityState === "hidden");
+
       const incoming = pre.deck === "A" ? audioARef.current : audioBRef.current;
-      if (!incoming) return false;
+      const targetAudio =
+        preferSameElement || !incoming ? outgoingAudio : incoming;
 
       if (crossfadeRafRef.current) {
         cancelAnimationFrame(crossfadeRafRef.current);
@@ -1720,34 +1731,62 @@ export default function PulseApp() {
       preloadedNextRef.current = null;
       preloadingIndexRef.current = null;
 
-      outgoingAudio.pause();
-      outgoingAudio.volume = 1;
-      outgoingAudio.removeAttribute("src");
-      outgoingAudio.load();
-      if (cleanupRef.current) {
-        cleanupRef.current();
-      }
-
-      activeDeckRef.current = pre.deck;
-      audioRef.current = incoming;
-      cleanupRef.current = pre.cleanup;
-      activeFallbackUrlRef.current = pre.fallbackUrl ?? null;
-      ytRetryStageRef.current[pre.track.id] = 0;
-      loggedPlayTrackIdRef.current = null;
-      incoming.volume = 1;
-      incoming.playbackRate = playbackRateRef.current;
-      if (incoming.paused) {
-        incoming.play().catch((error: unknown) => {
+      if (targetAudio === outgoingAudio) {
+        // Reuse the already-unlocked active <audio> element so iOS background/lockscreen playback never loses its audio session
+        if (incoming && incoming !== outgoingAudio) {
+          incoming.pause();
+          incoming.removeAttribute("src");
+          incoming.load();
+        }
+        const prevCleanup = cleanupRef.current;
+        cleanupRef.current = pre.cleanup;
+        activeFallbackUrlRef.current = pre.fallbackUrl ?? null;
+        ytRetryStageRef.current[pre.track.id] = 0;
+        loggedPlayTrackIdRef.current = null;
+        audioRef.current = outgoingAudio;
+        outgoingAudio.volume = 1;
+        outgoingAudio.src = pre.url;
+        outgoingAudio.playbackRate = playbackRateRef.current;
+        outgoingAudio.play().catch((error: unknown) => {
           reportPlayRejection(error, pre.track.id);
         });
+        if (prevCleanup) prevCleanup();
+      } else {
+        outgoingAudio.pause();
+        outgoingAudio.volume = 1;
+        outgoingAudio.removeAttribute("src");
+        outgoingAudio.load();
+        const prevCleanup = cleanupRef.current;
+        activeDeckRef.current = pre.deck;
+        audioRef.current = targetAudio;
+        cleanupRef.current = pre.cleanup;
+        activeFallbackUrlRef.current = pre.fallbackUrl ?? null;
+        ytRetryStageRef.current[pre.track.id] = 0;
+        loggedPlayTrackIdRef.current = null;
+        targetAudio.volume = 1;
+        targetAudio.playbackRate = playbackRateRef.current;
+        if (targetAudio.paused) {
+          targetAudio.play().catch((error: unknown) => {
+            // Fall back to the already-unlocked outgoingAudio if standby deck play is blocked
+            activeDeckRef.current = pre.deck === "A" ? "B" : "A";
+            audioRef.current = outgoingAudio;
+            outgoingAudio.volume = 1;
+            outgoingAudio.src = pre.url;
+            outgoingAudio.playbackRate = playbackRateRef.current;
+            outgoingAudio.play().catch(() => {
+              reportPlayRejection(error, pre.track.id);
+            });
+          });
+        }
+        if (prevCleanup) prevCleanup();
       }
 
       setQueueIndex(pre.index);
       setIsOfflinePlayback(pre.isOffline);
-      setCurrentTime(incoming.currentTime || 0);
+      setCurrentTime(targetAudio.currentTime || 0);
       setDuration(
-        Number.isFinite(incoming.duration) && incoming.duration > 0
-          ? incoming.duration
+        Number.isFinite(targetAudio.duration) && targetAudio.duration > 0
+          ? targetAudio.duration
           : pre.track.duration || 0
       );
       setIsPlaying(true);
@@ -1792,10 +1831,16 @@ export default function PulseApp() {
             preloadingIndexRef.current = null;
             return;
           }
-          standbyEl.preload = "auto";
-          standbyEl.volume = 1;
-          standbyEl.src = resolved.url;
-          standbyEl.load();
+          const loadStandbyElement =
+            crossfadeSecondsRef.current > 0 &&
+            (typeof document === "undefined" ||
+              document.visibilityState === "visible");
+          if (loadStandbyElement) {
+            standbyEl.preload = "auto";
+            standbyEl.volume = 1;
+            standbyEl.src = resolved.url;
+            standbyEl.load();
+          }
           preloadedNextRef.current = {
             index: nextIdx,
             track: nextTrack,
@@ -1851,16 +1896,46 @@ export default function PulseApp() {
       crossfadeRafRef.current = requestAnimationFrame(step);
     };
 
+    const syncMediaSessionPosition = (audio: HTMLAudioElement) => {
+      if (
+        !("mediaSession" in navigator) ||
+        typeof navigator.mediaSession.setPositionState !== "function"
+      ) {
+        return;
+      }
+      const dur =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : currentTrackRef.current?.duration || 0;
+      if (dur <= 0) return;
+      const pos = Math.min(dur, Math.max(0, audio.currentTime || 0));
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: audio.playbackRate || playbackRateRef.current || 1,
+          position: pos,
+        });
+      } catch {
+        // Ignore transient MediaSession position errors
+      }
+    };
+
     const cleanups = decks.map(({ deck, audio }) => {
       const isActiveDeck = () => activeDeckRef.current === deck;
       const isSilentUnlock = () =>
         audio.src.startsWith("data:audio/wav") ||
         audio.currentSrc.startsWith("data:audio/wav");
+      let lastPosSyncMs = 0;
 
       const onTimeUpdate = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
         const cur = audio.currentTime || 0;
         emitPlaybackTime(cur);
+        const now = performance.now();
+        if (now - lastPosSyncMs >= 4000 && !audio.paused) {
+          lastPosSyncMs = now;
+          syncMediaSessionPosition(audio);
+        }
         const dur = audio.duration;
         if (Number.isFinite(dur) && dur > 5 && !audio.paused) {
           const remaining = dur - cur;
@@ -1873,11 +1948,17 @@ export default function PulseApp() {
         if (Number.isFinite(audio.duration) && audio.duration > 0) {
           setDuration(audio.duration);
         }
+        syncMediaSessionPosition(audio);
       };
       const onPlay = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
         wasInterruptedRef.current = false;
         setIsPlaying(true);
+        syncMediaSessionPosition(audio);
+      };
+      const onSeeked = () => {
+        if (isSilentUnlock() || !isActiveDeck()) return;
+        syncMediaSessionPosition(audio);
       };
       const onPlaying = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
@@ -1916,9 +1997,7 @@ export default function PulseApp() {
           (gaplessEnabledRef.current || crossfadeSecondsRef.current > 0) &&
           preloadedNextRef.current
         ) {
-          const pre = preloadedNextRef.current;
-          const standby = pre.deck === "A" ? audioARef.current : audioBRef.current;
-          if (standby && standby.readyState >= 2 && completeStandbyHandoff(audio)) {
+          if (completeStandbyHandoff(audio)) {
             return;
           }
         }
@@ -2059,6 +2138,7 @@ export default function PulseApp() {
       audio.addEventListener("playing", onPlaying);
       audio.addEventListener("pause", onPause);
       audio.addEventListener("ended", onEnded);
+      audio.addEventListener("seeked", onSeeked);
       audio.addEventListener("stalled", onStalled);
       audio.addEventListener("error", onError);
 
@@ -2070,6 +2150,7 @@ export default function PulseApp() {
         audio.removeEventListener("playing", onPlaying);
         audio.removeEventListener("pause", onPause);
         audio.removeEventListener("ended", onEnded);
+        audio.removeEventListener("seeked", onSeeked);
         audio.removeEventListener("stalled", onStalled);
         audio.removeEventListener("error", onError);
       };
@@ -2597,7 +2678,12 @@ export default function PulseApp() {
         : "");
     applyMetadata(initialArt);
     void getMediaSessionArtworkUrl(active).then((resolvedArt) => {
-      if (!cancelled && resolvedArt && resolvedArt !== initialArt) {
+      if (
+        !cancelled &&
+        resolvedArt &&
+        resolvedArt !== initialArt &&
+        !resolvedArt.startsWith("blob:")
+      ) {
         applyMetadata(resolvedArt);
       }
     });
@@ -2633,6 +2719,7 @@ export default function PulseApp() {
     safeSetAction("play", () => {
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
+      navigator.mediaSession.playbackState = "playing";
       if (ytEmbedTrack) {
         sendYtCommand("playVideo");
         setIsPlaying(true);
@@ -2647,6 +2734,7 @@ export default function PulseApp() {
     safeSetAction("pause", () => {
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
+      navigator.mediaSession.playbackState = "paused";
       if (ytEmbedTrack) {
         sendYtCommand("pauseVideo");
         setIsPlaying(false);
