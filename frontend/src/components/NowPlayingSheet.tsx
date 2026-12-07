@@ -23,6 +23,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Trash2,
   WifiOff,
   X,
 } from "lucide-react";
@@ -72,7 +73,10 @@ interface NowPlayingSheetProps {
   onCycleRepeat: () => void;
   onToggleLike: (track: Track) => void;
   onDownload: (track: Track) => void;
+  onDeleteDownload?: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  containingPlaylists?: Array<{ id: string | number; name: string }>;
+  onRemoveFromPlaylist?: (playlistId: string | number, track: Track) => void;
   onCyclePlaybackRate: () => void;
   onSetSleepTimer: (
     choice: { mode: "minutes"; minutes: number } | { mode: "end_of_track" } | null
@@ -492,7 +496,10 @@ export function NowPlayingSheet({
   onCycleRepeat,
   onToggleLike,
   onDownload,
+  onDeleteDownload,
   onAddToPlaylist,
+  containingPlaylists,
+  onRemoveFromPlaylist,
   onSetSleepTimer,
   onToggleAutoPlayRadio,
   onSelectQueueIndex,
@@ -558,6 +565,7 @@ export function NowPlayingSheet({
     };
   }, []);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [removeMenuOpen, setRemoveMenuOpen] = useState(false);
   const sheetDragControls = useDragControls();
   const [showTranslation, setShowTranslation] = useState(false);
   const [translatedState, setTranslatedState] = useState<{
@@ -804,7 +812,10 @@ export function NowPlayingSheet({
             )}
             <button
               type="button"
-              onClick={() => setSleepMenuOpen((prev) => !prev)}
+              onClick={() => {
+                setRemoveMenuOpen(false);
+                setSleepMenuOpen((prev) => !prev);
+              }}
               aria-label="Sleep timer"
               className={`flex h-9 items-center gap-1 rounded-full px-2 text-xs font-semibold transition active:scale-95 ${
                 sleepTimer !== null
@@ -815,6 +826,22 @@ export function NowPlayingSheet({
               <Moon className="h-4 w-4" />
               {sleepTimer !== null && <span>{sleepLabel}</span>}
             </button>
+            {((isDownloaded && onDeleteDownload) ||
+              (containingPlaylists &&
+                containingPlaylists.length > 0 &&
+                onRemoveFromPlaylist)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSleepMenuOpen(false);
+                  setRemoveMenuOpen((prev) => !prev);
+                }}
+                aria-label="Delete or remove song"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-rose-500 dark:text-rose-400 transition hover:bg-rose-500/12 active:scale-95"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         ) : (
           <button
@@ -824,6 +851,39 @@ export function NowPlayingSheet({
           >
             {currentTrack.title} · {currentTrack.artist}
           </button>
+        )}
+
+        {removeMenuOpen && (
+          <div className="absolute right-12 bottom-12 z-20 min-w-[210px] rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg space-y-0.5">
+            {isDownloaded && onDeleteDownload && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteDownload(currentTrack);
+                  setRemoveMenuOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>Delete offline download</span>
+              </button>
+            )}
+            {onRemoveFromPlaylist &&
+              containingPlaylists?.map((pl) => (
+                <button
+                  key={String(pl.id)}
+                  type="button"
+                  onClick={() => {
+                    onRemoveFromPlaylist(pl.id, currentTrack);
+                    setRemoveMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                  <span className="truncate">Remove from {pl.name}</span>
+                </button>
+              ))}
+          </div>
         )}
 
         <button

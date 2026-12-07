@@ -1,7 +1,7 @@
 "use client";
 
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 interface VirtualizedTrackListProps<T> {
   items: T[];
@@ -19,12 +19,36 @@ export function VirtualizedTrackList<T>({
   estimateSize = 68,
 }: VirtualizedTrackListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
   const shouldVirtualize = items.length > threshold;
+
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || !shouldVirtualize) return;
+    const measure = () => {
+      const next = el.offsetTop;
+      setScrollMargin((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : null;
+    if (ro && el.parentElement) {
+      ro.observe(el.parentElement);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [shouldVirtualize, items.length]);
 
   const virtualizer = useWindowVirtualizer({
     count: shouldVirtualize ? items.length : 0,
     estimateSize: () => estimateSize,
     overscan: 6,
+    scrollMargin,
   });
 
   if (!shouldVirtualize) {
@@ -68,7 +92,7 @@ export function VirtualizedTrackList<T>({
               top: 0,
               left: 0,
               width: "100%",
-              transform: `translateY(${virtualRow.start}px)`,
+              transform: `translateY(${virtualRow.start - scrollMargin}px)`,
             }}
           >
             {renderItem(item, virtualRow.index)}

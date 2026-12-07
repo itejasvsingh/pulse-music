@@ -3685,6 +3685,137 @@ export default function PulseApp() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const dexieOwnedPlaylists = useLiveQuery(
+    async () => {
+      if (!user?.uid) return [];
+      return getAccountOwnedPlaylistsFromDexie(user.uid);
+    },
+    [user?.uid],
+    []
+  );
+
+  const currentTrackPlaylists = useMemo(() => {
+    if (!currentTrack) return [] as Array<{ id: string | number; name: string }>;
+    if (user) {
+      const fromDexie = dexieOwnedPlaylists
+        .filter((pl) => pl.tracks.some((t) => t.id === currentTrack.id))
+        .map((pl) => ({ id: pl.id as string | number, name: pl.name }));
+      if (
+        selectedPlaylist &&
+        selectedPlaylist.id !== undefined &&
+        selectedPlaylistTracks.some((t) => t.id === currentTrack.id) &&
+        !fromDexie.some((p) => p.id === selectedPlaylist.id)
+      ) {
+        fromDexie.unshift({
+          id: selectedPlaylist.id,
+          name: selectedPlaylist.name,
+        });
+      }
+      return fromDexie;
+    }
+    const matchingIds = new Set(
+      allPlaylistTracks
+        .filter((pt) => pt.id === currentTrack.id)
+        .map((pt) => pt.playlistId)
+    );
+    return playlists
+      .filter((pl) => pl.id !== undefined && matchingIds.has(pl.id))
+      .map((pl) => ({ id: pl.id!, name: pl.name }));
+  }, [
+    currentTrack,
+    user,
+    dexieOwnedPlaylists,
+    selectedPlaylist,
+    selectedPlaylistTracks,
+    playlists,
+    allPlaylistTracks,
+  ]);
+
+  const handleRemoveTrackFromPlaylistById = async (
+    targetPlaylistId: string | number | null,
+    track: Track
+  ) => {
+    if (targetPlaylistId === null) return;
+    const removedKey = user?.uid
+      ? `removed_seed_tracks:${user.uid}`
+      : "removed_seed_tracks:local";
+    void db.syncMeta
+      .get(removedKey)
+      .then((rec) => {
+        let list: string[] = [];
+        try {
+          const parsed = rec?.value ? JSON.parse(rec.value) : [];
+          if (Array.isArray(parsed)) {
+            list = parsed.filter((v): v is string => typeof v === "string");
+          }
+        } catch {
+          list = [];
+        }
+        if (!list.includes(track.id)) {
+          list.push(track.id);
+          return db.syncMeta.put({
+            key: removedKey,
+            value: JSON.stringify(list),
+            updatedAt: Date.now(),
+          });
+        }
+      })
+      .catch(() => {});
+    const wasOffline = offlineIdSet.has(track.id);
+    if (user && typeof targetPlaylistId === "string") {
+      await syncOrEnqueue(
+        "remove_playlist_track",
+        { playlistId: targetPlaylistId, trackId: track.id },
+        () =>
+          removeCloudPlaylistTrack(user.uid, targetPlaylistId, track.id)
+      );
+    } else if (typeof targetPlaylistId === "number") {
+      await db.playlistTracks
+        .where("[playlistId+id]")
+        .equals([targetPlaylistId, track.id])
+        .delete();
+    }
+    if (wasOffline) {
+      const remainingPlaylistTrackIds = new Set<string>();
+      if (user?.uid) {
+        const owned = await getAccountOwnedPlaylistsFromDexie(user.uid).catch(
+          () => []
+        );
+        for (const pl of owned) {
+          if (pl.id === targetPlaylistId) continue;
+          for (const pt of pl.tracks) remainingPlaylistTrackIds.add(pt.id);
+        }
+      } else {
+        for (const pt of allPlaylistTracks) {
+          if (pt.playlistId !== targetPlaylistId) {
+            remainingPlaylistTrackIds.add(pt.id);
+          }
+        }
+      }
+      if (
+        shouldDeleteOfflineTrack(track.id, {
+          likedIds: likedIdSet,
+          remainingPlaylistTrackIds,
+        })
+      ) {
+        await handleDeleteOffline(track).catch(() => {});
+        showToast("Removed from playlist & downloads");
+      } else {
+        showToast("Removed from playlist (kept offline for other saved lists)");
+      }
+    } else {
+      if (
+        shouldDeleteOfflineTrack(track.id, {
+          likedIds: likedIdSet,
+          remainingPlaylistTrackIds: new Set(),
+        })
+      ) {
+        void db.streamCache.delete(track.id).catch(() => {});
+      }
+      showToast("Removed from playlist");
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh overflow-x-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
@@ -3958,90 +4089,9 @@ export default function PulseApp() {
             onOpenLiveJam={() => setLiveJamOpen(true)}
             onOpenAiPlaylist={() => setAiPlaylistOpen(true)}
             onMovePlaylistTrack={handleMovePlaylistTrack}
-            onRemoveTrackFromPlaylist={async (track) => {
-              const removedKey = user?.uid
-                ? `removed_seed_tracks:${user.uid}`
-                : "removed_seed_tracks:local";
-              void db.syncMeta
-                .get(removedKey)
-                .then((rec) => {
-                  let list: string[] = [];
-                  try {
-                    const parsed = rec?.value ? JSON.parse(rec.value) : [];
-                    if (Array.isArray(parsed)) {
-                      list = parsed.filter((v): v is string => typeof v === "string");
-                    }
-                  } catch {
-                    list = [];
-                  }
-                  if (!list.includes(track.id)) {
-                    list.push(track.id);
-                    return db.syncMeta.put({
-                      key: removedKey,
-                      value: JSON.stringify(list),
-                      updatedAt: Date.now(),
-                    });
-                  }
-                })
-                .catch(() => {});
-              const wasOffline = offlineIdSet.has(track.id);
-              if (user && typeof selectedPlaylistId === "string") {
-                await syncOrEnqueue(
-                  "remove_playlist_track",
-                  { playlistId: selectedPlaylistId, trackId: track.id },
-                  () =>
-                    removeCloudPlaylistTrack(
-                      user.uid,
-                      selectedPlaylistId,
-                      track.id
-                    )
-                );
-              } else if (typeof selectedPlaylistId === "number") {
-                await db.playlistTracks
-                  .where("[playlistId+id]")
-                  .equals([selectedPlaylistId, track.id])
-                  .delete();
-              }
-              if (wasOffline) {
-                const remainingPlaylistTrackIds = new Set<string>();
-                if (user?.uid) {
-                  const owned = await getAccountOwnedPlaylistsFromDexie(user.uid).catch(
-                    () => []
-                  );
-                  for (const pl of owned) {
-                    if (pl.id === selectedPlaylistId) continue;
-                    for (const pt of pl.tracks) remainingPlaylistTrackIds.add(pt.id);
-                  }
-                } else {
-                  for (const pt of allPlaylistTracks) {
-                    if (pt.playlistId !== selectedPlaylistId) {
-                      remainingPlaylistTrackIds.add(pt.id);
-                    }
-                  }
-                }
-                if (
-                  shouldDeleteOfflineTrack(track.id, {
-                    likedIds: likedIdSet,
-                    remainingPlaylistTrackIds,
-                  })
-                ) {
-                  await handleDeleteOffline(track).catch(() => {});
-                  showToast("Removed from playlist & downloads");
-                } else {
-                  showToast("Removed from playlist (kept offline for other saved lists)");
-                }
-              } else {
-                if (
-                  shouldDeleteOfflineTrack(track.id, {
-                    likedIds: likedIdSet,
-                    remainingPlaylistTrackIds: new Set(),
-                  })
-                ) {
-                  void db.streamCache.delete(track.id).catch(() => {});
-                }
-                showToast("Removed from playlist");
-              }
-            }}
+            onRemoveTrackFromPlaylist={(track) =>
+              handleRemoveTrackFromPlaylistById(selectedPlaylistId, track)
+            }
             onDownloadBatch={handleDownloadBatch}
             onPlayAll={playTrackList}
             currentTrackId={currentTrack?.id}
@@ -4203,10 +4253,15 @@ export default function PulseApp() {
         onCycleRepeat={cycleRepeat}
         onToggleLike={handleToggleLike}
         onDownload={handleDownloadTrack}
+        onDeleteDownload={(t) => void handleDeleteOffline(t)}
         onAddToPlaylist={(t) => {
           setNowPlayingOpen(false);
           setPickerTrack(t);
         }}
+        containingPlaylists={currentTrackPlaylists}
+        onRemoveFromPlaylist={(playlistId, t) =>
+          void handleRemoveTrackFromPlaylistById(playlistId, t)
+        }
         onCyclePlaybackRate={() => {
           const rates = [1, 1.25, 1.5, 2, 0.75];
           setPlaybackRate((prev) => {
