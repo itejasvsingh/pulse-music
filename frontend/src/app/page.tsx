@@ -1373,9 +1373,15 @@ export default function PulseApp() {
     loadAndPlayIndexRef.current = loadAndPlayIndex;
   }, [loadAndPlayIndex]);
 
+  const [playbackOrigin, setPlaybackOrigin] = useState<{
+    tab: TabId;
+    playlistId?: string | number | null;
+  }>({ tab: "discover" });
+
   const handlePlayDiscoverList = useCallback(
     (tracks: Track[], index: number, doShuffle = false) => {
       if (tracks.length === 0) return;
+      setPlaybackOrigin({ tab: "discover" });
       playTapTimeRef.current = performance.now();
       unlockAudio();
       const ordered = [...tracks];
@@ -1399,6 +1405,10 @@ export default function PulseApp() {
   // Play single track (optimistic mini-player + background radio fetch)
   const playTrackWithRadio = useCallback(
     async (track: Track) => {
+      setPlaybackOrigin({
+        tab: activeTab,
+        playlistId: activeTab === "playlists" ? selectedPlaylistId : null,
+      });
       playTapTimeRef.current = performance.now();
       unlockAudio();
       const hadActiveQueue = queueRef.current.length > 1;
@@ -1452,13 +1462,17 @@ export default function PulseApp() {
         }
       }
     },
-    [loadAndPlayIndex, showToast, unlockAudio]
+    [activeTab, loadAndPlayIndex, selectedPlaylistId, showToast, unlockAudio]
   );
 
   // Play an explicit list (Likes, Downloads, Playlist)
   const playTrackList = useCallback(
     async (tracks: Track[], startIndex = 0) => {
       if (tracks.length === 0) return;
+      setPlaybackOrigin({
+        tab: activeTab,
+        playlistId: activeTab === "playlists" ? selectedPlaylistId : null,
+      });
       playTapTimeRef.current = performance.now();
       unlockAudio();
       if (queueRef.current.length > 1) {
@@ -1472,7 +1486,7 @@ export default function PulseApp() {
       setIsLoadingTrack(true);
       await loadAndPlayIndex(tracks, startIndex);
     },
-    [loadAndPlayIndex, unlockAudio]
+    [activeTab, loadAndPlayIndex, selectedPlaylistId, unlockAudio]
   );
 
   const handlePlayNext = useCallback(
@@ -4262,6 +4276,24 @@ export default function PulseApp() {
         onRemoveFromPlaylist={(playlistId, t) =>
           void handleRemoveTrackFromPlaylistById(playlistId, t)
         }
+        onNavigateToOrigin={() => {
+          setNowPlayingOpen(false);
+          if (playbackOrigin.tab === "playlists") {
+            setActiveTab("playlists");
+            if (playbackOrigin.playlistId != null) {
+              setSelectedPlaylistId(playbackOrigin.playlistId);
+            }
+          } else if (
+            playbackOrigin.tab === "likes" ||
+            playbackOrigin.tab === "downloads" ||
+            playbackOrigin.tab === "discover"
+          ) {
+            setActiveTab(playbackOrigin.tab);
+          } else if (currentTrackPlaylists[0]) {
+            setActiveTab("playlists");
+            setSelectedPlaylistId(currentTrackPlaylists[0].id);
+          }
+        }}
         onCyclePlaybackRate={() => {
           const rates = [1, 1.25, 1.5, 2, 0.75];
           setPlaybackRate((prev) => {

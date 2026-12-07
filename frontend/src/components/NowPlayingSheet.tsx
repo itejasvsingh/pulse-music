@@ -89,6 +89,7 @@ interface NowPlayingSheetProps {
   onChangeEqPreset?: (preset: EqPresetId) => void;
   onNavigateToArtist?: (artist: string) => void;
   onNavigateToAlbum?: (album: string) => void;
+  onNavigateToOrigin?: () => void;
   onOpenShareCard?: (track: Track, lyricsLines?: string[]) => void;
   view?: "player" | "queue" | "lyrics";
   onViewChange?: (view: "player" | "queue" | "lyrics") => void;
@@ -507,6 +508,7 @@ export function NowPlayingSheet({
   onRemoveFromQueue,
   onNavigateToArtist,
   onNavigateToAlbum,
+  onNavigateToOrigin,
   onOpenShareCard,
   view,
   onViewChange,
@@ -829,7 +831,8 @@ export function NowPlayingSheet({
             {((isDownloaded && onDeleteDownload) ||
               (containingPlaylists &&
                 containingPlaylists.length > 0 &&
-                onRemoveFromPlaylist)) && (
+                onRemoveFromPlaylist) ||
+              (onRemoveFromQueue && queue.length > 1)) && (
               <button
                 type="button"
                 onClick={() => {
@@ -883,6 +886,19 @@ export function NowPlayingSheet({
                   <span className="truncate">Remove from {pl.name}</span>
                 </button>
               ))}
+            {onRemoveFromQueue && queue.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRemoveFromQueue(queueIndex);
+                  setRemoveMenuOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <X className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <span>Remove from Up Next</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -1460,9 +1476,19 @@ export function NowPlayingSheet({
             <div className="flex w-full shrink-0 flex-col justify-end landscape:w-1/2 landscape:h-full landscape:justify-center landscape:px-6 md:w-1/2 md:h-full md:justify-center md:px-10 lg:px-14">
               {/* Artwork Title & Artist (centered like Apple Music mobile player) */}
               <div className="mx-auto w-full max-w-lg px-6 pb-2 text-center space-y-1">
-                <h2 className="truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
-                  {track.title}
-                </h2>
+                {onNavigateToOrigin ? (
+                  <button
+                    type="button"
+                    onClick={onNavigateToOrigin}
+                    className="block w-full truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white hover:underline cursor-pointer"
+                  >
+                    {track.title}
+                  </button>
+                ) : (
+                  <h2 className="truncate text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                    {track.title}
+                  </h2>
+                )}
                 <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-300 truncate">
                   {onNavigateToArtist ? (
                     <button
