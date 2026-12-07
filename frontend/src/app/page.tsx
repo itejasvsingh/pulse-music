@@ -2800,6 +2800,16 @@ export default function PulseApp() {
       const h = mediaSessionHandlersRef.current;
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
+      try {
+        const navAudio = navigator as Navigator & {
+          audioSession?: { type?: string };
+        };
+        if (navAudio.audioSession && navAudio.audioSession.type !== "playback") {
+          navAudio.audioSession.type = "playback";
+        }
+      } catch {
+        // Ignore on browsers without AudioSession API
+      }
       navigator.mediaSession.playbackState = "playing";
       if (h.ytEmbedTrack) {
         h.sendYtCommand("playVideo");
@@ -2807,7 +2817,32 @@ export default function PulseApp() {
       } else if (!audioRef.current?.src) {
         void h.handleTogglePlay();
       } else {
-        audioRef.current.play().catch((error: unknown) => {
+        const audio = audioRef.current;
+        audio.muted = false;
+        audio.volume = 1;
+        const pos = audio.currentTime || 0;
+        if (audio.readyState < 2) {
+          audio.load();
+          if (pos > 0) {
+            const onReady = () => {
+              audio.removeEventListener("loadedmetadata", onReady);
+              try {
+                audio.currentTime = pos;
+              } catch {
+                // Ignore transient seek errors
+              }
+            };
+            audio.addEventListener("loadedmetadata", onReady);
+          }
+        } else if (pos > 0.1) {
+          // Force iOS CoreAudio / AVPlayer to re-attach audio output route after lockscreen pause
+          try {
+            audio.currentTime = Math.max(0, pos - 0.05);
+          } catch {
+            // Ignore transient seek errors
+          }
+        }
+        audio.play().catch((error: unknown) => {
           h.reportPlayRejection(error, currentTrackRef.current?.id);
         });
       }
