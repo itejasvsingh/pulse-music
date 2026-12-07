@@ -1625,6 +1625,44 @@ export default function PulseApp() {
       }
     }
 
+    const pre = preloadedNextRef.current;
+    const activeAudio = audioRef.current;
+    if (pre && pre.index === nextIndex && activeAudio) {
+      if (crossfadeRafRef.current) {
+        cancelAnimationFrame(crossfadeRafRef.current);
+        crossfadeRafRef.current = 0;
+      }
+      isCrossfadingRef.current = false;
+      preloadedNextRef.current = null;
+      preloadingIndexRef.current = null;
+
+      const prevCleanup = cleanupRef.current;
+      cleanupRef.current = pre.cleanup;
+      activeFallbackUrlRef.current = pre.fallbackUrl ?? null;
+      ytRetryStageRef.current[pre.track.id] = 0;
+      loggedPlayTrackIdRef.current = null;
+      userPausedRef.current = false;
+      wasInterruptedRef.current = false;
+      activeAudio.volume = 1;
+      activeAudio.src = pre.url;
+      activeAudio.playbackRate = playbackRateRef.current;
+      if ("mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "playing";
+      }
+      activeAudio.play().catch((error: unknown) => {
+        reportPlayRejection(error, pre.track.id);
+      });
+      if (prevCleanup) prevCleanup();
+
+      setQueueIndex(pre.index);
+      setIsOfflinePlayback(pre.isOffline);
+      setCurrentTime(0);
+      setDuration(pre.track.duration || 0);
+      setIsPlaying(true);
+      recordRecentlyPlayed(pre.track).catch(() => {});
+      return;
+    }
+
     setQueueIndex(nextIndex);
     loadAndPlayIndex(queue, nextIndex);
   }, [queue, queueIndex, repeatMode, shuffle, loadAndPlayIndex, reportPlayRejection]);
@@ -1794,11 +1832,11 @@ export default function PulseApp() {
       return true;
     };
 
-    const maybePreloadNextDeck = (curAudio: HTMLAudioElement, remainingSec: number) => {
+    const maybePreloadNextDeck = (curAudio: HTMLAudioElement, currentSec: number) => {
       if (repeatModeRef.current === "one") return;
       if (!gaplessEnabledRef.current && crossfadeSecondsRef.current <= 0) return;
       if (preloadedNextRef.current || preloadingIndexRef.current !== null) return;
-      if (remainingSec > Math.max(crossfadeSecondsRef.current + 5, 8)) return;
+      if (currentSec < 2) return;
 
       const curQueue = queueRef.current;
       const nextIdx = computeNextQueueIndex(
@@ -1939,7 +1977,7 @@ export default function PulseApp() {
         const dur = audio.duration;
         if (Number.isFinite(dur) && dur > 5 && !audio.paused) {
           const remaining = dur - cur;
-          maybePreloadNextDeck(audio, remaining);
+          maybePreloadNextDeck(audio, cur);
           maybeStartCrossfade(audio, remaining);
         }
       };
@@ -2589,7 +2627,13 @@ export default function PulseApp() {
 
     ensurePlaybackAudioSession();
 
-    const tryResumeAfterInterruption = () => {
+    let retryTimers: ReturnType<typeof setTimeout>[] = [];
+    const clearRetryTimers = () => {
+      for (const id of retryTimers) clearTimeout(id);
+      retryTimers = [];
+    };
+
+    const attemptResumePlay = () => {
       ensurePlaybackAudioSession();
       const audio = audioRef.current;
       if (
@@ -2599,11 +2643,17 @@ export default function PulseApp() {
         audio.paused &&
         audio.src
       ) {
-        wasInterruptedRef.current = false;
-        audio.play().catch((error: unknown) => {
-          reportPlayRejection(error, currentTrackRef.current?.id);
+        audio.play().catch(() => {
+          // Keep wasInterruptedRef true so staggered retry or visibilitychange can resume once iOS releases the call audio route
         });
       }
+    };
+
+    const tryResumeAfterInterruption = () => {
+      clearRetryTimers();
+      attemptResumePlay();
+      retryTimers.push(setTimeout(attemptResumePlay, 450));
+      retryTimers.push(setTimeout(attemptResumePlay, 1200));
     };
 
     const onVisibilityOrFocus = () => {
@@ -2615,7 +2665,7 @@ export default function PulseApp() {
 
     const onAudioSessionStateChange = () => {
       const state = navWithAudioSession.audioSession?.state;
-      if (!state || state === "active") {
+      if (state !== "interrupted") {
         tryResumeAfterInterruption();
       }
     };
@@ -2628,6 +2678,7 @@ export default function PulseApp() {
       onAudioSessionStateChange
     );
     return () => {
+      clearRetryTimers();
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
       window.removeEventListener("focus", onVisibilityOrFocus);
       window.removeEventListener("pageshow", onVisibilityOrFocus);
@@ -2636,7 +2687,7 @@ export default function PulseApp() {
         onAudioSessionStateChange
       );
     };
-  }, [reportPlayRejection]);
+  }, []);
 
   // Android media notification and iOS Lock Screen Media Session API
   useEffect(() => {
@@ -2702,6 +2753,35 @@ export default function PulseApp() {
       : "none";
   }, [isPlaying]);
 
+  const mediaSessionHandlersRef = useRef({
+    ytEmbedTrack,
+    sendYtCommand,
+    handleNext,
+    handlePrev,
+    handleSeek,
+    handleTogglePlay,
+    reportPlayRejection,
+  });
+  useEffect(() => {
+    mediaSessionHandlersRef.current = {
+      ytEmbedTrack,
+      sendYtCommand,
+      handleNext,
+      handlePrev,
+      handleSeek,
+      handleTogglePlay,
+      reportPlayRejection,
+    };
+  }, [
+    ytEmbedTrack,
+    sendYtCommand,
+    handleNext,
+    handlePrev,
+    handleSeek,
+    handleTogglePlay,
+    reportPlayRejection,
+  ]);
+
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
 
@@ -2717,36 +2797,39 @@ export default function PulseApp() {
     };
 
     safeSetAction("play", () => {
+      const h = mediaSessionHandlersRef.current;
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
       navigator.mediaSession.playbackState = "playing";
-      if (ytEmbedTrack) {
-        sendYtCommand("playVideo");
+      if (h.ytEmbedTrack) {
+        h.sendYtCommand("playVideo");
         setIsPlaying(true);
       } else if (!audioRef.current?.src) {
-        void handleTogglePlay();
+        void h.handleTogglePlay();
       } else {
         audioRef.current.play().catch((error: unknown) => {
-          reportPlayRejection(error, currentTrackRef.current?.id);
+          h.reportPlayRejection(error, currentTrackRef.current?.id);
         });
       }
     });
     safeSetAction("pause", () => {
+      const h = mediaSessionHandlersRef.current;
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
       navigator.mediaSession.playbackState = "paused";
-      if (ytEmbedTrack) {
-        sendYtCommand("pauseVideo");
+      if (h.ytEmbedTrack) {
+        h.sendYtCommand("pauseVideo");
         setIsPlaying(false);
       } else {
         audioRef.current?.pause();
       }
     });
     safeSetAction("stop", () => {
+      const h = mediaSessionHandlersRef.current;
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
-      if (ytEmbedTrack) {
-        sendYtCommand("pauseVideo");
+      if (h.ytEmbedTrack) {
+        h.sendYtCommand("pauseVideo");
         setIsPlaying(false);
       } else {
         audioRef.current?.pause();
@@ -2754,27 +2837,19 @@ export default function PulseApp() {
       }
     });
     safeSetAction("nexttrack", () => {
-      handleNext();
+      mediaSessionHandlersRef.current.handleNext();
     });
     safeSetAction("previoustrack", () => {
-      handlePrev();
+      mediaSessionHandlersRef.current.handlePrev();
     });
     safeSetAction("seekbackward", null);
     safeSetAction("seekforward", null);
     safeSetAction("seekto", (details) => {
       if (typeof details.seekTime === "number") {
-        handleSeek(details.seekTime);
+        mediaSessionHandlersRef.current.handleSeek(details.seekTime);
       }
     });
-  }, [
-    ytEmbedTrack,
-    sendYtCommand,
-    handleNext,
-    handlePrev,
-    handleSeek,
-    handleTogglePlay,
-    reportPlayRejection,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (
