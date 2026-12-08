@@ -1,16 +1,8 @@
 import net from "node:net";
 
-export const RELAY_CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Range",
-  "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
-};
-
 const ALLOWED_HTTPS_SUFFIXES = [
   "saavncdn.com",
   "googlevideo.com",
-  "up.railway.app",
   "123tokyo.xyz",
   "oceansaver.in",
   "ytjar.info",

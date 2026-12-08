@@ -1,4 +1,4 @@
-const CACHE_NAME = "pulse-shell-v15";
+const CACHE_NAME = "pulse-shell-v16";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
@@ -14,9 +14,10 @@ const APP_SHELL = [
 async function pruneCache(cacheName, maxEntries) {
   const cache = await caches.open(cacheName);
   const keys = await cache.keys();
-  const runtimeKeys = keys.filter(
-    (req) => !APP_SHELL.includes(new URL(req.url).pathname)
-  );
+  const runtimeKeys = keys.filter((req) => {
+    const pathname = new URL(req.url).pathname;
+    return !APP_SHELL.includes(pathname) && !pathname.startsWith("/api/");
+  });
   if (runtimeKeys.length > maxEntries) {
     const toDelete = runtimeKeys.slice(0, runtimeKeys.length - maxEntries);
     await Promise.all(toDelete.map((req) => cache.delete(req)));
@@ -65,7 +66,17 @@ self.addEventListener("fetch", (event) => {
             }
             return response;
           })
-          .catch(() => cached);
+          .catch(
+            () =>
+              cached ||
+              new Response(
+                JSON.stringify({ error: "Offline and no cached data" }),
+                {
+                  status: 503,
+                  headers: { "Content-Type": "application/json" },
+                }
+              )
+          );
         return cached || networkFetch;
       })
     );
