@@ -16,8 +16,8 @@ interface RapidApiProviderConfig {
   extra: Record<string, string>;
 }
 
-const RAPIDAPI_CACHE_TTL_MS = 25 * 60 * 1000;
-const RAPIDAPI_CACHE_MAX_ENTRIES = 200;
+const RAPIDAPI_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const RAPIDAPI_CACHE_MAX_ENTRIES = 500;
 const COOLDOWN_429_MS = 60 * 60 * 1000; // 60 minutes
 const COOLDOWN_TRANSIENT_MS = 5 * 60 * 1000; // 5 minutes for 403/502/503/504
 const PROGRESS_POLL_INTERVAL_MS = 550;

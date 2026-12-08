@@ -333,13 +333,14 @@ export const TrackRow = memo(function TrackRow({
             <img
               src={artworkSrc}
               alt={track.title}
+              loading="lazy"
+              decoding="async"
               onError={() =>
                 setFailedSrcs((prev) =>
                   prev.includes(artworkSrc) ? prev : [...prev, artworkSrc]
                 )
               }
               className="h-full w-full object-cover"
-              loading="lazy"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-zinc-400">

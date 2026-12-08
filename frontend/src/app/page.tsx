@@ -51,6 +51,10 @@ const ShareCardModal = dynamic(
   () => import("@/components/ShareCardModal").then((m) => m.ShareCardModal),
   { ssr: false }
 );
+import {
+  useAudioInterruptionResume,
+  useMediaSession,
+} from "@/hooks/useMediaSession";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import {
@@ -126,7 +130,6 @@ import {
 import {
   evictCachedStreamUrl,
   fetchYouTubeRenderStreamUrl,
-  getMediaSessionArtworkUrl,
   getStoragePersistenceStatus,
   requestPersistentStorage,
   resolveDeezerTrack,
@@ -2603,158 +2606,25 @@ export default function PulseApp() {
     };
   }, []);
 
-  // Resume after iOS audio interruption (phone call, Siri, switching PWAs) only if playing before
-  useEffect(() => {
-    type AudioSessionLike = {
-      type: string;
-      state?: string;
-      addEventListener?: (event: string, listener: () => void) => void;
-      removeEventListener?: (event: string, listener: () => void) => void;
-    };
-    const navWithAudioSession = navigator as Navigator & {
-      audioSession?: AudioSessionLike;
-    };
+  useAudioInterruptionResume({
+    audioRef,
+    wasInterruptedRef,
+    userPausedRef,
+  });
 
-    const ensurePlaybackAudioSession = () => {
-      try {
-        if (navWithAudioSession.audioSession && navWithAudioSession.audioSession.type !== "playback") {
-          navWithAudioSession.audioSession.type = "playback";
-        }
-      } catch {
-        // Ignore on browsers without AudioSession API
-      }
-    };
-
-    ensurePlaybackAudioSession();
-
-    let retryTimers: ReturnType<typeof setTimeout>[] = [];
-    const clearRetryTimers = () => {
-      for (const id of retryTimers) clearTimeout(id);
-      retryTimers = [];
-    };
-
-    const attemptResumePlay = () => {
-      ensurePlaybackAudioSession();
-      const audio = audioRef.current;
-      if (
-        audio &&
-        wasInterruptedRef.current &&
-        !userPausedRef.current &&
-        audio.paused &&
-        audio.src
-      ) {
-        audio.play().catch(() => {
-          // Keep wasInterruptedRef true so staggered retry or visibilitychange can resume once iOS releases the call audio route
-        });
-      }
-    };
-
-    const tryResumeAfterInterruption = () => {
-      clearRetryTimers();
-      attemptResumePlay();
-      retryTimers.push(setTimeout(attemptResumePlay, 450));
-      retryTimers.push(setTimeout(attemptResumePlay, 1200));
-    };
-
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState && document.visibilityState !== "visible") {
-        return;
-      }
-      tryResumeAfterInterruption();
-    };
-
-    const onAudioSessionStateChange = () => {
-      const state = navWithAudioSession.audioSession?.state;
-      if (state !== "interrupted") {
-        tryResumeAfterInterruption();
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibilityOrFocus);
-    window.addEventListener("focus", onVisibilityOrFocus);
-    window.addEventListener("pageshow", onVisibilityOrFocus);
-    navWithAudioSession.audioSession?.addEventListener?.(
-      "statechange",
-      onAudioSessionStateChange
-    );
-    return () => {
-      clearRetryTimers();
-      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
-      window.removeEventListener("focus", onVisibilityOrFocus);
-      window.removeEventListener("pageshow", onVisibilityOrFocus);
-      navWithAudioSession.audioSession?.removeEventListener?.(
-        "statechange",
-        onAudioSessionStateChange
-      );
-    };
-  }, []);
-
-  // Android media notification and iOS Lock Screen Media Session API
-  useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-    if (!currentTrack) {
-      navigator.mediaSession.metadata = null;
-      navigator.mediaSession.playbackState = "none";
-      return;
-    }
-
-    let cancelled = false;
-    const active = currentTrack;
-    const applyMetadata = (artSrc: string) => {
-      if (cancelled) return;
-      const artwork: MediaImage[] = artSrc
-        ? [
-            {
-              src: artSrc,
-              sizes: active.source === "youtube" ? "1280x720" : "1000x1000",
-            },
-          ]
-        : [
-            { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-            { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-          ];
-
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: active.title,
-        artist: active.artist,
-        album: active.album || "Pulse",
-        artwork,
-      });
-    };
-
-    const initialArt =
-      active.image?.trim() ||
-      (active.source === "youtube" && active.id
-        ? `https://i.ytimg.com/vi/${active.id}/hqdefault.jpg`
-        : "");
-    applyMetadata(initialArt);
-    void getMediaSessionArtworkUrl(active).then((resolvedArt) => {
-      if (
-        !cancelled &&
-        resolvedArt &&
-        resolvedArt !== initialArt &&
-        !resolvedArt.startsWith("blob:")
-      ) {
-        applyMetadata(resolvedArt);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack]);
-
-  useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.playbackState = currentTrackRef.current
-      ? isPlaying
-        ? "playing"
-        : "paused"
-      : "none";
-  }, [isPlaying]);
-
-  const mediaSessionHandlersRef = useRef({
+  useMediaSession({
+    currentTrack,
+    currentTrackRef,
+    isPlaying,
+    duration,
+    currentTime,
+    currentTimeRef,
+    playbackRate,
     ytEmbedTrack,
+    audioRef,
+    userPausedRef,
+    wasInterruptedRef,
+    setIsPlaying,
     sendYtCommand,
     handleNext,
     handlePrev,
@@ -2762,151 +2632,6 @@ export default function PulseApp() {
     handleTogglePlay,
     reportPlayRejection,
   });
-  useEffect(() => {
-    mediaSessionHandlersRef.current = {
-      ytEmbedTrack,
-      sendYtCommand,
-      handleNext,
-      handlePrev,
-      handleSeek,
-      handleTogglePlay,
-      reportPlayRejection,
-    };
-  }, [
-    ytEmbedTrack,
-    sendYtCommand,
-    handleNext,
-    handlePrev,
-    handleSeek,
-    handleTogglePlay,
-    reportPlayRejection,
-  ]);
-
-  useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-
-    const safeSetAction = (
-      action: MediaSessionAction,
-      handler: MediaSessionActionHandler | null
-    ) => {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        // Ignore unsupported MediaSession actions on older mobile browsers
-      }
-    };
-
-    safeSetAction("play", () => {
-      const h = mediaSessionHandlersRef.current;
-      userPausedRef.current = false;
-      wasInterruptedRef.current = false;
-      try {
-        const navAudio = navigator as Navigator & {
-          audioSession?: { type?: string };
-        };
-        if (navAudio.audioSession && navAudio.audioSession.type !== "playback") {
-          navAudio.audioSession.type = "playback";
-        }
-      } catch {
-        // Ignore on browsers without AudioSession API
-      }
-      navigator.mediaSession.playbackState = "playing";
-      if (h.ytEmbedTrack) {
-        h.sendYtCommand("playVideo");
-        setIsPlaying(true);
-      } else if (!audioRef.current?.src) {
-        void h.handleTogglePlay();
-      } else {
-        const audio = audioRef.current;
-        audio.muted = false;
-        audio.volume = 1;
-        const pos = audio.currentTime || 0;
-        if (audio.readyState < 2) {
-          audio.load();
-          if (pos > 0) {
-            const onReady = () => {
-              audio.removeEventListener("loadedmetadata", onReady);
-              try {
-                audio.currentTime = pos;
-              } catch {
-                // Ignore transient seek errors
-              }
-            };
-            audio.addEventListener("loadedmetadata", onReady);
-          }
-        } else if (pos > 0.1) {
-          // Force iOS CoreAudio / AVPlayer to re-attach audio output route after lockscreen pause
-          try {
-            audio.currentTime = Math.max(0, pos - 0.05);
-          } catch {
-            // Ignore transient seek errors
-          }
-        }
-        audio.play().catch((error: unknown) => {
-          h.reportPlayRejection(error, currentTrackRef.current?.id);
-        });
-      }
-    });
-    safeSetAction("pause", () => {
-      const h = mediaSessionHandlersRef.current;
-      userPausedRef.current = true;
-      wasInterruptedRef.current = false;
-      navigator.mediaSession.playbackState = "paused";
-      if (h.ytEmbedTrack) {
-        h.sendYtCommand("pauseVideo");
-        setIsPlaying(false);
-      } else {
-        audioRef.current?.pause();
-      }
-    });
-    safeSetAction("stop", () => {
-      const h = mediaSessionHandlersRef.current;
-      userPausedRef.current = true;
-      wasInterruptedRef.current = false;
-      if (h.ytEmbedTrack) {
-        h.sendYtCommand("pauseVideo");
-        setIsPlaying(false);
-      } else {
-        audioRef.current?.pause();
-        setIsPlaying(false);
-      }
-    });
-    safeSetAction("nexttrack", () => {
-      mediaSessionHandlersRef.current.handleNext();
-    });
-    safeSetAction("previoustrack", () => {
-      mediaSessionHandlersRef.current.handlePrev();
-    });
-    safeSetAction("seekbackward", null);
-    safeSetAction("seekforward", null);
-    safeSetAction("seekto", (details) => {
-      if (typeof details.seekTime === "number") {
-        mediaSessionHandlersRef.current.handleSeek(details.seekTime);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    if (
-      !("mediaSession" in navigator) ||
-      typeof navigator.mediaSession.setPositionState !== "function"
-    ) {
-      return;
-    }
-    const effectiveDur = duration || currentTrack?.duration || 0;
-    const pos = Math.min(effectiveDur, Math.max(0, currentTimeRef.current));
-    if (effectiveDur > 0 && pos <= effectiveDur) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: effectiveDur,
-          playbackRate,
-          position: pos,
-        });
-      } catch {
-        // Ignore browsers that reject transient position states
-      }
-    }
-  }, [currentTime, duration, currentTrack, playbackRate, isPlaying]);
 
   // Library actions (optimistic UI with quiet rollback on failure)
   const handleToggleLike = useCallback(

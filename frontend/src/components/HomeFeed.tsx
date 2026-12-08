@@ -284,6 +284,8 @@ export function HomeFeed({
                     <img
                       src={t.image}
                       alt={t.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition group-hover:scale-105"
                     />
                   ) : (
@@ -393,6 +395,8 @@ export function HomeFeed({
                             <img
                               src={alb.image}
                               alt={alb.title}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover transition group-hover:scale-105"
                             />
                           ) : (
@@ -432,6 +436,8 @@ export function HomeFeed({
                             <img
                               src={pl.image}
                               alt={pl.title}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover transition group-hover:scale-105"
                             />
                           ) : (
@@ -496,6 +502,8 @@ export function HomeFeed({
                         <img
                           src={chart.image}
                           alt={chart.title}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition group-hover:scale-105"
                         />
                       ) : (
@@ -545,6 +553,8 @@ export function HomeFeed({
                           <img
                             src={alb.image}
                             alt={alb.title}
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover transition group-hover:scale-105"
                           />
                         ) : (
@@ -586,6 +596,8 @@ export function HomeFeed({
                         <img
                           src={art.image}
                           alt={art.name}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition group-hover:scale-105"
                         />
                       ) : (

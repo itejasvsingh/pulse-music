@@ -547,8 +547,8 @@ function extractPipedVideoId(urlOrId?: string): string | null {
   return null;
 }
 
-const RAPIDAPI3_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
-const RAPIDAPI3_SEARCH_CACHE_MAX_ENTRIES = 100;
+const RAPIDAPI3_SEARCH_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const RAPIDAPI3_SEARCH_CACHE_MAX_ENTRIES = 400;
 const rapidApi3SearchCache = new Map<
   string,
   { tracks: Track[]; expiresAt: number }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "pulse-shell-v14";
+const CACHE_NAME = "pulse-shell-v15";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
@@ -46,10 +46,33 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Never intercept cross-origin requests, API calls, or Range requests
+  // Never intercept cross-origin requests or Range requests
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
   if (request.headers.has("range")) return;
+
+  // Cache read-only Discover & Trending API responses stale-while-revalidate for instant PWA cold start
+  if (
+    url.pathname === "/api/home" ||
+    url.pathname === "/api/music/trending"
+  ) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/")) return;
 
   // Navigation requests: network first, fallback to cached app shell "/"
   if (request.mode === "navigate") {
