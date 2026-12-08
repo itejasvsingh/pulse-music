@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   let body: { email?: unknown; password?: unknown };
   try {
@@ -37,7 +39,7 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({ email, password, firebaseApiKey }),
       cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(45_000),
     });
 
     const data = await upstream.json().catch(() => ({}));
