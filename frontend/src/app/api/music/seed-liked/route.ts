@@ -5,7 +5,6 @@ import {
   SPOTIFY_LIKED_PLAYLIST_KEY,
   SPOTIFY_LIKED_PLAYLIST_TITLE,
 } from "@/lib/spotify-liked-seed";
-import { PRE_RESOLVED_SPOTIFY_LIKED_TRACKS } from "@/lib/spotify-liked-seed-tracks";
 import type { Track } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -27,6 +26,9 @@ export async function GET() {
   }
 
   try {
+    const { PRE_RESOLVED_SPOTIFY_LIKED_TRACKS } = await import(
+      "@/lib/spotify-liked-seed-tracks"
+    );
     const tracks = deduplicateTracksByTitleArtist(
       PRE_RESOLVED_SPOTIFY_LIKED_TRACKS
     );

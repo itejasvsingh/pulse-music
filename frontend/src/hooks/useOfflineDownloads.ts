@@ -394,6 +394,47 @@ export function useOfflineDownloads({
     [showToast, user]
   );
 
+  const handleDeleteOfflineIds = useCallback(
+    async (trackIds: string[], label?: string) => {
+      if (trackIds.length === 0) return;
+      const existing = await db.offlineMeta.bulkGet(trackIds);
+      let freedBytes = 0;
+      for (const rec of existing) {
+        if (rec) {
+          freedBytes += rec.sizeBytes || 0;
+          revokeOfflineArtworkUrl(rec.id);
+        }
+      }
+      await db.transaction(
+        "rw",
+        db.offlineDownloads,
+        db.offlineMeta,
+        db.streamCache,
+        async () => {
+          await db.offlineDownloads.bulkDelete(trackIds);
+          await db.offlineMeta.bulkDelete(trackIds);
+          await db.streamCache.bulkDelete(trackIds);
+        }
+      );
+      if (user) {
+        await Promise.all(
+          trackIds.map((id) => deleteCloudDownloadManifest(user.uid, id).catch(() => {}))
+        );
+      }
+      setDownloadProgress((prev) => {
+        const copy = { ...prev };
+        for (const id of trackIds) delete copy[id];
+        return copy;
+      });
+      showToast(
+        label
+          ? `Removed ${label} offline cache (${formatBytes(freedBytes)} freed)`
+          : `Removed ${trackIds.length} offline tracks (${formatBytes(freedBytes)} freed)`
+      );
+    },
+    [showToast, user]
+  );
+
   return {
     restoringDownloads,
     downloadProgress,
@@ -408,5 +449,6 @@ export function useOfflineDownloads({
     handleRestoreDownloads,
     handleDeleteOffline,
     handleCleanupOrphanedDownloads,
+    handleDeleteOfflineIds,
   };
 }

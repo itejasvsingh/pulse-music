@@ -18,7 +18,8 @@ RUN git clone --single-branch --branch 2.0.2 --depth 1 \
     deno install --node-modules-dir=auto --allow-scripts=npm:canvas
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir -U yt-dlp
 
 COPY main.py .
 COPY phone_auth.py .

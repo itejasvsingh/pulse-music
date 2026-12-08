@@ -174,12 +174,6 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Check if the authenticated user is the host of the given jam room
-    function isJamRoomHost(roomId) {
-      return isAuthenticated() &&
-        get(/databases/$(database)/documents/jamRooms/$(roomId)).data.hostUid == request.auth.uid;
-    }
-
     // ===============================================================
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
@@ -286,53 +280,6 @@ service cloud.firestore {
         data.downloadedAt > 0;
     }
 
-    // Validate emailLookups/{emailKey}
-    function isValidEmailLookup(data) {
-      let allowedFields = ['uid', 'phoneNumber', 'updatedAt'];
-      return hasRequiredFields(allowedFields) &&
-        hasOnlyAllowedFields(allowedFields) &&
-        validStringLength(data.uid, 1, 128) &&
-        validStringLength(data.phoneNumber, 1, 40) &&
-        data.updatedAt is number &&
-        data.updatedAt > 0;
-    }
-
-    // Validate jamRooms/{roomId}
-    function isValidJamRoom(data) {
-      let requiredFields = ['roomCode', 'name', 'hostUid', 'hostName', 'isPlaying', 'positionSec', 'createdAt', 'updatedAt'];
-      let allowedFields = ['roomCode', 'name', 'hostUid', 'hostName', 'isPlaying', 'positionSec', 'createdAt', 'updatedAt', 'currentTrack'];
-      return hasRequiredFields(requiredFields) &&
-        hasOnlyAllowedFields(allowedFields) &&
-        validStringLength(data.roomCode, 1, 32) &&
-        validStringLength(data.name, 1, 120) &&
-        validStringLength(data.hostUid, 1, 128) &&
-        validStringLength(data.hostName, 0, 120) &&
-        data.isPlaying is bool &&
-        data.positionSec is number &&
-        data.positionSec >= 0 &&
-        data.createdAt is number &&
-        data.createdAt > 0 &&
-        data.updatedAt is number &&
-        data.updatedAt > 0 &&
-        (!('currentTrack' in data) ||
-          data.currentTrack == null ||
-          (data.currentTrack is map && data.currentTrack.keys().size() <= 20));
-    }
-
-    // Validate jamRooms/{roomId}/queue/{itemId}
-    function isValidJamQueueItem(data) {
-      let allowedFields = ['id', 'source', 'title', 'artist', 'album', 'image', 'duration', 'addedByUid', 'addedByName', 'addedAt', 'order'];
-      return hasRequiredFields(allowedFields) &&
-        hasOnlyAllowedFields(allowedFields) &&
-        isValidTrackCore(data) &&
-        validStringLength(data.addedByUid, 1, 128) &&
-        validStringLength(data.addedByName, 0, 120) &&
-        data.addedAt is number &&
-        data.addedAt > 0 &&
-        data.order is number &&
-        data.order >= 0;
-    }
-
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -419,34 +366,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Live Jam Rooms: authenticated users can read rooms; only the host can create, update, or delete.
+    // Removed Live Jam Rooms collection: all client-side reads and writes are denied.
     match /jamRooms/{roomId} {
-      allow get: if isAuthenticated();
-      allow list: if false;
-      allow create: if isAuthenticated() &&
-        isValidJamRoom(request.resource.data) &&
-        request.resource.data.hostUid == request.auth.uid;
-      allow update: if isAuthenticated() &&
-        resource.data.hostUid == request.auth.uid &&
-        isValidJamRoom(request.resource.data) &&
-        areImmutableFieldsUnchanged(['hostUid', 'createdAt']);
-      allow delete: if isAuthenticated() &&
-        resource.data.hostUid == request.auth.uid;
-
-      // Shared Jam Room queue: authenticated users can read and add items;
-      // item adder or room host can delete; only the room host can update.
-      match /queue/{itemId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated() &&
-          exists(/databases/$(database)/documents/jamRooms/$(roomId)) &&
-          isValidJamQueueItem(request.resource.data) &&
-          request.resource.data.addedByUid == request.auth.uid;
-        allow update: if isJamRoomHost(roomId) &&
-          isValidJamQueueItem(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'addedByUid', 'addedAt']);
-        allow delete: if isAuthenticated() &&
-          (resource.data.addedByUid == request.auth.uid || isJamRoomHost(roomId));
-      }
+      allow read, write: if false;
     }
 
     // ===============================================================

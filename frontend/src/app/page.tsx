@@ -12,6 +12,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { computePlaylistOfflineBreakdown } from "@/lib/offline-storage";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
@@ -494,6 +495,53 @@ export default function PulseApp() {
     [offlineRecords]
   );
 
+  const [cloudOwnedTrackIdsByPlaylist, setCloudOwnedTrackIdsByPlaylist] = useState<
+    Array<{ id: string; name: string; trackIds: string[] }>
+  >([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!user?.uid) {
+      return;
+    }
+    void getAccountOwnedPlaylistsFromDexie(user.uid).then((owned) => {
+      if (!cancelled) {
+        setCloudOwnedTrackIdsByPlaylist(
+          owned.map((pl) => ({
+            id: pl.id,
+            name: pl.name,
+            trackIds: pl.tracks.map((t) => t.id),
+          }))
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, cloudPlaylists.length, cloudPlaylistTracks.length]);
+
+  const playlistOfflineBreakdown = useMemo(() => {
+    if (offlineRecords.length === 0) return [];
+    const bytesById = new Map<string, number>();
+    for (const r of offlineRecords) bytesById.set(r.id, r.sizeBytes || 0);
+    if (user?.uid) {
+      return computePlaylistOfflineBreakdown(cloudOwnedTrackIdsByPlaylist, bytesById);
+    }
+    const localLists = playlists.map((pl) => ({
+      id: pl.id,
+      name: pl.name,
+      trackIds: allPlaylistTracks
+        .filter((t) => t.playlistId === pl.id)
+        .map((t) => t.id),
+    }));
+    return computePlaylistOfflineBreakdown(localLists, bytesById);
+  }, [
+    allPlaylistTracks,
+    cloudOwnedTrackIdsByPlaylist,
+    offlineRecords,
+    playlists,
+    user?.uid,
+  ]);
+
   const currentTrack =
     queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
 
@@ -908,6 +956,7 @@ export default function PulseApp() {
     handleRestoreDownloads,
     handleDeleteOffline,
     handleCleanupOrphanedDownloads,
+    handleDeleteOfflineIds,
   } = useOfflineDownloads({
     user,
     saavnQuality,
@@ -4377,6 +4426,10 @@ export default function PulseApp() {
             ...activeLikes.map((t) => t.id),
             ...cloudPlaylistTracks.map((t) => t.id),
           ])
+        }
+        playlistOfflineBreakdown={playlistOfflineBreakdown}
+        onRemovePlaylistOffline={(item) =>
+          handleDeleteOfflineIds(item.trackIds, item.name)
         }
         onExportLibrary={handleExportLibrary}
         onImportLibrary={handleImportLibrary}

@@ -4,7 +4,59 @@ import { Disc3, ListMusic, Music2, Play, Shuffle, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TrackListSkeleton } from "@/components/Skeletons";
 import { TrackRow } from "@/components/TrackRow";
+import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { db } from "@/lib/db";
+
+function HomeCoverImage({
+  src,
+  alt,
+  trackId,
+  isDownloaded = false,
+  fallbackIcon = "music",
+  iconClassName = "h-6 w-6",
+}: {
+  src?: string;
+  alt: string;
+  trackId?: string;
+  isDownloaded?: boolean;
+  fallbackIcon?: "music" | "disc" | "list";
+  iconClassName?: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const offlineUrl = useOfflineArtworkUrl(
+    trackId || "",
+    src || "",
+    Boolean(trackId && isDownloaded)
+  );
+  const resolvedSrc = offlineUrl || src || "";
+  const showImage = Boolean(resolvedSrc) && failedSrc !== resolvedSrc;
+
+  if (showImage) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={resolvedSrc}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailedSrc(resolvedSrc)}
+        className="h-full w-full object-cover transition group-hover:scale-105"
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-zinc-200/80 to-zinc-300/70 dark:from-zinc-800 dark:to-zinc-900 text-zinc-400 dark:text-zinc-500">
+      {fallbackIcon === "disc" ? (
+        <Disc3 className={iconClassName} />
+      ) : fallbackIcon === "list" ? (
+        <ListMusic className={iconClassName} />
+      ) : (
+        <Music2 className={iconClassName} />
+      )}
+    </div>
+  );
+}
 import type {
   DiscoverAlbum,
   DiscoverHomeFeed,
@@ -279,20 +331,12 @@ export function HomeFeed({
                 className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
               >
                 <div className="relative h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
-                  {t.image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={t.image}
-                      alt={t.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover transition group-hover:scale-105"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                      <Music2 className="h-6 w-6" />
-                    </div>
-                  )}
+                  <HomeCoverImage
+                    src={t.image}
+                    alt={t.title}
+                    trackId={t.id}
+                    isDownloaded={offlineIdSet.has(t.id)}
+                  />
                 </div>
                 <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   {t.title}
@@ -390,20 +434,11 @@ export function HomeFeed({
                         className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
                       >
                         <div className="h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
-                          {alb.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={alb.image}
-                              alt={alb.title}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-full w-full object-cover transition group-hover:scale-105"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                              <Disc3 className="h-6 w-6" />
-                            </div>
-                          )}
+                          <HomeCoverImage
+                            src={alb.image}
+                            alt={alb.title}
+                            fallbackIcon="disc"
+                          />
                         </div>
                         <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                           {alb.title}
@@ -431,20 +466,11 @@ export function HomeFeed({
                         className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
                       >
                         <div className="h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
-                          {pl.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={pl.image}
-                              alt={pl.title}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-full w-full object-cover transition group-hover:scale-105"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                              <ListMusic className="h-6 w-6" />
-                            </div>
-                          )}
+                          <HomeCoverImage
+                            src={pl.image}
+                            alt={pl.title}
+                            fallbackIcon="list"
+                          />
                         </div>
                         <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                           {pl.title}
@@ -497,20 +523,12 @@ export function HomeFeed({
                     className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
                   >
                     <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
-                      {chart.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={chart.image}
-                          alt={chart.title}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover transition group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                          <ListMusic className="h-8 w-8" />
-                        </div>
-                      )}
+                      <HomeCoverImage
+                        src={chart.image}
+                        alt={chart.title}
+                        fallbackIcon="list"
+                        iconClassName="h-8 w-8"
+                      />
                     </div>
                     <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                       {chart.title}
@@ -548,20 +566,12 @@ export function HomeFeed({
                       className="w-32 shrink-0 space-y-1.5 text-left group transition active:scale-95"
                     >
                       <div className="h-32 w-32 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
-                        {alb.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={alb.image}
-                            alt={alb.title}
-                            loading="lazy"
-                            decoding="async"
-                            className="h-full w-full object-cover transition group-hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                            <Disc3 className="h-8 w-8" />
-                          </div>
-                        )}
+                        <HomeCoverImage
+                          src={alb.image}
+                          alt={alb.title}
+                          fallbackIcon="disc"
+                          iconClassName="h-8 w-8"
+                        />
                       </div>
                       <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                         {alb.title}
@@ -591,20 +601,11 @@ export function HomeFeed({
                     className="flex w-20 shrink-0 flex-col items-center gap-1.5 text-center group transition active:scale-95"
                   >
                     <div className="h-16 w-16 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shadow-xs">
-                      {art.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={art.image}
-                          alt={art.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover transition group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                          <Music2 className="h-5 w-5" />
-                        </div>
-                      )}
+                      <HomeCoverImage
+                        src={art.image}
+                        alt={art.name}
+                        iconClassName="h-5 w-5"
+                      />
                     </div>
                     <p className="w-full truncate text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
                       {art.name}

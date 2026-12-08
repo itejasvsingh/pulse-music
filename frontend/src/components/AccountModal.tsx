@@ -26,6 +26,7 @@ import {
 } from "@/lib/firebase";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { formatBytes } from "@/lib/format";
+import type { PlaylistOfflineBreakdownItem } from "@/lib/offline-storage";
 import type { SaavnQuality, ThemeMode } from "@/lib/types";
 
 interface AccountModalProps {
@@ -45,6 +46,8 @@ interface AccountModalProps {
   onDownloadAllLibrary: () => void;
   onCancelBulkDownload: () => void;
   onCleanupOrphanedDownloads?: () => Promise<void>;
+  playlistOfflineBreakdown?: PlaylistOfflineBreakdownItem[];
+  onRemovePlaylistOffline?: (item: PlaylistOfflineBreakdownItem) => Promise<void>;
   onExportLibrary: () => Promise<void>;
   onImportLibrary: (file: File) => Promise<string>;
   onboardingPrompt?: boolean;
@@ -68,6 +71,8 @@ export function AccountModal({
   onDownloadAllLibrary,
   onCancelBulkDownload,
   onCleanupOrphanedDownloads,
+  playlistOfflineBreakdown = [],
+  onRemovePlaylistOffline,
   onExportLibrary,
   onImportLibrary,
   onboardingPrompt = false,
@@ -887,6 +892,41 @@ export function AccountModal({
                   <Trash2 className="h-3.5 w-3.5 text-zinc-500" />
                   Clean up unused offline tracks
                 </button>
+              )}
+              {playlistOfflineBreakdown.length > 0 && (
+                <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-2">
+                  <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    Storage by playlist
+                  </p>
+                  <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                    {playlistOfflineBreakdown.map((item) => (
+                      <div
+                        key={item.playlistId}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-white/70 dark:bg-zinc-900/60 px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-zinc-800 dark:text-zinc-200">
+                            {item.name}
+                          </p>
+                          <p className="text-[10px] text-zinc-400">
+                            {item.trackCount} {item.trackCount === 1 ? "track" : "tracks"} ·{" "}
+                            {formatBytes(item.bytes)}
+                          </p>
+                        </div>
+                        {onRemovePlaylistOffline && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void onRemovePlaylistOffline(item)}
+                            className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
               {bulkProgress && (
                 <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
