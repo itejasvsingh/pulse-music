@@ -17,7 +17,6 @@ import {
   PinOff,
   Play,
   Plus,
-  Radio,
   Shuffle,
   Sparkles,
   Trash2,
@@ -92,7 +91,6 @@ interface PlaylistsTabProps {
     exclude: boolean
   ) => void;
   onSmartReorderPlaylist?: () => void;
-  onOpenLiveJam?: () => void;
   onOpenAiPlaylist?: () => void;
   onGoToArtist?: (track: Track) => void;
   onGoToAlbum?: (track: Track) => void;
@@ -143,7 +141,6 @@ export function PlaylistsTab({
   onAssignPlaylistFolder,
   onToggleExcludeFromTaste,
   onSmartReorderPlaylist,
-  onOpenLiveJam,
   onOpenAiPlaylist,
   onGoToArtist,
   onGoToAlbum,
@@ -518,16 +515,6 @@ export function PlaylistsTab({
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   AI Playlist
-                </button>
-              )}
-              {onOpenLiveJam && (
-                <button
-                  type="button"
-                  onClick={onOpenLiveJam}
-                  className="inline-flex items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-200 dark:hover:bg-zinc-700 active:scale-95"
-                >
-                  <Radio className="h-3.5 w-3.5 text-cyan-500" />
-                  Live Jam
                 </button>
               )}
             </div>

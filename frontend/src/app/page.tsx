@@ -15,11 +15,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
-import { DownloadsTab } from "@/components/DownloadsTab";
-import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
-import { PlaylistsTab } from "@/components/PlaylistsTab";
+
+const DownloadsTab = dynamic(
+  () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
+  { ssr: false }
+);
+const LikesTab = dynamic(
+  () => import("@/components/LikesTab").then((m) => m.LikesTab),
+  { ssr: false }
+);
+const PlaylistsTab = dynamic(
+  () => import("@/components/PlaylistsTab").then((m) => m.PlaylistsTab),
+  { ssr: false }
+);
 
 const NowPlayingSheet = dynamic(
   () =>
@@ -43,10 +53,6 @@ const PlaylistPickerModal = dynamic(
     import("@/components/PlaylistPickerModal").then(
       (m) => m.PlaylistPickerModal
     ),
-  { ssr: false }
-);
-const LiveJamModal = dynamic(
-  () => import("@/components/LiveJamModal").then((m) => m.LiveJamModal),
   { ssr: false }
 );
 const AiPlaylistModal = dynamic(
@@ -297,8 +303,6 @@ export default function PulseApp() {
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
-  const [liveJamOpen, setLiveJamOpen] = useState(false);
-  const [jamRoomFromUrl, setJamRoomFromUrl] = useState<string | null>(null);
   const [aiPlaylistOpen, setAiPlaylistOpen] = useState(false);
   const [shareCardData, setShareCardData] = useState<{
     track: Track;
@@ -522,15 +526,6 @@ export default function PulseApp() {
   useEffect(() => {
     if (audioARef.current && !audioRef.current) {
       audioRef.current = audioARef.current;
-    }
-    if (typeof window !== "undefined") {
-      const jam = new URLSearchParams(window.location.search).get("jam");
-      if (jam && jam.trim()) {
-        setTimeout(() => {
-          setJamRoomFromUrl(jam.trim().toUpperCase());
-          setLiveJamOpen(true);
-        }, 0);
-      }
     }
   }, []);
 
@@ -912,6 +907,7 @@ export default function PulseApp() {
     handleClearAllDownloads,
     handleRestoreDownloads,
     handleDeleteOffline,
+    handleCleanupOrphanedDownloads,
   } = useOfflineDownloads({
     user,
     saavnQuality,
@@ -1879,7 +1875,7 @@ export default function PulseApp() {
             return;
           }
           const loadStandbyElement =
-            crossfadeSecondsRef.current > 0 &&
+            (gaplessEnabledRef.current || crossfadeSecondsRef.current > 0) &&
             (typeof document === "undefined" ||
               document.visibilityState === "visible");
           if (loadStandbyElement) {
@@ -4042,7 +4038,6 @@ export default function PulseApp() {
             onDeletePlaylist={handleDeletePlaylist}
             onOpenImportPlaylist={() => setImportPlaylistOpen(true)}
             onSmartReorderPlaylist={handleSmartReorderPlaylist}
-            onOpenLiveJam={() => setLiveJamOpen(true)}
             onOpenAiPlaylist={() => setAiPlaylistOpen(true)}
             onMovePlaylistTrack={handleMovePlaylistTrack}
             onRemoveTrackFromPlaylist={(track) =>
@@ -4377,6 +4372,12 @@ export default function PulseApp() {
           void handleDownloadBatch(allTracks);
         }}
         onCancelBulkDownload={handleCancelBulkDownload}
+        onCleanupOrphanedDownloads={() =>
+          handleCleanupOrphanedDownloads([
+            ...activeLikes.map((t) => t.id),
+            ...cloudPlaylistTracks.map((t) => t.id),
+          ])
+        }
         onExportLibrary={handleExportLibrary}
         onImportLibrary={handleImportLibrary}
         onboardingPrompt={onboardingPrompt}
@@ -4387,22 +4388,6 @@ export default function PulseApp() {
             setOnboardingPrompt(false);
           }
         }}
-      />
-
-      {/* Live Jam Room Modal */}
-      <LiveJamModal
-        open={liveJamOpen}
-        onClose={() => {
-          setLiveJamOpen(false);
-          setJamRoomFromUrl(null);
-        }}
-        userUid={user?.uid ?? null}
-        userName={
-          user ? formatUserIdentifier(user) : "Guest"
-        }
-        initialRoomCode={jamRoomFromUrl}
-        currentTrack={currentTrack}
-        onPlayTrack={(t) => playTrackList([t], 0)}
       />
 
       {/* AI Prompted Playlist Modal */}

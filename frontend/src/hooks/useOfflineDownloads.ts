@@ -15,6 +15,7 @@ import {
   STORAGE_FULL_MESSAGE,
 } from "@/lib/offline";
 import { enqueueOutboxOperation } from "@/lib/offline-outbox";
+import { formatBytes } from "@/lib/format";
 import type { SaavnQuality, Track } from "@/lib/types";
 
 interface UseOfflineDownloadsOptions {
@@ -339,6 +340,60 @@ export function useOfflineDownloads({
     [showToast, user]
   );
 
+  const handleCleanupOrphanedDownloads = useCallback(
+    async (extraProtectedIds?: Iterable<string>) => {
+      const [likedRows, playlistRows, offlineRows] = await Promise.all([
+        db.likedTracks.toArray(),
+        db.playlistTracks.toArray(),
+        db.offlineDownloads.toArray(),
+      ]);
+      const keepIds = new Set<string>();
+      for (const r of likedRows) keepIds.add(r.id);
+      for (const r of playlistRows) keepIds.add(r.id);
+      if (extraProtectedIds) {
+        for (const id of extraProtectedIds) keepIds.add(id);
+      }
+
+      const orphaned = offlineRows.filter((r) => !keepIds.has(r.id));
+      if (orphaned.length === 0) {
+        showToast("No unused offline tracks to clean up");
+        return;
+      }
+
+      let freedBytes = 0;
+      for (const r of orphaned) {
+        freedBytes += r.sizeBytes || 0;
+        revokeOfflineArtworkUrl(r.id);
+      }
+
+      const orphanIds = orphaned.map((r) => r.id);
+      await db.transaction(
+        "rw",
+        db.offlineDownloads,
+        db.offlineMeta,
+        db.streamCache,
+        async () => {
+          await db.offlineDownloads.bulkDelete(orphanIds);
+          await db.offlineMeta.bulkDelete(orphanIds);
+          await db.streamCache.bulkDelete(orphanIds);
+        }
+      );
+
+      if (user) {
+        await Promise.all(
+          orphanIds.map((id) =>
+            deleteCloudDownloadManifest(user.uid, id).catch(() => {})
+          )
+        );
+      }
+
+      showToast(
+        `Cleaned up ${orphaned.length} unused ${orphaned.length === 1 ? "track" : "tracks"} (${formatBytes(freedBytes)} freed)`
+      );
+    },
+    [showToast, user]
+  );
+
   return {
     restoringDownloads,
     downloadProgress,
@@ -352,5 +407,6 @@ export function useOfflineDownloads({
     handleClearAllDownloads,
     handleRestoreDownloads,
     handleDeleteOffline,
+    handleCleanupOrphanedDownloads,
   };
 }

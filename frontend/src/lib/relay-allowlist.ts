@@ -4,13 +4,6 @@ const ALLOWED_HTTPS_SUFFIXES = [
   "saavncdn.com",
   "googlevideo.com",
   "123tokyo.xyz",
-  "oceansaver.in",
-  "ytjar.info",
-  "yt-download.org",
-  "vdownloaders.com",
-  "loader.to",
-  "ddownr.com",
-  "cobalt.tools",
 ];
 
 const ALLOWED_EXACT_HTTPS_HOSTS = new Set([

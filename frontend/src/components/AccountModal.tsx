@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   LogOut,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -43,6 +44,7 @@ interface AccountModalProps {
   bulkProgress: BulkDownloadProgress | null;
   onDownloadAllLibrary: () => void;
   onCancelBulkDownload: () => void;
+  onCleanupOrphanedDownloads?: () => Promise<void>;
   onExportLibrary: () => Promise<void>;
   onImportLibrary: (file: File) => Promise<string>;
   onboardingPrompt?: boolean;
@@ -65,6 +67,7 @@ export function AccountModal({
   bulkProgress,
   onDownloadAllLibrary,
   onCancelBulkDownload,
+  onCleanupOrphanedDownloads,
   onExportLibrary,
   onImportLibrary,
   onboardingPrompt = false,
@@ -874,6 +877,17 @@ export function AccountModal({
                   </button>
                 )}
               </div>
+              {onCleanupOrphanedDownloads && offlineCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onCleanupOrphanedDownloads()}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-zinc-500" />
+                  Clean up unused offline tracks
+                </button>
+              )}
               {bulkProgress && (
                 <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                   Downloading {bulkProgress.completed + bulkProgress.failed}/

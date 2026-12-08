@@ -64,4 +64,12 @@ test("isAllowedRelayTarget rejects wildcard up.railway.app, userinfo tricks, non
     isAllowedRelayTarget(new URL("https://evil.example.com/audio.mp3")),
     false
   );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://cdn.cobalt.tools/audio.mp3")),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://dl.oceansaver.in/audio.mp3")),
+    false
+  );
 });

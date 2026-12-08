@@ -17,26 +17,6 @@ export interface Track {
   musicalKey?: string;
 }
 
-export interface JamRoomState {
-  roomCode: string;
-  name: string;
-  hostUid: string;
-  hostName: string;
-  isPlaying: boolean;
-  positionSec: number;
-  currentTrack: Track | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface JamQueueItem extends Track {
-  itemId: string;
-  addedByUid: string;
-  addedByName: string;
-  addedAt: number;
-  order: number;
-}
-
 export interface PlaylistFolder {
   id: string;
   name: string;
