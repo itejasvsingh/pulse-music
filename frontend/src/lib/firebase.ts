@@ -1,4 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
+import { generateJamRoomCode } from "./jam-room";
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -1821,7 +1822,7 @@ export async function createJamRoom(
 ): Promise<string> {
   const fb = ensureFirebase();
   if (!fb) throw new Error("Firebase is not configured");
-  const roomCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const roomCode = generateJamRoomCode(8);
   const now = Date.now();
   await setDoc(doc(fb.firestore, "jamRooms", roomCode), {
     roomCode,
