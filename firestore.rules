@@ -432,7 +432,8 @@ service cloud.firestore {
 
     // Live Jam Rooms: authenticated users can read rooms; only the host can create, update, or delete.
     match /jamRooms/{roomId} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated();
+      allow list: if false;
       allow create: if isAuthenticated() &&
         isValidJamRoom(request.resource.data) &&
         request.resource.data.hostUid == request.auth.uid;
