@@ -29,6 +29,7 @@ from ytmusicapi import YTMusic
 from phone_auth import (
     error_response as phone_error_response,
     link_pin_account_sync,
+    login_linked_email_sync,
     login_phone_pin_sync,
     login_pin_sync,
     signup_phone_pin_sync,
@@ -1277,6 +1278,30 @@ async def auth_phone_login(payload: PhonePinRequest):
     try:
         status, body = await asyncio.to_thread(
             login_phone_pin_sync, payload.phoneNumber, payload.pin
+        )
+        if status != 200:
+            return phone_error_response(status, body)
+        return body
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict):
+            return phone_error_response(exc.status_code, exc.detail)
+        raise
+
+
+class LinkedEmailLoginRequest(BaseModel):
+    email: str
+    password: str
+    firebaseApiKey: str
+
+
+@app.post("/api/auth/linked-login", dependencies=[Depends(verify_secret)])
+async def auth_linked_login(payload: LinkedEmailLoginRequest):
+    try:
+        status, body = await asyncio.to_thread(
+            login_linked_email_sync,
+            payload.email,
+            payload.password,
+            payload.firebaseApiKey,
         )
         if status != 200:
             return phone_error_response(status, body)

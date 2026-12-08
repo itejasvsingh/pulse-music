@@ -7,6 +7,7 @@ import {
   linkWithCredential,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signOut,
   updateEmail,
@@ -33,7 +34,6 @@ import {
   setDoc,
   updateDoc,
   waitForPendingWrites,
-  where,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
@@ -274,19 +274,6 @@ async function upsertUserProfile(
   if (fields.linkedEmail) payload.linkedEmail = fields.linkedEmail;
   if (fields.phoneNumber) payload.phoneNumber = fields.phoneNumber;
   await setDoc(doc(fb.firestore, "users", uid), payload, { merge: true });
-  const lookupEmail = (fields.linkedEmail || fields.email)?.trim().toLowerCase();
-  const lookupPhone = fields.phoneNumber?.trim().replace(/\D/g, "");
-  if (lookupEmail && lookupPhone) {
-    await setDoc(
-      doc(fb.firestore, "emailLookups", lookupEmail),
-      {
-        uid,
-        phoneNumber: lookupPhone,
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    ).catch(() => {});
-  }
 }
 
 export async function getUserProfile(
@@ -432,52 +419,6 @@ export async function signInPinAccount(params: {
     }
   };
 
-  const findPhoneForLinkedEmail = async (
-    targetEmail: string
-  ): Promise<string | null> => {
-    try {
-      const lookupSnap = await getDoc(
-        doc(fb.firestore, "emailLookups", targetEmail)
-      );
-      if (lookupSnap.exists()) {
-        const phone = (lookupSnap.data() as { phoneNumber?: unknown }).phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-    } catch {
-      // Fall through to users query
-    }
-
-    try {
-      const usersRef = collection(fb.firestore, "users");
-      const linkedSnap = await getDocs(
-        query(usersRef, where("linkedEmail", "==", targetEmail), limit(1))
-      );
-      if (!linkedSnap.empty) {
-        const phone = (linkedSnap.docs[0].data() as { phoneNumber?: unknown })
-          .phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-
-      const emailSnap = await getDocs(
-        query(usersRef, where("email", "==", targetEmail), limit(1))
-      );
-      if (!emailSnap.empty) {
-        const phone = (emailSnap.docs[0].data() as { phoneNumber?: unknown })
-          .phoneNumber;
-        if (typeof phone === "string" && phone.replace(/\D/g, "")) {
-          return phone.replace(/\D/g, "");
-        }
-      }
-    } catch {
-      // Ignore query errors; original auth error will be surfaced
-    }
-    return null;
-  };
-
   let user: User;
   try {
     user = await trySignInWithSecretVariants(email);
@@ -491,11 +432,22 @@ export async function signInPinAccount(params: {
       isEmailInput &&
       (code === "auth/invalid-credential" || code === "auth/user-not-found")
     ) {
-      const linkedPhone = await findPhoneForLinkedEmail(
-        trimmedIdentifier.toLowerCase()
-      );
-      if (linkedPhone) {
-        user = await trySignInWithSecretVariants(toFirebaseAuthEmail(linkedPhone));
+      const res = await fetch("/api/auth/linked-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: trimmedIdentifier.toLowerCase(),
+          password: trimmedSecret,
+        }),
+      }).catch(() => null);
+      if (res?.ok) {
+        const data = (await res.json().catch(() => ({}))) as { token?: string };
+        if (data.token) {
+          const cred = await signInWithCustomToken(fb.auth, data.token);
+          user = cred.user;
+        } else {
+          throw err;
+        }
       } else {
         throw err;
       }

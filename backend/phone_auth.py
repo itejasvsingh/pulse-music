@@ -612,5 +612,83 @@ def login_phone_pin_sync(phone_raw: str, pin_raw: str) -> Tuple[int, Dict[str, A
     return login_pin_sync(phone_raw, pin_raw)
 
 
+def login_linked_email_sync(
+    email_raw: str,
+    password_raw: str,
+    firebase_api_key: str,
+) -> Tuple[int, Dict[str, Any]]:
+    import httpx
+
+    email = normalize_email(email_raw)
+    trimmed_secret = (password_raw or "").strip()
+    api_key = (firebase_api_key or "").strip()
+    if not trimmed_secret or not api_key:
+        return 400, {
+            "code": "MISSING_CREDENTIAL",
+            "detail": "Email, password, and Firebase API key are required.",
+        }
+
+    fb_auth, db = _get_firebase_clients()
+    if fb_auth is None or db is None:
+        return 501, {
+            "code": "PHONE_AUTH_UNCONFIGURED",
+            "detail": "Linked-email authentication is not configured on this server.",
+        }
+
+    phone_digits = ""
+    lookup_snap = db.collection("emailLookups").document(email).get()
+    if lookup_snap.exists:
+        raw_phone = str((lookup_snap.to_dict() or {}).get("phoneNumber") or "")
+        phone_digits = re.sub(r"\D", "", raw_phone)
+
+    if not phone_digits:
+        for field in ("linkedEmail", "email"):
+            docs = db.collection("users").where(field, "==", email).limit(1).get()
+            if docs:
+                raw_phone = str((docs[0].to_dict() or {}).get("phoneNumber") or "")
+                phone_digits = re.sub(r"\D", "", raw_phone)
+                if phone_digits:
+                    break
+
+    if not phone_digits:
+        return 401, {
+            "code": "INVALID_CREDENTIALS",
+            "detail": "Invalid email or password.",
+        }
+
+    synthetic_email = f"phone_{phone_digits}@phone.pulse.app"
+    candidates = (
+        [f"pulse_{trimmed_secret}", f"p_{trimmed_secret}"]
+        if len(trimmed_secret) < 6
+        else [trimmed_secret]
+    )
+
+    verify_url = (
+        f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
+    )
+    for candidate in candidates:
+        try:
+            resp = httpx.post(
+                verify_url,
+                json={
+                    "email": synthetic_email,
+                    "password": candidate,
+                    "returnSecureToken": True,
+                },
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                local_id = str(resp.json().get("localId") or "")
+                if local_id:
+                    return 200, {"token": _mint_custom_token(fb_auth, local_id)}
+        except Exception:
+            continue
+
+    return 401, {
+        "code": "INVALID_CREDENTIALS",
+        "detail": "Invalid email or password.",
+    }
+
+
 def error_response(status: int, payload: Dict[str, Any]) -> JSONResponse:
     return JSONResponse(status_code=status, content=payload)

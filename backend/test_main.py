@@ -799,6 +799,87 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(store[doc_id]["failedAttempts"], 5)
         self.assertGreater(store[doc_id]["lockedUntil"], 0)
 
+    def test_linked_email_login_mints_token_without_leaking_phone(self) -> None:
+        class FakeSnap:
+            def __init__(self, data):
+                self.exists = data is not None
+                self._data = data
+
+            def to_dict(self):
+                return dict(self._data or {})
+
+        class FakeDocRef:
+            def __init__(self, col_name, doc_id):
+                self._col = col_name
+                self._id = doc_id
+
+            def get(self):
+                if self._col == "emailLookups" and self._id == "user@example.com":
+                    return FakeSnap({"phoneNumber": "9876543210", "uid": "u123"})
+                return FakeSnap(None)
+
+        class FakeQuery:
+            def limit(self, n):
+                return self
+
+            def get(self):
+                return []
+
+        class FakeCollection:
+            def __init__(self, name):
+                self._name = name
+
+            def document(self, doc_id):
+                return FakeDocRef(self._name, doc_id)
+
+            def where(self, *args):
+                return FakeQuery()
+
+        class FakeDB:
+            def collection(self, name):
+                return FakeCollection(name)
+
+        fake_auth = MagicMock()
+        fake_auth.create_custom_token.return_value = b"linked-custom-token"
+
+        ok_resp = MagicMock(status_code=200)
+        ok_resp.json.return_value = {"localId": "u123"}
+        bad_resp = MagicMock(status_code=400)
+
+        with patch("phone_auth._get_firebase_clients", return_value=(fake_auth, FakeDB())), patch(
+            "httpx.post", return_value=ok_resp
+        ) as mock_post:
+            res = self.client.post(
+                "/api/auth/linked-login",
+                json={
+                    "email": "User@Example.com",
+                    "password": "1234",
+                    "firebaseApiKey": "fake-key",
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json(), {"token": "linked-custom-token"})
+            _, kwargs = mock_post.call_args
+            self.assertEqual(kwargs["json"]["email"], "phone_9876543210@phone.pulse.app")
+            self.assertEqual(kwargs["json"]["password"], "pulse_1234")
+
+        with patch("phone_auth._get_firebase_clients", return_value=(fake_auth, FakeDB())), patch(
+            "httpx.post", return_value=bad_resp
+        ):
+            res_bad = self.client.post(
+                "/api/auth/linked-login",
+                json={
+                    "email": "user@example.com",
+                    "password": "wrong",
+                    "firebaseApiKey": "fake-key",
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(res_bad.status_code, 401)
+            self.assertNotIn("9876543210", res_bad.text)
+            self.assertNotIn("u123", res_bad.text)
+
 
 if __name__ == "__main__":
     unittest.main()
