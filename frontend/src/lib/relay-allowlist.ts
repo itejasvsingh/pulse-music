@@ -10,7 +10,6 @@ export const RELAY_CORS_HEADERS: Record<string, string> = {
 const ALLOWED_HTTPS_SUFFIXES = [
   "saavncdn.com",
   "googlevideo.com",
-  "up.railway.app",
   "123tokyo.xyz",
   "oceansaver.in",
   "ytjar.info",

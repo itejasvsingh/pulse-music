@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isAllowedRelayTarget } from "./relay-allowlist.ts";
 
-test("isAllowedRelayTarget allows HTTPS up.railway.app and specific progress host", () => {
+test("isAllowedRelayTarget allows specific progress host, CDNs, and backend /api/audio/", () => {
   assert.equal(
     isAllowedRelayTarget(
       new URL("https://youtube-api-progress-copy-development.up.railway.app/dl/abc")
@@ -10,7 +10,10 @@ test("isAllowedRelayTarget allows HTTPS up.railway.app and specific progress hos
     true
   );
   assert.equal(
-    isAllowedRelayTarget(new URL("https://my-audio-worker.up.railway.app/file.m4a")),
+    isAllowedRelayTarget(
+      new URL("https://my-backend.example.com/api/audio/abc"),
+      "https://my-backend.example.com"
+    ),
     true
   );
   assert.equal(
@@ -27,7 +30,18 @@ test("isAllowedRelayTarget allows HTTPS up.railway.app and specific progress hos
   );
 });
 
-test("isAllowedRelayTarget rejects non-HTTPS railway URLs, private IPs, and unknown hosts", () => {
+test("isAllowedRelayTarget rejects wildcard up.railway.app, userinfo tricks, non-HTTPS, private IPs, and unknown hosts", () => {
+  assert.equal(
+    isAllowedRelayTarget(new URL("https://my-audio-worker.up.railway.app/file.m4a")),
+    false
+  );
+  assert.equal(
+    isAllowedRelayTarget(
+      new URL("https://my-backend.example.com@evil.up.railway.app/api/audio/abc"),
+      "https://my-backend.example.com"
+    ),
+    false
+  );
   assert.equal(
     isAllowedRelayTarget(
       new URL("http://youtube-api-progress-copy-development.up.railway.app/dl/abc")

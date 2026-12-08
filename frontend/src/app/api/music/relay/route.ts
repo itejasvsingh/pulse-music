@@ -61,8 +61,17 @@ export async function GET(request: NextRequest) {
     upstreamHeaders["Referer"] = "https://www.jiosaavn.com/";
   }
   const secret = process.env.PULSE_API_SECRET || "";
-  if (backendUrl && secret && parsed.toString().startsWith(backendUrl)) {
-    upstreamHeaders["X-Pulse-Secret"] = secret;
+  if (backendUrl && secret) {
+    try {
+      if (
+        parsed.origin === new URL(backendUrl).origin &&
+        parsed.pathname.startsWith("/api/audio/")
+      ) {
+        upstreamHeaders["X-Pulse-Secret"] = secret;
+      }
+    } catch {
+      // Ignore invalid backend URL
+    }
   }
   const rangeHeader = request.headers.get("range");
   if (rangeHeader) {
