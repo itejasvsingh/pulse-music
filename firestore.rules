@@ -414,20 +414,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Exact-key lookup for linked email -> phoneNumber during unauthenticated sign-in.
-    // Enumeration via list is disabled; writes are restricted to the owning user.
+    // Legacy emailLookups collection: only readable/writable by backend Admin SDK.
     match /emailLookups/{emailKey} {
-      allow get: if true;
-      allow list: if false;
-      allow create: if isAuthenticated() &&
-        isValidEmailLookup(request.resource.data) &&
-        request.resource.data.uid == request.auth.uid;
-      allow update: if isAuthenticated() &&
-        isValidEmailLookup(request.resource.data) &&
-        request.resource.data.uid == request.auth.uid &&
-        resource.data.uid == request.auth.uid;
-      allow delete: if isAuthenticated() &&
-        resource.data.uid == request.auth.uid;
+      allow read, write: if false;
     }
 
     // Live Jam Rooms: authenticated users can read rooms; only the host can create, update, or delete.
