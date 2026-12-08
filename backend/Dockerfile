@@ -21,6 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY main.py .
+COPY phone_auth.py .
 COPY start.sh .
 RUN chmod +x /app/start.sh
 
