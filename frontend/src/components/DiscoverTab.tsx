@@ -65,6 +65,8 @@ interface DiscoverTabProps {
   onAddToPlaylist: (track: Track) => void;
   onGoToArtist?: (track: Track) => void;
   onGoToAlbum?: (track: Track) => void;
+  isOnline?: boolean;
+  onOpenDownloads?: () => void;
 }
 
 export function DiscoverTab({
@@ -105,6 +107,8 @@ export function DiscoverTab({
   onAddToPlaylist,
   onGoToArtist,
   onGoToAlbum,
+  isOnline = true,
+  onOpenDownloads,
 }: DiscoverTabProps) {
   const swipeBackHandlers = useSwipeBack(onPopDiscoverView, Boolean(discoverView));
 
@@ -255,6 +259,8 @@ export function DiscoverTab({
             onDownload={onDownload}
             onCancelDownload={onCancelDownload}
             onAddToPlaylist={onAddToPlaylist}
+            isOnline={isOnline}
+            onOpenDownloads={onOpenDownloads}
           />
         )
       )}

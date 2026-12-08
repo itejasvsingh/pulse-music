@@ -3964,6 +3964,8 @@ export default function PulseApp() {
             onDownloadBatch={handleDownloadBatch}
             currentTrackId={currentTrack?.id}
             isPlaying={isPlaying}
+            isOnline={isOnline}
+            onOpenDownloads={() => setActiveTab("downloads")}
             likedIdSet={likedIdSet}
             offlineIdSet={offlineIdSet}
             downloadProgress={downloadProgress}

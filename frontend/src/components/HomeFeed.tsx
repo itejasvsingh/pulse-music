@@ -87,6 +87,8 @@ interface HomeFeedProps {
   onDownload: (track: Track) => void;
   onCancelDownload: (track: Track) => void;
   onAddToPlaylist: (track: Track) => void;
+  isOnline?: boolean;
+  onOpenDownloads?: () => void;
 }
 
 type TrendingTab = "all" | "spotify" | "hindi" | "punjabi" | "tamil";
@@ -120,6 +122,8 @@ export function HomeFeed({
   onDownload,
   onCancelDownload,
   onAddToPlaylist,
+  isOnline = true,
+  onOpenDownloads,
 }: HomeFeedProps) {
   const [feed, setFeed] = useState<DiscoverHomeFeed | null>(null);
   const [loading, setLoading] = useState(true);
@@ -260,6 +264,71 @@ export function HomeFeed({
       setCategoryLoading(false);
     }
   };
+
+  if (!isOnline) {
+    const offlineRecent = recentlyPlayed.filter((t) => offlineIdSet.has(t.id));
+    return (
+      <div className="space-y-6 pb-4">
+        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/70 p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+              <WifiOff className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Offline Mode
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Live charts pause offline. Your downloaded songs are ready to play.
+              </p>
+            </div>
+          </div>
+          {onOpenDownloads && (
+            <button
+              type="button"
+              onClick={onOpenDownloads}
+              className="pulse-accent-btn shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95"
+            >
+              Downloads
+            </button>
+          )}
+        </div>
+
+        {offlineRecent.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+              Recently Played Offline
+            </h2>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+              {offlineRecent.map((t, idx) => (
+                <button
+                  key={`${t.id}-${idx}`}
+                  type="button"
+                  onClick={() => onPlayRecent(offlineRecent, idx)}
+                  className="w-28 shrink-0 space-y-1.5 text-left group transition active:scale-95"
+                >
+                  <div className="relative h-28 w-28 overflow-hidden rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800 shadow-xs">
+                    <HomeCoverImage
+                      src={t.image}
+                      alt={t.title}
+                      trackId={t.id}
+                      isDownloaded={true}
+                    />
+                  </div>
+                  <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    {t.title}
+                  </p>
+                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {t.artist}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  }
 
   if (loading && !feed) {
     return (
