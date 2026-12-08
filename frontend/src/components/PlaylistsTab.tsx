@@ -22,7 +22,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PullDownFilterBar } from "@/components/PullDownFilterBar";
 import { TrackRow } from "@/components/TrackRow";
 import { VirtualizedTrackList } from "@/components/VirtualizedTrackList";
@@ -151,6 +151,26 @@ export function PlaylistsTab({
   const [menuPlaylistId, setMenuPlaylistId] = useState<string | number | null>(
     null
   );
+  useEffect(() => {
+    if (menuPlaylistId === null) return;
+    const handleOutside = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest?.("[data-playlist-menu]")) {
+        setMenuPlaylistId(null);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuPlaylistId(null);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuPlaylistId]);
   const [activeFolderId, setActiveFolderId] = useState<string>("all");
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -776,6 +796,7 @@ export function PlaylistsTab({
                     </button>
                     <button
                       type="button"
+                      data-playlist-menu="true"
                       onClick={() =>
                         setMenuPlaylistId((prev) =>
                           prev === pl.id ? null : (pl.id ?? null)
@@ -787,7 +808,10 @@ export function PlaylistsTab({
                       <MoreVertical className="h-4 w-4" />
                     </button>
                     {menuOpen && pl.id && (
-                      <div className="absolute right-3 top-14 z-20 min-w-[200px] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1 shadow-lg">
+                      <div
+                        data-playlist-menu="true"
+                        className="absolute right-3 top-14 z-20 min-w-[200px] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1 shadow-lg"
+                      >
                         {onTogglePin && (
                           <button
                             type="button"

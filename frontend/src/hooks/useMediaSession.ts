@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import { getMediaSessionArtworkUrl } from "@/lib/offline";
 import type { Track } from "@/lib/types";
 
@@ -244,7 +244,7 @@ export function useMediaSession({
     reportPlayRejection,
   ]);
 
-  useEffect(() => {
+  const registerMediaSessionActions = useCallback(() => {
     if (!("mediaSession" in navigator)) return;
 
     const safeSetAction = (
@@ -335,20 +335,26 @@ export function useMediaSession({
       }
     });
 
+    // Clear 10s skip handlers first and register track skip handlers so lockscreen
+    // shows Previous / Next track instead of +/-10s skip buttons.
+    safeSetAction("seekbackward", null);
+    safeSetAction("seekforward", null);
     safeSetAction("nexttrack", () => {
       handlersRef.current.handleNext();
     });
     safeSetAction("previoustrack", () => {
       handlersRef.current.handlePrev();
     });
-    safeSetAction("seekbackward", null);
-    safeSetAction("seekforward", null);
     safeSetAction("seekto", (details) => {
       if (typeof details.seekTime === "number") {
         handlersRef.current.handleSeek(details.seekTime);
       }
     });
   }, [audioRef, currentTrackRef, setIsPlaying, userPausedRef, wasInterruptedRef]);
+
+  useEffect(() => {
+    registerMediaSessionActions();
+  }, [registerMediaSessionActions, currentTrack?.id, isPlaying]);
 
   useEffect(() => {
     if (

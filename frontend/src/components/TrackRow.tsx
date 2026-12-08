@@ -80,6 +80,7 @@ export const TrackRow = memo(function TrackRow({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<HTMLDivElement | null>(null);
   const queueRevealRef = useRef<HTMLDivElement | null>(null);
   const rightRevealRef = useRef<HTMLDivElement | null>(null);
@@ -130,6 +131,29 @@ export const TrackRow = memo(function TrackRow({
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
   const canSwipeLeft = Boolean(onRemove) || enableSwipeLike;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (event: PointerEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(event.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuOpen]);
 
   const cancelLongPress = () => {
     if (dragRef.current.longPressId !== null) {
@@ -487,7 +511,7 @@ export const TrackRow = memo(function TrackRow({
           )}
         </button>
 
-        <div className="relative">
+        <div ref={menuContainerRef} className="relative">
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
@@ -497,12 +521,7 @@ export const TrackRow = memo(function TrackRow({
             <MoreVertical className="h-4 w-4" />
           </button>
           {menuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setMenuOpen(false)}
-              />
-              <div className="absolute right-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl py-1 shadow-xl">
+            <div className="absolute right-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl py-1 shadow-xl">
                 {/* Quick 4-Icon Row matching Apple Music song menu */}
                 <div className="grid grid-cols-4 gap-1 border-b border-zinc-100 dark:border-zinc-800 px-2 pb-1.5 pt-1">
                   <button
@@ -726,7 +745,6 @@ export const TrackRow = memo(function TrackRow({
                   </button>
                 )}
               </div>
-            </>
           )}
         </div>
 
