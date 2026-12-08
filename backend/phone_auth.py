@@ -178,16 +178,38 @@ def _verify_secret_with_lockout(
         }
 
     if not verify_pin(secret, stored_hash):
-        failed = int(data.get("failedAttempts") or 0) + 1
-        update_fields: Dict[str, Any] = {"failedAttempts": failed}
-        if failed >= MAX_FAILED_ATTEMPTS:
-            update_fields["lockedUntil"] = now_ms + LOCKOUT_MS
+        client = getattr(doc_ref, "_client", None)
+        if client is not None and hasattr(client, "transaction"):
+            from firebase_admin import firestore
+
+            @firestore.transactional
+            def _record_failed_attempt(transaction, ref):
+                snap = ref.get(transaction=transaction)
+                snap_data = snap.to_dict() if snap.exists else {}
+                existing_locked = int(snap_data.get("lockedUntil") or 0)
+                if existing_locked > now_ms:
+                    return True, int(snap_data.get("failedAttempts") or MAX_FAILED_ATTEMPTS)
+                failed_count = int(snap_data.get("failedAttempts") or 0) + 1
+                fields: Dict[str, Any] = {"failedAttempts": failed_count}
+                if failed_count >= MAX_FAILED_ATTEMPTS:
+                    fields["lockedUntil"] = now_ms + LOCKOUT_MS
+                transaction.update(ref, fields)
+                return failed_count >= MAX_FAILED_ATTEMPTS, failed_count
+
+            locked_now, failed = _record_failed_attempt(client.transaction(), doc_ref)
+        else:
+            failed = int(data.get("failedAttempts") or 0) + 1
+            update_fields: Dict[str, Any] = {"failedAttempts": failed}
+            locked_now = failed >= MAX_FAILED_ATTEMPTS
+            if locked_now:
+                update_fields["lockedUntil"] = now_ms + LOCKOUT_MS
             doc_ref.update(update_fields)
+
+        if locked_now:
             return 429, {
                 "code": "LOCKED_OUT",
                 "detail": f"Too many wrong {kind_label} attempts. Account locked for 15 minutes.",
             }
-        doc_ref.update(update_fields)
         return 401, {
             "code": "WRONG_PIN" if kind_label == "PIN" else "WRONG_PASSWORD",
             "detail": f"Incorrect {kind_label} ({MAX_FAILED_ATTEMPTS - failed} attempt(s) remaining).",

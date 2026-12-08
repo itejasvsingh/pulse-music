@@ -643,6 +643,162 @@ class PulseBackendTests(unittest.TestCase):
             self.assertEqual(res_new_pin.status_code, 200)
             self.assertEqual(res_new_pin.json()["uid"], uid)
 
+    def test_relay_rejects_redirects_and_disables_follow_redirects(self) -> None:
+        class FakeRedirectResp:
+            status_code = 302
+            headers = {"location": "http://127.0.0.1/secret"}
+
+            async def aread(self):
+                return b""
+
+            async def aclose(self):
+                return None
+
+        mock_client = MagicMock()
+        mock_client.build_request.return_value = MagicMock()
+        mock_client.send = AsyncMock(return_value=FakeRedirectResp())
+
+        import hashlib
+        import hmac
+
+        url = "https://aac.saavncdn.com/test/song.mp4"
+        exp = int(time.time()) + 60
+        msg = f"relay:{url}:{exp}"
+        sig = hmac.new(
+            main.PULSE_API_SECRET.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+
+        with patch("main.get_http_client", return_value=mock_client), patch(
+            "main._validate_relay_url_sync", return_value=None
+        ):
+            res = self.client.get(
+                f"/api/relay?url={url}&exp={exp}&sig={sig}",
+            )
+        self.assertEqual(res.status_code, 502)
+        self.assertIn("HTTP 302", res.json()["detail"])
+        _, kwargs = mock_client.send.call_args
+        self.assertIs(kwargs.get("follow_redirects"), False)
+
+    def test_resolve_locks_cleaned_up_after_release(self) -> None:
+        vid = "lockCleanup1"
+        main.resolved_url_cache._store.pop(vid, None)
+        main._resolve_locks.pop(vid, None)
+        with patch(
+            "main._extract_stream_fast",
+            new=AsyncMock(return_value=({"url": "https://example.com/a.m4a"}, "android_vr")),
+        ):
+            info, _ = asyncio.run(main._resolve_video_url(vid))
+        self.assertEqual(info["url"], "https://example.com/a.m4a")
+        self.assertNotIn(vid, main._resolve_locks)
+
+    def test_enforce_cache_lru_sorts_by_mtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            old_file = tmp_path / "old.m4a"
+            new_file = tmp_path / "new.m4a"
+            old_file.write_bytes(b"a" * 60)
+            new_file.write_bytes(b"b" * 60)
+            now = time.time()
+            os.utime(old_file, (now, now - 100))
+            os.utime(new_file, (now - 500, now))
+
+            with patch.object(main, "CACHE_DIR", tmp_path), patch.object(
+                main, "CACHE_MAX_BYTES", 80
+            ):
+                main._enforce_cache_lru()
+
+            self.assertFalse(old_file.exists())
+            self.assertTrue(new_file.exists())
+
+    def test_transactional_lockout_prevents_concurrent_bypass(self) -> None:
+        import concurrent.futures
+        import threading
+
+        store = {}
+        pin_hash = phone_auth.hash_pin("7391")
+        doc_id, uid = phone_auth.phone_doc_id_and_uid("+919876543210")
+        store[doc_id] = {
+            "phoneNumber": "+919876543210",
+            "pinHash": pin_hash,
+            "uid": uid,
+            "failedAttempts": 0,
+            "lockedUntil": 0,
+        }
+        tx_lock = threading.Lock()
+
+        class FakeSnap:
+            def __init__(self, key):
+                self.exists = key in store
+                self._key = key
+
+            def to_dict(self):
+                return dict(store[self._key])
+
+        class FakeTx:
+            def __init__(self):
+                self._id = b"fake-tx"
+                self._read_only = False
+                self._max_attempts = 1
+
+            def _begin(self, retry_id=None):
+                tx_lock.acquire()
+
+            def _commit(self):
+                tx_lock.release()
+                return []
+
+            def _rollback(self):
+                if tx_lock.locked():
+                    tx_lock.release()
+
+            def _clean_up(self):
+                if tx_lock.locked():
+                    tx_lock.release()
+
+            @property
+            def in_progress(self):
+                return tx_lock.locked()
+
+            def update(self, ref, fields):
+                store[ref._key].update(fields)
+
+        class FakeDocRef:
+            def __init__(self, key, client):
+                self._key = key
+                self._client = client
+
+            def get(self, transaction=None):
+                return FakeSnap(self._key)
+
+            def update(self, fields):
+                store[self._key].update(fields)
+
+        class FakeDB:
+            def collection(self, name):
+                return self
+
+            def document(self, key):
+                return FakeDocRef(key, self)
+
+            def transaction(self):
+                return FakeTx()
+
+        fake_db = FakeDB()
+        doc_ref = fake_db.document(doc_id)
+
+        def attempt_wrong():
+            return phone_auth._verify_secret_with_lockout(
+                doc_ref, dict(store[doc_id]), "0000", "pinHash", "PIN"
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: attempt_wrong(), range(6)))
+
+        statuses = [r[0] for r in results if r is not None]
+        self.assertGreaterEqual(statuses.count(429), 2)
+        self.assertEqual(store[doc_id]["failedAttempts"], 5)
+        self.assertGreater(store[doc_id]["lockedUntil"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

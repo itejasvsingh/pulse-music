@@ -95,7 +95,7 @@ class TTLCache:
 
 
 resolved_url_cache = TTLCache(ttl_seconds=RESOLVED_URL_TTL_SECONDS)
-_resolve_locks: Dict[str, asyncio.Lock] = {}
+_resolve_locks: Dict[str, List[Any]] = {}
 _resolve_locks_guard = threading.Lock()
 
 PULSE_API_SECRET = os.getenv("PULSE_API_SECRET", "").strip()
@@ -103,13 +103,23 @@ if not PULSE_API_SECRET:
     raise RuntimeError("PULSE_API_SECRET environment variable must be set")
 
 
-def _get_resolve_lock(video_id: str) -> asyncio.Lock:
+def _acquire_resolve_lock_entry(video_id: str) -> List[Any]:
     with _resolve_locks_guard:
-        lock = _resolve_locks.get(video_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            _resolve_locks[video_id] = lock
-        return lock
+        entry = _resolve_locks.get(video_id)
+        if entry is None:
+            entry = [asyncio.Lock(), 0]
+            _resolve_locks[video_id] = entry
+        entry[1] += 1
+        return entry
+
+
+def _release_resolve_lock_entry(video_id: str, entry: List[Any], acquired: bool) -> None:
+    if acquired:
+        entry[0].release()
+    with _resolve_locks_guard:
+        entry[1] -= 1
+        if entry[1] <= 0 and _resolve_locks.get(video_id) is entry:
+            _resolve_locks.pop(video_id, None)
 
 
 def _get_rss_mb() -> float:
@@ -323,7 +333,7 @@ def _enforce_cache_lru(protected_path: Optional[Path] = None) -> None:
         except OSError:
             continue
         total_size += stat.st_size
-        files.append((stat.st_atime or stat.st_mtime, stat.st_size, entry))
+        files.append((stat.st_mtime, stat.st_size, entry))
 
     if total_size <= CACHE_MAX_BYTES:
         return
@@ -699,16 +709,18 @@ async def _resolve_video_url(
         if cached is not None:
             return cached, 0
 
-    lock = _get_resolve_lock(video_id)
+    entry = _acquire_resolve_lock_entry(video_id)
+    acquired = False
     try:
-        await asyncio.wait_for(lock.acquire(), timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Timed out waiting for concurrent stream resolution",
-        ) from exc
+        try:
+            await asyncio.wait_for(entry[0].acquire(), timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
+            acquired = True
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail="Timed out waiting for concurrent stream resolution",
+            ) from exc
 
-    try:
         if not force_refresh:
             cached = resolved_url_cache.get(video_id)
             if cached is not None:
@@ -720,7 +732,7 @@ async def _resolve_video_url(
         resolved_url_cache.set(video_id, info)
         return info, elapsed_ms
     finally:
-        lock.release()
+        _release_resolve_lock_entry(video_id, entry, acquired)
 
 
 def _remux_to_m4a_sync(src_path: Path, dst_path: Path) -> None:
@@ -1183,7 +1195,7 @@ async def proxy_audio_stream(
 
         req = client.build_request("GET", info["url"], headers=headers)
         try:
-            upstream = await client.send(req, stream=True)
+            upstream = await client.send(req, stream=True, follow_redirects=False)
         except Exception as exc:
             if attempt == 0:
                 resolved_url_cache.delete(video_id)
@@ -1504,7 +1516,7 @@ async def relay_audio(
             timeout=httpx.Timeout(connect=5.0, read=20.0, write=12.0, pool=5.0),
         )
         try:
-            upstream = await client.send(req, stream=True)
+            upstream = await client.send(req, stream=True, follow_redirects=False)
         except Exception as exc:
             if attempt < len(retry_delays):
                 await asyncio.sleep(retry_delays[attempt])
@@ -1586,38 +1598,3 @@ async def relay_audio(
         status_code=upstream.status_code,
         headers=resp_headers,
     )
-
-
-class PhonePinRequest(BaseModel):
-    phoneNumber: str
-    pin: str
-
-
-@app.post("/api/auth/phone/signup", dependencies=[Depends(verify_secret)])
-async def auth_phone_signup(payload: PhonePinRequest):
-    try:
-        status, body = await asyncio.to_thread(
-            signup_phone_pin_sync, payload.phoneNumber, payload.pin
-        )
-        if status != 200:
-            return phone_error_response(status, body)
-        return body
-    except HTTPException as exc:
-        if isinstance(exc.detail, dict):
-            return phone_error_response(exc.status_code, exc.detail)
-        raise
-
-
-@app.post("/api/auth/phone/login", dependencies=[Depends(verify_secret)])
-async def auth_phone_login(payload: PhonePinRequest):
-    try:
-        status, body = await asyncio.to_thread(
-            login_phone_pin_sync, payload.phoneNumber, payload.pin
-        )
-        if status != 200:
-            return phone_error_response(status, body)
-        return body
-    except HTTPException as exc:
-        if isinstance(exc.detail, dict):
-            return phone_error_response(exc.status_code, exc.detail)
-        raise
