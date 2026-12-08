@@ -113,7 +113,6 @@ interface UseMediaSessionOptions {
   currentTrackRef: MutableRefObject<Track | null>;
   isPlaying: boolean;
   duration: number;
-  currentTime: number;
   currentTimeRef: MutableRefObject<number>;
   playbackRate: number;
   ytEmbedTrack: Track | null;
@@ -138,7 +137,6 @@ export function useMediaSession({
   currentTrackRef,
   isPlaying,
   duration,
-  currentTime,
   currentTimeRef,
   playbackRate,
   ytEmbedTrack,
@@ -372,5 +370,5 @@ export function useMediaSession({
         // Ignore browsers that reject transient position states
       }
     }
-  }, [currentTime, currentTimeRef, duration, currentTrack, playbackRate, isPlaying]);
+  }, [currentTimeRef, duration, currentTrack, playbackRate, isPlaying]);
 }

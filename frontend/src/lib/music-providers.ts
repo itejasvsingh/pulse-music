@@ -833,18 +833,24 @@ async function searchYouTubeWithFilter(
 ): Promise<Track[]> {
   const hasRapidApi3 = Boolean(getRapidApi3Config());
 
-  if (hasRapidApi3) {
-    try {
-      const rapidTracks = await searchYouTubeMusicRapidAPI(query, filter);
-      if (rapidTracks.length > 0) {
-        return rapidTracks;
-      }
-    } catch {
-      // Fall back to Piped when RapidAPI fails or times out
+  try {
+    const pipedTracks = await searchPipedYouTube(
+      query,
+      filter,
+      hasRapidApi3 ? 3000 : 4000
+    );
+    if (pipedTracks.length > 0) {
+      return pipedTracks;
     }
+  } catch (pipedErr) {
+    if (!hasRapidApi3) throw pipedErr;
   }
 
-  return searchPipedYouTube(query, filter, hasRapidApi3 ? 2500 : 4000);
+  if (hasRapidApi3) {
+    return searchYouTubeMusicRapidAPI(query, filter);
+  }
+
+  return [];
 }
 
 export async function searchYouTube(

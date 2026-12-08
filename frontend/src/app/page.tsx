@@ -18,8 +18,14 @@ import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
 import { DownloadsTab } from "@/components/DownloadsTab";
 import { LikesTab } from "@/components/LikesTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
-import { NowPlayingSheet, type SleepTimerState } from "@/components/NowPlayingSheet";
+import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { PlaylistsTab } from "@/components/PlaylistsTab";
+
+const NowPlayingSheet = dynamic(
+  () =>
+    import("@/components/NowPlayingSheet").then((m) => m.NowPlayingSheet),
+  { ssr: false }
+);
 
 const AccountModal = dynamic(
   () => import("@/components/AccountModal").then((m) => m.AccountModal),
@@ -2579,25 +2585,39 @@ export default function PulseApp() {
     };
   }, [ensurePrimarySeedPlaylists, user]);
 
-  // Persist playback session to IndexedDB (debounced)
+  // Persist playback session to IndexedDB (without re-running on every currentTime tick)
   useEffect(() => {
     if (!sessionRestoredRef.current) return;
-    const timer = setTimeout(() => {
+    const persistSession = () => {
       db.playbackSession
         .put({
           key: "last",
           queue,
           queueIndex,
-          position: currentTime,
+          position: currentTimeRef.current,
           shuffle,
           repeatMode,
           saavnQuality,
           updatedAt: Date.now(),
         })
         .catch(() => {});
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [queue, queueIndex, currentTime, shuffle, repeatMode, saavnQuality]);
+    };
+
+    const timer = setTimeout(persistSession, 800);
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") persistSession();
+    };
+    const interval = isPlaying ? setInterval(persistSession, 5000) : null;
+
+    window.addEventListener("pagehide", persistSession);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      clearTimeout(timer);
+      if (interval) clearInterval(interval);
+      window.removeEventListener("pagehide", persistSession);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, [queue, queueIndex, shuffle, repeatMode, saavnQuality, isPlaying]);
 
   // Cleanup object URLs on unmount
   useEffect(() => {
@@ -2617,7 +2637,6 @@ export default function PulseApp() {
     currentTrackRef,
     isPlaying,
     duration,
-    currentTime,
     currentTimeRef,
     playbackRate,
     ytEmbedTrack,

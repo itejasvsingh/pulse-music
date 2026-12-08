@@ -159,7 +159,7 @@ test("searchYouTubeMusicRapidAPI maps response, decodes HTML, and caches query",
   }
 });
 
-test("searchYouTube prefers RapidAPI and only supplements sparse song results", async () => {
+test("searchYouTube prefers free Piped first and falls back to RapidAPI3 only when Piped fails or returns empty", async () => {
   const origFetch = globalThis.fetch;
   const origHost = process.env.RAPIDAPI3_HOST;
   const origKey = process.env.RAPIDAPI3_KEY;
@@ -167,90 +167,11 @@ test("searchYouTube prefers RapidAPI and only supplements sparse song results", 
   clearRapidApiSearchCache();
 
   try {
-    // 1. RapidAPI configured and succeeds -> Piped is NOT called
+    // 1. Piped succeeds -> RapidAPI is NOT called
     process.env.RAPIDAPI3_HOST = "youtube-music-api3.p.rapidapi.com";
     process.env.RAPIDAPI3_KEY = "test-rapidapi3-key";
     let pipedCalled = false;
     let rapidCalled = false;
-
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-        return new Response(
-          JSON.stringify({
-            results: [
-              {
-                videoId: "xyz98765432",
-                title: "RapidAPI Primary Song",
-                artist: "RapidAPI Artist",
-                duration_seconds: 200,
-              },
-              {
-                videoId: "abc98765432",
-                title: "Primary Song (Live)",
-                artist: "Another Artist",
-                duration_seconds: 210,
-              },
-              {
-                videoId: "def98765432",
-                title: "Primary Song Acoustic",
-                artist: "Third Artist",
-                duration_seconds: 190,
-              },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      pipedCalled = true;
-      return new Response(JSON.stringify({ items: [] }), { status: 200 });
-    };
-
-    const primaryResult = await searchYouTube("primary song");
-    assert.equal(rapidCalled, true);
-    assert.equal(pipedCalled, false);
-    assert.equal(primaryResult.length, 3);
-    assert.equal(primaryResult[0].id, "xyz98765432");
-    assert.equal(primaryResult[0].source, "youtube");
-
-    // 2. RapidAPI fails -> falls back to Piped
-    clearRapidApiSearchCache();
-    pipedCalled = false;
-    rapidCalled = false;
-
-    globalThis.fetch = async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
-        rapidCalled = true;
-        return new Response(null, { status: 500 });
-      }
-      pipedCalled = true;
-      return new Response(
-        JSON.stringify({
-          items: [
-            {
-              url: "/watch?v=abc12345678",
-              title: "Piped Fallback Song",
-              uploaderName: "Piped Artist",
-              duration: 180,
-            },
-          ],
-        }),
-        { status: 200 }
-      );
-    };
-
-    const fallbackOnError = await searchYouTube("rapid fail query");
-    assert.equal(rapidCalled, true);
-    assert.equal(pipedCalled, true);
-    assert.equal(fallbackOnError.length, 1);
-    assert.equal(fallbackOnError[0].id, "abc12345678");
-
-    // 3. RapidAPI returns empty -> falls back to Piped
-    clearRapidApiSearchCache();
-    pipedCalled = false;
-    rapidCalled = false;
 
     globalThis.fetch = async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -263,9 +184,21 @@ test("searchYouTube prefers RapidAPI and only supplements sparse song results", 
         JSON.stringify({
           items: [
             {
-              url: "/watch?v=def12345678",
-              title: "Piped Empty Fallback",
+              url: "/watch?v=xyz98765432",
+              title: "Primary Song One",
               uploaderName: "Piped Artist",
+              duration: 200,
+            },
+            {
+              url: "/watch?v=abc98765432",
+              title: "Primary Song Two",
+              uploaderName: "Piped Artist 2",
+              duration: 210,
+            },
+            {
+              url: "/watch?v=def98765432",
+              title: "Primary Song Three",
+              uploaderName: "Piped Artist 3",
               duration: 190,
             },
           ],
@@ -274,9 +207,76 @@ test("searchYouTube prefers RapidAPI and only supplements sparse song results", 
       );
     };
 
-    const fallbackOnEmpty = await searchYouTube("rapid empty query");
-    assert.equal(rapidCalled, true);
+    const primaryResult = await searchYouTube("primary song");
     assert.equal(pipedCalled, true);
+    assert.equal(rapidCalled, false);
+    assert.equal(primaryResult.length, 3);
+    assert.equal(primaryResult[0].id, "xyz98765432");
+    assert.equal(primaryResult[0].source, "youtube");
+
+    // 2. Piped fails -> falls back to RapidAPI
+    clearRapidApiSearchCache();
+    pipedCalled = false;
+    rapidCalled = false;
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        rapidCalled = true;
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                videoId: "abc12345678",
+                title: "Rapid Fallback Song",
+                artist: "Rapid Artist",
+                duration_seconds: 180,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      pipedCalled = true;
+      return new Response(null, { status: 500 });
+    };
+
+    const fallbackOnError = await searchYouTube("piped fail query");
+    assert.equal(pipedCalled, true);
+    assert.equal(rapidCalled, true);
+    assert.equal(fallbackOnError.length, 1);
+    assert.equal(fallbackOnError[0].id, "abc12345678");
+
+    // 3. Piped returns empty -> falls back to RapidAPI
+    clearRapidApiSearchCache();
+    pipedCalled = false;
+    rapidCalled = false;
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("youtube-music-api3.p.rapidapi.com")) {
+        rapidCalled = true;
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                videoId: "def12345678",
+                title: "Rapid Empty Fallback",
+                artist: "Rapid Artist",
+                duration_seconds: 190,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      pipedCalled = true;
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    };
+
+    const fallbackOnEmpty = await searchYouTube("piped empty query");
+    assert.equal(pipedCalled, true);
+    assert.equal(rapidCalled, true);
     assert.equal(fallbackOnEmpty.length, 1);
     assert.equal(fallbackOnEmpty[0].id, "def12345678");
 
@@ -356,7 +356,7 @@ test("searchYouTube supplements sparse music results with standard video uploads
 
     const results = await searchYouTube("ullam paadum 2 states");
     assert.ok(pipedFilters.length > 0);
-    assert.deepEqual(new Set(pipedFilters), new Set(["videos"]));
+    assert.deepEqual(new Set(pipedFilters), new Set(["music_songs", "videos"]));
     assert.ok(
       results.some(
         (track) =>

@@ -114,7 +114,19 @@ export const TrackRow = memo(function TrackRow({
       : youtubeFallbackSrc && !failedSrcs.includes(youtubeFallbackSrc)
         ? youtubeFallbackSrc
         : "";
-  const showArtwork = Boolean(artworkSrc);
+  const compactCandidate =
+    artworkSrc &&
+    !artworkSrc.startsWith("blob:") &&
+    !artworkSrc.startsWith("data:")
+      ? artworkSrc
+          .replace(/-500x500\./i, "-150x150.")
+          .replace(/\/(?:maxresdefault|sddefault|hqdefault)\.jpg(\?.*)?$/i, "/mqdefault.jpg$1")
+      : artworkSrc;
+  const rowArtworkSrc =
+    compactCandidate && !failedSrcs.includes(compactCandidate)
+      ? compactCandidate
+      : artworkSrc;
+  const showArtwork = Boolean(rowArtworkSrc);
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
   const canSwipeLeft = Boolean(onRemove) || enableSwipeLike;
@@ -331,13 +343,13 @@ export const TrackRow = memo(function TrackRow({
           {showArtwork ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={artworkSrc}
+              src={rowArtworkSrc}
               alt={track.title}
               loading="lazy"
               decoding="async"
               onError={() =>
                 setFailedSrcs((prev) =>
-                  prev.includes(artworkSrc) ? prev : [...prev, artworkSrc]
+                  prev.includes(rowArtworkSrc) ? prev : [...prev, rowArtworkSrc]
                 )
               }
               className="h-full w-full object-cover"
