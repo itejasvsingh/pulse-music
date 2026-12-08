@@ -78,12 +78,25 @@ export async function GET(request: NextRequest) {
     upstreamHeaders["Range"] = rangeHeader;
   }
 
+  const controller = new AbortController();
+  const headerTimeout = setTimeout(
+    () => controller.abort(new Error("Upstream headers timed out")),
+    25_000
+  );
+  const onRequestAbort = () => controller.abort(request.signal.reason);
+  if (request.signal.aborted) {
+    onRequestAbort();
+  } else {
+    request.signal.addEventListener("abort", onRequestAbort, { once: true });
+  }
+
   try {
     const upstream = await fetch(parsed.toString(), {
       headers: upstreamHeaders,
       cache: "no-store",
-      signal: AbortSignal.timeout(25_000),
+      signal: controller.signal,
     });
+    clearTimeout(headerTimeout);
 
     const responseHeaders = new Headers(RELAY_CORS_HEADERS);
     const passthroughHeaders = [
@@ -103,6 +116,8 @@ export async function GET(request: NextRequest) {
       headers: responseHeaders,
     });
   } catch (err) {
+    clearTimeout(headerTimeout);
+    request.signal.removeEventListener("abort", onRequestAbort);
     const message =
       err instanceof Error ? err.message : "Audio relay request failed";
     return NextResponse.json(
