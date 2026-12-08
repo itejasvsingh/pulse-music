@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchSaavnAudioWithFallback } from "./saavn-stream.ts";
+import { fetchSaavnAudioWithFallback, selectStreamUrls } from "./saavn-stream.ts";
+
+test("selectStreamUrls prefers directUrl for saavn and keeps relay as fallback", () => {
+  const result = selectStreamUrls("saavn", {
+    url: "/api/music/relay?url=encoded",
+    directUrl: "https://aac.saavncdn.com/song.mp4",
+    source: "saavn",
+  });
+  assert.deepEqual(result, {
+    primaryUrl: "https://aac.saavncdn.com/song.mp4",
+    fallbackUrl: "/api/music/relay?url=encoded",
+  });
+});
+
+test("selectStreamUrls keeps relay primary for youtube and directUrl as fallback", () => {
+  const result = selectStreamUrls("youtube", {
+    url: "/api/music/relay?url=encoded",
+    directUrl: "https://rr1.googlevideo.com/videoplayback",
+    source: "youtube",
+  });
+  assert.deepEqual(result, {
+    primaryUrl: "/api/music/relay?url=encoded",
+    fallbackUrl: "https://rr1.googlevideo.com/videoplayback",
+  });
+});
 
 test("Saavn audio download uses the relay response when it is valid", async () => {
   const requested: string[] = [];

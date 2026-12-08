@@ -14,7 +14,10 @@ import {
   STREAM_CACHE_MAX_BYTES,
   STREAM_CACHE_MAX_TRACKS,
 } from "./stream-cache";
-import { fetchSaavnAudioWithFallback } from "./saavn-stream";
+import {
+  fetchSaavnAudioWithFallback,
+  selectStreamUrls,
+} from "./saavn-stream";
 import type { DeezerTrack, SaavnQuality, Track } from "./types";
 
 export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
@@ -266,18 +269,10 @@ async function fetchStreamEntryCached(
       directUrl?: string;
       source?: string;
     };
-    const primaryUrl =
-      data.source === "rapidapi" && data.directUrl ? data.directUrl : data.url;
+    const { primaryUrl, fallbackUrl } = selectStreamUrls(track.source, data);
     if (!primaryUrl) {
       throw new Error("Stream URL was empty");
     }
-
-    const fallbackUrl =
-      data.directUrl && data.url && data.url !== data.directUrl
-        ? data.source === "rapidapi"
-          ? data.url
-          : data.directUrl
-        : undefined;
     const ttl =
       data.source === "rapidapi" && data.directUrl
         ? CLIENT_STREAM_TTL_MS
