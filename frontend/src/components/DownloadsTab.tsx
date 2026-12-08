@@ -202,8 +202,8 @@ export function DownloadsTab({
 
       {offlineRecords.length === 0 ? (
         <div className="py-16 text-center space-y-2">
-          <Download className="mx-auto h-8 w-8 text-zinc-300" />
-          <p className="text-sm font-medium text-zinc-700">
+          <Download className="mx-auto h-8 w-8 text-zinc-300 dark:text-zinc-600" />
+          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
             No offline downloads yet
           </p>
           <p className="text-xs text-zinc-400">

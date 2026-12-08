@@ -73,7 +73,9 @@ export function PlaylistPickerModal({
             <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
               Add to Playlist
             </h3>
-            <p className="truncate text-xs text-zinc-500">{track.title}</p>
+            <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+              {track.title}
+            </p>
           </div>
           <button
             type="button"
@@ -124,12 +126,12 @@ export function PlaylistPickerModal({
                     setBusy(false);
                   }
                 }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-zinc-100 active:bg-zinc-200"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-zinc-100 dark:hover:bg-zinc-800 active:bg-zinc-200 dark:active:bg-zinc-700"
               >
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
                   <ListMusic className="h-4 w-4" />
                 </div>
-                <span className="truncate text-sm font-medium text-zinc-800">
+                <span className="truncate text-sm font-medium text-zinc-800 dark:text-zinc-100">
                   {pl.name}
                 </span>
               </button>
