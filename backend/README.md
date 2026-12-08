@@ -26,14 +26,8 @@ docker build -t pulse-yt-backend .
 docker run -d -p 8000:8000 -e PULSE_API_SECRET="your-random-secret" --name pulse-backend pulse-yt-backend
 ```
 
-## Keeping `yt-dlp` Up to Date (Daily Restart)
+## Keeping `yt-dlp` Up to Date
 
-The Docker `CMD` runs `pip install -U yt-dlp` on every container start. Schedule a daily restart so YouTube extractor fixes are picked up automatically:
+Upgrade `yt-dlp` via `pip install -U yt-dlp` and rebuild/redeploy when YouTube extractor fixes are needed.
 
-- **Cron (VPS / Mac / Linux):**
-  ```cron
-  0 4 * * * docker restart pulse-backend
-  ```
-- **Platform Scheduler (Render / Railway / Fly.io):** Configure a daily cron job or scheduled restart at 04:00 UTC.
-
-Verify the running version at `GET /api/health` (`{"status": "ok", "yt_dlp_version": "..."}`).
+Verify the running version at `GET /api/health` (`{"status": "ok", "cookieless": true, "potProviderReady": ..., "potServerVersion": ..., "proxyConfigured": ..., "fallbackInstancesReady": ..., "cachedTracks": ..., "ytDlpVersion": "..."}`).

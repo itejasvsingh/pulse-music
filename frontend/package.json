@@ -7,14 +7,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/matcher.test.ts src/lib/piped.test.ts src/lib/yt-downloader-api.test.ts src/lib/lyrics.test.ts src/lib/playlist-import.test.ts src/lib/bulkDownload.test.ts src/lib/music-providers.test.ts src/lib/relay-allowlist.test.ts src/lib/stream-cache.test.ts src/lib/spotify-public.test.ts src/lib/artwork-cache.test.ts src/lib/spotify-liked-seed.test.ts src/lib/account-seed.test.ts src/lib/saavn-playlist-migration.test.ts src/lib/saavn-stream.test.ts src/lib/cloud-sync-verify.test.ts src/lib/search-filter.test.ts src/lib/offline-refcount.test.ts src/lib/offline-outbox.test.ts src/lib/offline-quota.test.ts src/lib/listening-stats.test.ts src/lib/smart-reorder.test.ts src/lib/trending-charts.test.ts"
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.32",
-    "bcryptjs": "^3.0.3",
     "dexie": "^4.4.7",
     "firebase": "^13.4.0",
-    "firebase-admin": "^14.5.1",
     "framer-motion": "^15.0.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
@@ -24,7 +22,6 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
