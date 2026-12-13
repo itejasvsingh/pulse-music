@@ -18,6 +18,7 @@ import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
+import { useBackStack } from "@/hooks/useBackStack";
 
 const DownloadsTab = dynamic(
   () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
@@ -312,6 +313,35 @@ export default function PulseApp() {
   const [nowPlayingInitialView, setNowPlayingInitialView] = useState<
     "player" | "queue" | "lyrics"
   >("player");
+  // Android Back button: close the top-most open layer instead of leaving the app.
+  // Order matters: top-most layer first.
+  useBackStack([
+    { active: shareCardData !== null, close: () => setShareCardData(null) },
+    { active: pickerTrack !== null, close: () => setPickerTrack(null) },
+    { active: importPlaylistOpen, close: () => setImportPlaylistOpen(false) },
+    { active: accountOpen, close: () => setAccountOpen(false) },
+    { active: aiPlaylistOpen, close: () => setAiPlaylistOpen(false) },
+    {
+      active: nowPlayingOpen && nowPlayingInitialView !== "player",
+      close: () => setNowPlayingInitialView("player"),
+    },
+    { active: nowPlayingOpen, close: () => setNowPlayingOpen(false) },
+    ...discoverViewStack.map(() => ({
+      active: activeTab === "discover",
+      close: () => setDiscoverViewStack((prev) => prev.slice(0, -1)),
+    })),
+    {
+      active: activeTab === "playlists" && selectedPlaylistId !== null,
+      close: () => setSelectedPlaylistId(null),
+    },
+    {
+      active:
+        activeTab === "discover" &&
+        (query.trim().length > 0 || searchResults.length > 0),
+      close: () => clearSearch(),
+    },
+    { active: activeTab !== "discover", close: () => setActiveTab("discover") },
+  ]);
   useEffect(() => {
     nowPlayingOpenRef.current = nowPlayingOpen;
   }, [nowPlayingOpen]);
