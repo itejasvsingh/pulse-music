@@ -72,6 +72,48 @@ export interface ListeningStatsSummary {
 export type RepeatMode = "off" | "all" | "one";
 export type ThemeMode = "system" | "light" | "dark";
 
+export type EqPresetId = "flat" | "bass" | "treble" | "vocal" | "rock" | "electronic" | "classical" | "pop";
+
+export type SleepTimerState =
+  | { mode: "minutes"; endsAt: number }
+  | { mode: "end_of_track" }
+  | null;
+
+export interface CloudPlaylist {
+  id: string;
+  name: string;
+  createdAt: number;
+  trackCount?: number;
+  coverImage?: string;
+  ownerUid?: string;
+  excludeFromTaste?: boolean;
+  folderId?: string;
+}
+
+export interface CloudPlaylistTrack {
+  id: string;
+  source: TrackSource;
+  title: string;
+  artist: string;
+  album: string;
+  image: string;
+  duration: number;
+  addedAt: number;
+  order?: number;
+}
+
+export interface CloudDownloadManifest {
+  id: string;
+  source: TrackSource;
+  title: string;
+  artist: string;
+  album: string;
+  image: string;
+  duration: number;
+  downloadedAt: number;
+  sizeBytes: number;
+}
+
 export interface DeezerTrack {
   deezerId: string;
   title: string;

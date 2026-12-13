@@ -3790,6 +3790,7 @@ export default function PulseApp() {
             updatedAt: Date.now(),
           });
         }
+        return undefined;
       })
       .catch(() => {});
     const wasOffline = offlineIdSet.has(track.id);
@@ -3864,6 +3865,7 @@ export default function PulseApp() {
               alt="Pulse"
               width={32}
               height={32}
+              sizes="32px"
               className="h-8 w-8 rounded-xl object-cover shadow-sm ring-1 ring-cyan-500/25"
             />
             <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-950 via-sky-700 to-cyan-500 dark:from-white dark:via-sky-300 dark:to-cyan-400 bg-clip-text text-transparent">
@@ -4473,6 +4475,8 @@ export default function PulseApp() {
             setOnboardingPrompt(false);
           }
         }}
+        storageEstimate={storageEstimate}
+        persistentStorage={storagePersistence === "persistent"}
       />
 
       {/* AI Prompted Playlist Modal */}

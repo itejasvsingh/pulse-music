@@ -52,6 +52,8 @@ interface AccountModalProps {
   onImportLibrary: (file: File) => Promise<string>;
   onboardingPrompt?: boolean;
   onClose: () => void;
+  storageEstimate?: { usage: number; quota: number } | null;
+  persistentStorage?: boolean;
 }
 
 export function AccountModal({
@@ -77,6 +79,8 @@ export function AccountModal({
   onImportLibrary,
   onboardingPrompt = false,
   onClose,
+  storageEstimate,
+  persistentStorage,
 }: AccountModalProps) {
   const [modalTab, setModalTab] = useState<"account" | "settings">("account");
   const [modeChoice, setMode] = useState<"signin" | "signup" | null>(null);
@@ -861,6 +865,17 @@ export function AccountModal({
                     {offlineCount} {offlineCount === 1 ? "track" : "tracks"} ·{" "}
                     {formatBytes(offlineBytes)} used
                   </p>
+                  {storageEstimate && storageEstimate.quota > 0 && (
+                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      {formatBytes(storageEstimate.usage)} / {formatBytes(storageEstimate.quota)} quota
+                      ({(storageEstimate.usage / storageEstimate.quota * 100).toFixed(1)}%)
+                    </p>
+                  )}
+                  {persistentStorage && (
+                    <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                      Persistent storage enabled ✓
+                    </p>
+                  )}
                 </div>
                 {bulkProgress ? (
                   <button
