@@ -1,4 +1,4 @@
-const CACHE_NAME = "pulse-shell-v17";
+const CACHE_NAME = "pulse-shell-v18";
 const MAX_RUNTIME_ENTRIES = 60;
 const APP_SHELL = [
   "/",
@@ -42,13 +42,56 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Background Sync: queue Firestore writes when offline
+self.addEventListener("sync", async (event) => {
+  if (event.tag === "library-sync-now") {
+    event.waitUntil(syncLibraryToCloud());
+  }
+  if (event.tag === "library-sync") {
+    event.waitUntil(periodicLibrarySync());
+  }
+  if (event.tag === "firestore-sync-queue") {
+    event.waitUntil(flushFirestoreQueue());
+  }
+});
+
+async function syncLibraryToCloud() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    client.postMessage({ type: "SYNC_LIBRARY_NOW" });
+  }
+}
+
+async function periodicLibrarySync() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    client.postMessage({ type: "SYNC_LIBRARY_PERIODIC" });
+  }
+}
+
+async function flushFirestoreQueue() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    client.postMessage({ type: "FLUSH_FIRESTORE_QUEUE" });
+  }
+}
+
+// Periodic Background Sync (requires periodic-sync permission)
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag === "library-sync") {
+    event.waitUntil(periodicLibrarySync());
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Never intercept cross-origin requests or Range requests
+  // Never intercept cross-origin requests
   if (url.origin !== self.location.origin) return;
+
+  // Allow Range requests to pass through for audio streaming (Workbox handles caching)
   if (request.headers.has("range")) return;
 
   // Cache read-only Discover & Trending API responses stale-while-revalidate for instant PWA cold start

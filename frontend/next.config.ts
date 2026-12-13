@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import withPWA from "next-pwa";
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -64,5 +65,59 @@ const nextConfig: NextConfig = {
     ];
   },
 };
+const withPWAConfig = withPWA({
+  dest: "public",
+  register: true,
+  skipWaiting: true,
+  disable: process.env.NODE_ENV === "development",
+  buildExcludes: [/middleware-manifest\.json$/],
+  runtimeCaching: [
+    {
+      urlPattern: /^https:\/\/pulse-music-v64c\.onrender\.com\/api\/audio\//,
+      handler: "CacheFirst",
+      options: {
+        cacheName: "audio-streams",
+        expiration: { maxEntries: 200, maxAgeSeconds: 7 * 24 * 60 * 60 },
+        cacheableResponse: { statuses: [0, 200, 206] },
+        rangeRequests: true,
+      },
+    },
+    {
+      urlPattern: /^https:\/\/.*\.ytimg\.com\/.*\.(jpg|png|webp)$/,
+      handler: "CacheFirst",
+      options: {
+        cacheName: "artwork",
+        expiration: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 60 * 60 },
+      },
+    },
+    {
+      urlPattern: /^https:\/\/.*\.googleapis\.com\/.*/,
+      handler: "StaleWhileRevalidate",
+      options: { cacheName: "google-fonts" },
+    },
+    {
+      urlPattern: /^https:\/\/.*\.gstatic\.com\/.*/,
+      handler: "StaleWhileRevalidate",
+      options: { cacheName: "gstatic" },
+    },
+    {
+      urlPattern: /^https:\/\/.*\.firebaseio\.com\/.*/,
+      handler: "NetworkFirst",
+      options: {
+        cacheName: "firebase-api",
+        networkTimeoutSeconds: 10,
+        cacheableResponse: { statuses: [0, 200] },
+      },
+    },
+    {
+      urlPattern: /^https:\/\/pulse-music-v64c\.onrender\.com\/api\/(search|stream|related|suggest|trending|import-spotify)\//,
+      handler: "StaleWhileRevalidate",
+      options: {
+        cacheName: "music-api",
+        expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 },
+      },
+    },
+  ],
+} as any); // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export default nextConfig;
+export default withPWAConfig(nextConfig as any); // eslint-disable-line @typescript-eslint/no-explicit-any

@@ -4442,8 +4442,6 @@ export default function PulseApp() {
         onChangeCrossfadeSeconds={setCrossfadeSeconds}
         gaplessEnabled={gaplessEnabled}
         onChangeGaplessEnabled={setGaplessEnabled}
-        offlineCount={offlineRecords.length}
-        offlineBytes={totalOfflineBytes}
         bulkProgress={bulkProgress}
         onDownloadAllLibrary={() => {
           const allTracks = [
@@ -4475,8 +4473,6 @@ export default function PulseApp() {
             setOnboardingPrompt(false);
           }
         }}
-        storageEstimate={storageEstimate}
-        persistentStorage={storagePersistence === "persistent"}
       />
 
       {/* AI Prompted Playlist Modal */}
