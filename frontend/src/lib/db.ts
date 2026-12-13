@@ -456,6 +456,58 @@ export async function putAccountOwnedCloudPlaylistInDexie(
   );
 }
 
+export async function updateCloudPlaylistTracksInDexie(
+  accountUid: string,
+  cloudPlaylistId: string,
+  tracks: Array<
+    Omit<PlaylistTrackRecord, "playlistId" | "entryId" | "accountUid">
+  >
+): Promise<void> {
+  const mappingKey = `cloud_playlist:${accountUid}:${cloudPlaylistId}`;
+  await db.transaction(
+    "rw",
+    db.playlists,
+    db.playlistTracks,
+    db.syncMeta,
+    async () => {
+      const mapping = await db.syncMeta.get(mappingKey);
+      const mappedId = mapping ? Number(mapping.value) : NaN;
+      const mappedPlaylist =
+        Number.isSafeInteger(mappedId) && mappedId > 0
+          ? await db.playlists.get(mappedId)
+          : undefined;
+      const existing =
+        mappedPlaylist?.accountUid === accountUid &&
+        mappedPlaylist.cloudPlaylistId === cloudPlaylistId
+          ? mappedPlaylist
+          : await db.playlists
+              .filter(
+                (record) =>
+                  record.accountUid === accountUid &&
+                  record.cloudPlaylistId === cloudPlaylistId
+              )
+              .first();
+      if (!existing) return;
+      const localId = existing.id!;
+      await db.playlistTracks.where("playlistId").equals(localId).delete();
+      if (tracks.length > 0) {
+        await db.playlistTracks.bulkAdd(
+          tracks.map((track) => ({
+            ...track,
+            playlistId: localId,
+            accountUid,
+          }))
+        );
+      }
+      await db.syncMeta.put({
+        key: mappingKey,
+        value: String(localId),
+        updatedAt: Date.now(),
+      });
+    }
+  );
+}
+
 export async function getAccountOwnedPlaylistsFromDexie(
   accountUid: string
 ): Promise<

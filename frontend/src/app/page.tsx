@@ -85,6 +85,7 @@ import {
   recordPlayHistoryEvent,
   recordRecentlyPlayed,
   toTrack,
+  updateCloudPlaylistTracksInDexie,
 } from "@/lib/db";
 import {
   addCloudPlaylistTrack,
@@ -1184,6 +1185,15 @@ export default function PulseApp() {
             return inc;
           });
         });
+        // Update local Dexie cache to keep playlist metadata in sync
+        updateCloudPlaylistTracksInDexie(user.uid, activePlId, incoming).catch(
+          (err) => {
+            console.warn(
+              "[Pulse] Failed to update local playlist cache:",
+              err
+            );
+          }
+        );
       }
     );
   }, [user, selectedPlaylistId]);
