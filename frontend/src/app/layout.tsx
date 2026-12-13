@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { SwRegister } from "@/components/SwRegister";
 import { WebVitals } from "@/components/WebVitals";
+import { InstallPrompt } from "@/components/InstallPrompt";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -58,6 +59,7 @@ export default function RootLayout({
       <body className="min-h-full bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 font-sans">
         <SwRegister />
         <WebVitals />
+        <InstallPrompt />
         {children}
       </body>
     </html>
