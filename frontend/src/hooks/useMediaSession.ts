@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { showOnLockScreen } from "@/lib/lock-screen";
 import { getMediaSessionArtworkUrl } from "@/lib/offline";
 import type { Track } from "@/lib/types";
 
@@ -403,24 +404,6 @@ export function useMediaSession({
   }, [registerMediaSessionActions, currentTrack?.id, isPlaying]);
 
   useEffect(() => {
-    if (
-      !("mediaSession" in navigator) ||
-      typeof navigator.mediaSession.setPositionState !== "function"
-    ) {
-      return;
-    }
-    const effectiveDur = duration || currentTrack?.duration || 0;
-    const pos = Math.min(effectiveDur, Math.max(0, currentTimeRef.current));
-    if (effectiveDur > 0 && pos <= effectiveDur) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: effectiveDur,
-          playbackRate,
-          position: pos,
-        });
-      } catch {
-        // Ignore browsers that reject transient position states
-      }
-    }
+    showOnLockScreen(currentTimeRef.current, duration || currentTrack?.duration || 0, playbackRate);
   }, [currentTimeRef, duration, currentTrack, playbackRate, isPlaying]);
 }

@@ -46,6 +46,7 @@ import { trackEvent } from "@/lib/analytics";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useStayAwake } from "@/hooks/useStayAwake";
 import { stayAwake } from "@/lib/keep-awake";
+import { showOnLockScreen } from "@/lib/lock-screen";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
@@ -1864,6 +1865,8 @@ export default function PulseApp() {
         return;
       }
       audio.currentTime = time;
+      // Now, not once that part has loaded: the lock screen's bar would jump back until then
+      showOnLockScreen(time, audio.duration || currentTrackRef.current?.duration || 0, audio.playbackRate);
       emitPlaybackTime(time);
       setCurrentTime(time);
     },
@@ -2180,27 +2183,9 @@ export default function PulseApp() {
     };
 
     const syncMediaSessionPosition = (audio: HTMLAudioElement) => {
-      if (
-        !("mediaSession" in navigator) ||
-        typeof navigator.mediaSession.setPositionState !== "function"
-      ) {
-        return;
-      }
-      const dur =
-        Number.isFinite(audio.duration) && audio.duration > 0
-          ? audio.duration
-          : currentTrackRef.current?.duration || 0;
-      if (dur <= 0) return;
-      const pos = Math.min(dur, Math.max(0, audio.currentTime || 0));
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: dur,
-          playbackRate: audio.playbackRate || playbackRateRef.current || 1,
-          position: pos,
-        });
-      } catch {
-        // Ignore transient MediaSession position errors
-      }
+      const duration =
+        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : currentTrackRef.current?.duration || 0;
+      showOnLockScreen(audio.currentTime, duration, audio.playbackRate || playbackRateRef.current);
     };
 
     const cleanups = decks.map(({ deck, audio }) => {
