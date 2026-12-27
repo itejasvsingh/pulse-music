@@ -1,79 +1,41 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { Compass, Download, Heart, ListMusic, Search } from "lucide-react";
-import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
+import { House, Library, Search } from "lucide-react";
 
-export type TabId = "discover" | "downloads" | "likes" | "playlists";
+/** Likes and downloads are pages of Library, opened from there. */
+export type TabId = "discover" | "search" | "playlists" | "likes" | "downloads";
 
 interface BottomNavProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
-  onSearchClick?: () => void;
 }
 
 const TABS = [
-  { id: "discover", label: "Home", Icon: Compass },
-  { id: "downloads", label: "Offline", Icon: Download },
-  { id: "likes", label: "Likes", Icon: Heart },
-  { id: "playlists", label: "Library", Icon: ListMusic },
+  { id: "discover", label: "Home", Icon: House, tabs: ["discover"] },
+  { id: "search", label: "Search", Icon: Search, tabs: ["search"] },
+  { id: "playlists", label: "Library", Icon: Library, tabs: ["playlists", "likes", "downloads"] },
 ] as const;
 
-export function BottomNav({
-  activeTab,
-  onSelectTab,
-  onSearchClick,
-}: BottomNavProps) {
+export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
   return (
-    <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-40 pb-[max(0.6rem,env(safe-area-inset-bottom))] px-3">
-      <div className="mx-auto max-w-2xl">
-        <div className="pointer-events-auto pulse-liquid-glass flex items-center rounded-full p-1">
-          <div className="grid flex-1 grid-cols-4">
-            {TABS.map(({ id, label, Icon }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSelectTab(id)}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10px] font-medium transition active:scale-95 ${
-                    active
-                      ? "text-zinc-950 dark:text-white font-semibold"
-                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="pulse-nav-indicator"
-                      transition={PULSE_SNAPPY_SPRING}
-                      className="absolute inset-0 -z-10 rounded-full bg-zinc-900/8 dark:bg-white/14"
-                    />
-                  )}
-                  <Icon
-                    className={`h-[19px] w-[19px] ${
-                      active
-                        ? "stroke-[2.25] text-rose-500 dark:text-rose-400"
-                        : "stroke-[1.75]"
-                    }`}
-                  />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {onSearchClick && (
-            <button
-              type="button"
-              onClick={onSearchClick}
-              aria-label="Search music"
-              className="ml-1 flex h-11 w-14 shrink-0 items-center justify-center rounded-full bg-zinc-900/8 dark:bg-white/14 text-rose-500 dark:text-rose-400 transition hover:bg-zinc-900/12 dark:hover:bg-white/20 active:scale-95"
-            >
-              <Search className="h-5 w-5 stroke-[2.25]" />
-            </button>
-          )}
-        </div>
-      </div>
+    <nav aria-label="Main" className="grid grid-cols-3 px-3 pb-1.5 pt-1">
+      {TABS.map(({ id, label, Icon, tabs }) => {
+        const active = (tabs as readonly TabId[]).includes(activeTab);
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelectTab(id)}
+            aria-current={active ? "page" : undefined}
+            className={`flex h-[3.4rem] flex-col items-center justify-center gap-1 rounded-3xl text-xs transition active:scale-95 ${
+              active ? "font-semibold text-foreground" : "font-medium text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            <Icon className={`h-6 w-6 ${active ? "stroke-[2.4]" : "stroke-[1.9]"}`} />
+            {label}
+          </button>
+        );
+      })}
     </nav>
   );
 }

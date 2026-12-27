@@ -269,6 +269,7 @@ class PlaybackService : MediaSessionService() {
         return JSONObject()
             .put("type", "state")
             .put("revision", revision)
+            .put("appVersion", BuildConfig.VERSION_NAME)
             .put("index", if (player.mediaItemCount == 0) -1 else player.currentMediaItemIndex)
             .put("playing", active)
             .put("loading", active && state == Player.STATE_BUFFERING)

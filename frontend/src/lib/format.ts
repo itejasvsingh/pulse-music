@@ -21,3 +21,8 @@ export function formatBytes(bytes: number): string {
   }
   return `${mb.toFixed(1)} MB`;
 }
+
+/** Song title without the film it is from, which Saavn adds: Tu Mil Jaaye (From "KING"). */
+export function songTitle(title: string): string {
+  return title.replace(/\s*[([]\s*from\s+["“'‘][^)\]]*[)\]]\s*$/i, "") || title;
+}

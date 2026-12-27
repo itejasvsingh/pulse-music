@@ -28,6 +28,8 @@ export interface NativeState {
   rate: number;
   sleep: NativeSleepTimer;
   error: string | null;
+  /** The Android app's version. Missing before 1.3. */
+  appVersion?: string;
   /** Only sent when the queue may have changed. */
   queue?: Track[];
 }
@@ -56,6 +58,7 @@ export class NativePlayer {
   private helloPromise: Promise<NativeState> | null = null;
   /** Whether the app has a queue it can resume. */
   loaded = false;
+  appVersion: string | null = null;
 
   constructor(bridge: NativeBridge) {
     this.bridge = bridge;
@@ -110,6 +113,16 @@ export class NativePlayer {
     this.send("seek", { position });
   }
 
+  /** Looks for a new version of the Android app now, and says so if there is none. */
+  checkForUpdate() {
+    this.send("check-update");
+  }
+
+  /** Colours the phone's status and navigation bars to match the page. */
+  setBars(color: string, dark: boolean) {
+    this.send("bars", { color, dark });
+  }
+
   /** Makes the app's copies of downloaded songs match the downloads in this page. */
   async syncDownloads(ids: Set<string>, read: (id: string) => Promise<Blob | undefined>) {
     const { ids: copied = [] } = await this.request("offline-list");
@@ -149,6 +162,7 @@ export class NativePlayer {
     // Sent before the app saw our latest command, so its song and queue are out of date
     if (state.revision < this.revision) return;
     this.loaded = state.index >= 0;
+    this.appVersion = state.appVersion ?? this.appVersion;
     if (state.queue) this.syncedQueue = state.queue;
     for (const listener of this.listeners) listener(state);
   }

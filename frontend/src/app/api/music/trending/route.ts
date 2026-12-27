@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const payload = await getTrendingCharts(tab);
     return NextResponse.json(payload, {
       headers: {
-        "Cache-Control": "public, s-maxage=21600, stale-while-revalidate=3600",
+        "Cache-Control": "public, s-maxage=21600, stale-while-revalidate=86400",
       },
     });
   } catch (err) {

@@ -151,6 +151,8 @@ export async function searchSaavn(
   options: { reportTransientFailures?: boolean } = {}
 ): Promise<Track[]> {
   let primaryTransientFailure = false;
+  /** The main API worked and knows no such song, so a failing backup is not an error. */
+  let nothingFound = false;
   try {
     const res = await fetch(
       `${JIOSAAVN_OFFICIAL_API}?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=${encodeURIComponent(query)}&n=${limit}`,
@@ -173,6 +175,7 @@ export async function searchSaavn(
         .map(mapOfficialSaavnSong)
         .filter((t): t is Track => t !== null);
       if (mapped.length > 0) return mapped;
+      nothingFound = Array.isArray(json?.results) && results.length === 0;
     }
   } catch (error) {
     if (
@@ -199,12 +202,14 @@ export async function searchSaavn(
     if (primaryTransientFailure) {
       throw new Error("Saavn search temporarily unavailable");
     }
+    if (nothingFound) return [];
     throw error;
   }
   if (!res.ok) {
     if (primaryTransientFailure) {
       throw new Error("Saavn search temporarily unavailable");
     }
+    if (nothingFound) return [];
     throw new Error(`Saavn search failed (${res.status})`);
   }
   const json = await res.json();

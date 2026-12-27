@@ -12,4 +12,6 @@
     <string name="update_downloading">Downloading update</string>
     <string name="update_failed">Couldn\'t update Pulse</string>
     <string name="update_failed_details">The download didn\'t finish or was damaged. Nothing has changed.</string>
+    <string name="update_none">You have the latest version</string>
+    <string name="update_unknown">Couldn\'t check for updates. Check your connection.</string>
 </resources>

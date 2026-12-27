@@ -1,5 +1,6 @@
 "use client";
 
+import { useScrollLock } from "@/hooks/useScrollLock";
 import { Loader2, Play, Plus, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { formatDuration } from "@/lib/format";
@@ -25,6 +26,7 @@ export function AiPlaylistModal({
   onSavePlaylist,
   onPlayTracks,
 }: AiPlaylistModalProps) {
+  useScrollLock(open);
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -79,7 +81,7 @@ export function AiPlaylistModal({
       <div className="w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-zinc-200/80 dark:border-zinc-800 px-5 py-4">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-cyan-500" />
+            <Sparkles className="h-5 w-5 text-violet-500" />
             <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
               AI Prompted Playlist
             </h2>
@@ -109,7 +111,7 @@ export function AiPlaylistModal({
                   key={p}
                   type="button"
                   onClick={() => void handleGenerate(p)}
-                  className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                  className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
                 >
                   {p}
                 </button>
@@ -181,11 +183,11 @@ export function AiPlaylistModal({
                       <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                         {t.title}
                       </p>
-                      <p className="truncate text-[11px] text-zinc-500">
+                      <p className="truncate text-xs text-zinc-500">
                         {t.artist} · {t.source === "youtube" ? "YouTube" : "Saavn"}
                       </p>
                     </div>
-                    <span className="text-[11px] text-zinc-400 tabular-nums">
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
                       {formatDuration(t.duration)}
                     </span>
                   </div>

@@ -1,14 +1,13 @@
 :root {
-  /* Brand Accent (Electric Blue -> Cyan/Teal Pulse Gradient) */
-  --accent-primary: #0284c7;
-  --accent-secondary: #06b6d4;
-  --accent-soft: rgba(2, 132, 199, 0.1);
-  --accent-foreground: #ffffff;
-  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #06b6d4 100%);
+  /* Accent: a quiet violet. Main buttons use the text colour instead (.pulse-accent-btn). */
+  --accent-primary: #6b4fd0;
+  --accent-secondary: #8a72e0;
+  --accent-soft: rgba(107, 79, 208, 0.1);
 
   /* Surfaces & Elevation */
   --surface-card: #ffffff;
-  --surface-elevated: rgba(255, 255, 255, 0.94);
+  --surface-elevated: rgba(247, 245, 250, 0.94);
+  --surface-dock: #ffffff;
   --surface-sheet: #ffffff;
   --shadow-card: 0 2px 10px rgba(9, 9, 11, 0.05);
   --shadow-player: 0 8px 28px rgba(9, 9, 11, 0.12);
@@ -37,15 +36,14 @@
 }
 
 html.dark {
-  --accent-primary: #38bdf8;
-  --accent-secondary: #22d3ee;
-  --accent-soft: rgba(56, 189, 248, 0.14);
-  --accent-foreground: #09090b;
-  --accent-gradient: linear-gradient(135deg, #3b82f6 0%, #2dd4bf 100%);
+  --accent-primary: #b9a8ff;
+  --accent-secondary: #9d88f2;
+  --accent-soft: rgba(185, 168, 255, 0.14);
 
-  --surface-card: #18181b;
-  --surface-elevated: rgba(24, 24, 27, 0.94);
-  --surface-sheet: #09090b;
+  --surface-card: #1b1925;
+  --surface-elevated: rgba(12, 11, 18, 0.94);
+  --surface-dock: #1a1823;
+  --surface-sheet: #0c0b12;
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.35);
   --shadow-player: 0 10px 32px rgba(0, 0, 0, 0.55);
   --shadow-sheet: 0 -12px 44px rgba(0, 0, 0, 0.65);

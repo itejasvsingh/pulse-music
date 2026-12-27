@@ -1,5 +1,6 @@
 "use client";
 
+import { useScrollLock } from "@/hooks/useScrollLock";
 import { ListMusic, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Track } from "@/lib/types";
@@ -27,6 +28,7 @@ export function PlaylistPickerModal({
   onSelectPlaylist,
   onCreatePlaylist,
 }: PlaylistPickerModalProps) {
+  useScrollLock(track !== null);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -107,7 +109,7 @@ export function PlaylistPickerModal({
 
         <div className="max-h-60 overflow-y-auto space-y-1">
           {playlists.length === 0 ? (
-            <p className="py-6 text-center text-sm text-zinc-400">
+            <p className="py-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
               No playlists yet. Create one above.
             </p>
           ) : (

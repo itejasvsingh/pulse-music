@@ -2,20 +2,20 @@
 
 import type { User } from "firebase/auth";
 import {
-  Cloud,
   Download,
-  User as UserIcon,
-  WifiOff,
   X,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import dynamic from "next/dynamic";
-import Image from "next/image";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { computePlaylistOfflineBreakdown } from "@/lib/offline-storage";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
-import { DiscoverTab, type DiscoverViewTarget } from "@/components/DiscoverTab";
+import { DetailView, detailScreens, type DetailTarget } from "@/components/DetailView";
+import { ConfirmSheet } from "@/components/Dialogs";
+import { HomeHero } from "@/components/HomeHero";
+import { HomeTab } from "@/components/HomeTab";
+import { SongActionsProvider, type SongActions } from "@/components/SongRow";
+import { BottomBar } from "@/components/BottomBar";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { useBackStack } from "@/hooks/useBackStack";
@@ -25,39 +25,44 @@ import { useBackStack } from "@/hooks/useBackStack";
 const screens = {
   DownloadsTab: () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
   LikesTab: () => import("@/components/LikesTab").then((m) => m.LikesTab),
-  PlaylistsTab: () => import("@/components/PlaylistsTab").then((m) => m.PlaylistsTab),
+  SearchTab: () => import("@/components/SearchTab").then((m) => m.SearchTab),
+  LibraryTab: () => import("@/components/LibraryTab").then((m) => m.LibraryTab),
+  PlaylistView: () => import("@/components/PlaylistView").then((m) => m.PlaylistView),
+  SettingsSheet: () => import("@/components/SettingsSheet").then((m) => m.SettingsSheet),
   NowPlayingSheet: () => import("@/components/NowPlayingSheet").then((m) => m.NowPlayingSheet),
   AccountModal: () => import("@/components/AccountModal").then((m) => m.AccountModal),
   PlaylistPickerModal: () => import("@/components/PlaylistPickerModal").then((m) => m.PlaylistPickerModal),
+  ImportPlaylistModal: () => import("@/components/ImportPlaylistModal").then((m) => m.ImportPlaylistModal),
+  AiPlaylistModal: () => import("@/components/AiPlaylistModal").then((m) => m.AiPlaylistModal),
+  ShareCardModal: () => import("@/components/ShareCardModal").then((m) => m.ShareCardModal),
+  TastePicker: () => import("@/components/TastePicker").then((m) => m.TastePicker),
+  ...detailScreens,
 };
 const DownloadsTab = dynamic(screens.DownloadsTab, { ssr: false });
 const LikesTab = dynamic(screens.LikesTab, { ssr: false });
-const PlaylistsTab = dynamic(screens.PlaylistsTab, { ssr: false });
+const SearchTab = dynamic(screens.SearchTab, { ssr: false });
+const LibraryTab = dynamic(screens.LibraryTab, { ssr: false });
+const PlaylistView = dynamic(screens.PlaylistView, { ssr: false });
+const SettingsSheet = dynamic(screens.SettingsSheet, { ssr: false });
+const TastePicker = dynamic(screens.TastePicker, { ssr: false });
 
 const NowPlayingSheet = dynamic(screens.NowPlayingSheet, { ssr: false });
 
 const AccountModal = dynamic(screens.AccountModal, { ssr: false });
-const ImportPlaylistModal = dynamic(
-  () =>
-    import("@/components/ImportPlaylistModal").then(
-      (m) => m.ImportPlaylistModal
-    ),
-  { ssr: false }
-);
+const ImportPlaylistModal = dynamic(screens.ImportPlaylistModal, { ssr: false });
 const PlaylistPickerModal = dynamic(screens.PlaylistPickerModal, { ssr: false });
-const AiPlaylistModal = dynamic(
-  () => import("@/components/AiPlaylistModal").then((m) => m.AiPlaylistModal),
-  { ssr: false }
-);
-const ShareCardModal = dynamic(
-  () => import("@/components/ShareCardModal").then((m) => m.ShareCardModal),
-  { ssr: false }
-);
+const AiPlaylistModal = dynamic(screens.AiPlaylistModal, { ssr: false });
+const ShareCardModal = dynamic(screens.ShareCardModal, { ssr: false });
 import {
   useAudioInterruptionResume,
   useMediaSession,
 } from "@/hooks/useMediaSession";
+import { PullToRefresh } from "@/components/PullToRefresh";
+import { loadChart, refreshHome } from "@/hooks/useHomeFeed";
+import { useMixes } from "@/hooks/useMixes";
 import { useNativePlayer } from "@/hooks/useNativePlayer";
+import { trackEvent } from "@/lib/analytics";
+import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
@@ -154,7 +159,12 @@ import type {
 } from "@/lib/types";
 import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
+import { languageLabel } from "@/lib/languages";
+import { summarizePlaylist, type PlaylistSummary } from "@/lib/library-groups";
 import { getNativePlayer } from "@/lib/native-player";
+import { isAppleMobile, isInstalled } from "@/lib/platform";
+import { getOpenSheets, subscribeToSheets } from "@/lib/sheet-stack";
+import { readTaste, saveTaste, type TastePreferences } from "@/lib/taste";
 
 async function fetchRadioTracks(track: Track): Promise<Track[]> {
   const params = new URLSearchParams({
@@ -180,21 +190,18 @@ export default function PulseApp() {
   const {
     query,
     setQuery,
-    sourceFilter,
-    setSourceFilter,
     searchResults,
     searching,
     searchError,
+    submittedQuery,
     suggestions,
-    showSuggestions,
-    setShowSuggestions,
     runSearch,
     clearSearch,
   } = useSearch();
 
   // Discover drill-down navigation stack & Deezer fallback state
   const [discoverViewStack, setDiscoverViewStack] = useState<
-    DiscoverViewTarget[]
+    DetailTarget[]
   >([]);
   const discoverView =
     discoverViewStack.length > 0
@@ -212,17 +219,33 @@ export default function PulseApp() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<
     string | number | null
   >(null);
-  const [newPlaylistName, setNewPlaylistName] = useState("");
-  const [editingPlaylistName, setEditingPlaylistName] = useState<string | null>(
-    null
-  );
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [importPlaylistOpen, setImportPlaylistOpen] = useState(false);
 
   // Firebase Auth & Cloud state
   const [user, setUser] = useState<User | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [taste, setTaste] = useState<TastePreferences | null>(null);
+  const [tastePicker, setTastePicker] = useState<"closed" | "welcome" | "settings">("closed");
+  const closeTastePicker = useCallback(() => {
+    setTastePicker("closed");
+    try {
+      localStorage.setItem("pulse_welcome_seen", "true");
+    } catch {
+      // Private browsing
+    }
+  }, []);
+  const [deletingPlaylist, setDeletingPlaylist] = useState<PlaylistSummary | null>(null);
+  /** History has been read from storage, so having none means it's a new user. */
+  const [historyRead, setHistoryRead] = useState(false);
+  const [heroVisible, setHeroVisible] = useState(false);
+  /** Where Likes or Downloads was opened from, so Back returns there. */
+  const [libraryPageFrom, setLibraryPageFrom] = useState<TabId>("playlists");
+  const openSheets = useSyncExternalStore(subscribeToSheets, getOpenSheets, getOpenSheets);
   const [onboardingPrompt, setOnboardingPrompt] = useState(false);
+  /** Known to have no account here, rather than still checking. */
+  const [signedOut, setSignedOut] = useState(false);
   const authPromptCheckedRef = useRef(false);
   const [cloudLikes, setCloudLikes] = useState<CloudLikedTrack[]>([]);
   const [cloudPlaylists, setCloudPlaylists] = useState<CloudPlaylist[]>([]);
@@ -325,38 +348,41 @@ export default function PulseApp() {
     track: Track;
     lyricLines?: string[];
   } | null>(null);
+  const [playerMenuOpen, setPlayerMenuOpen] = useState(false);
   const [nowPlayingInitialView, setNowPlayingInitialView] = useState<
     "player" | "queue" | "lyrics"
   >("player");
   // Android Back button: close the top-most open layer instead of leaving the app.
   // Order matters: top-most layer first.
+  const onLibraryPage = activeTab === "likes" || activeTab === "downloads";
+  const closeDetail = () => setDiscoverViewStack((stack) => stack.slice(0, -1));
   useBackStack([
+    ...[...openSheets].reverse().map((sheet) => ({ active: true, close: sheet.close })),
     { active: shareCardData !== null, close: () => setShareCardData(null) },
     { active: pickerTrack !== null, close: () => setPickerTrack(null) },
     { active: importPlaylistOpen, close: () => setImportPlaylistOpen(false) },
     { active: accountOpen, close: () => setAccountOpen(false) },
     { active: aiPlaylistOpen, close: () => setAiPlaylistOpen(false) },
+    { active: nowPlayingOpen && playerMenuOpen, close: () => setPlayerMenuOpen(false) },
     {
       active: nowPlayingOpen && nowPlayingInitialView !== "player",
       close: () => setNowPlayingInitialView("player"),
     },
     { active: nowPlayingOpen, close: () => setNowPlayingOpen(false) },
-    ...discoverViewStack.map(() => ({
-      active: activeTab === "discover",
-      close: () => setDiscoverViewStack((prev) => prev.slice(0, -1)),
-    })),
+    ...discoverViewStack.map(() => ({ active: true, close: closeDetail })),
+    { active: activeTab === "playlists" && selectedPlaylistId !== null, close: () => setSelectedPlaylistId(null) },
+    { active: activeTab === "search" && (submittedQuery !== "" || query !== ""), close: clearSearch },
+    { active: onLibraryPage, close: () => setActiveTab(libraryPageFrom) },
     {
-      active: activeTab === "playlists" && selectedPlaylistId !== null,
-      close: () => setSelectedPlaylistId(null),
+      active: activeTab !== "discover" && !(onLibraryPage && libraryPageFrom === "discover"),
+      close: () => setActiveTab("discover"),
     },
-    {
-      active:
-        activeTab === "discover" &&
-        (query.trim().length > 0 || searchResults.length > 0),
-      close: () => clearSearch(),
-    },
-    { active: activeTab !== "discover", close: () => setActiveTab("discover") },
   ]);
+  useScrollMemory(
+    [activeTab, activeTab === "playlists" ? selectedPlaylistId ?? "" : "", ...discoverViewStack.map((v) => `${v.type}:${v.id}`)]
+      .filter(Boolean)
+      .join("/")
+  );
   useEffect(() => {
     nowPlayingOpenRef.current = nowPlayingOpen;
   }, [nowPlayingOpen]);
@@ -367,10 +393,6 @@ export default function PulseApp() {
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(null);
   const [autoPlayRadio, setAutoPlayRadio] = useState<boolean>(true);
   const themeHydratedRef = useRef(false);
-  const [storageEstimate, setStorageEstimate] = useState<{
-    usage: number;
-    quota: number;
-  } | null>(null);
   const activeFallbackUrlRef = useRef<string | null>(null);
   const cloudMergePromisesRef = useRef(new Map<string, Promise<boolean>>());
   const saavnMigrationRunningRef = useRef(false);
@@ -459,40 +481,6 @@ export default function PulseApp() {
     () => (user ? cloudPlaylists : playlists),
     [user, cloudPlaylists, playlists]
   );
-  const dexieCloudPlaylistMeta = useLiveQuery(
-    async () => {
-      if (!user?.uid) {
-        return {} as Record<string, { count: number; coverImage?: string }>;
-      }
-      const owned = await getAccountOwnedPlaylistsFromDexie(user.uid);
-      const map: Record<string, { count: number; coverImage?: string }> = {};
-      for (const pl of owned) {
-        map[pl.id] = {
-          count: pl.tracks.length,
-          coverImage: pl.tracks.find((t) => Boolean(t.image))?.image,
-        };
-      }
-      return map;
-    },
-    [user?.uid],
-    {} as Record<string, { count: number; coverImage?: string }>
-  );
-  const playlistMetaById = useMemo(() => {
-    if (!user?.uid) return {};
-    if (
-      typeof selectedPlaylistId === "string" &&
-      cloudPlaylistTracks.length > 0
-    ) {
-      return {
-        ...dexieCloudPlaylistMeta,
-        [selectedPlaylistId]: {
-          count: cloudPlaylistTracks.length,
-          coverImage: cloudPlaylistTracks.find((t) => Boolean(t.image))?.image,
-        },
-      };
-    }
-    return dexieCloudPlaylistMeta;
-  }, [cloudPlaylistTracks, dexieCloudPlaylistMeta, selectedPlaylistId, user?.uid]);
   const canMigrateSaavnPlaylists = Boolean(
     user &&
       saavnAccountCheck?.uid === user.uid &&
@@ -539,53 +527,6 @@ export default function PulseApp() {
     () => offlineRecords.reduce((sum, r) => sum + (r.sizeBytes || 0), 0),
     [offlineRecords]
   );
-
-  const [cloudOwnedTrackIdsByPlaylist, setCloudOwnedTrackIdsByPlaylist] = useState<
-    Array<{ id: string; name: string; trackIds: string[] }>
-  >([]);
-  useEffect(() => {
-    let cancelled = false;
-    if (!user?.uid) {
-      return;
-    }
-    void getAccountOwnedPlaylistsFromDexie(user.uid).then((owned) => {
-      if (!cancelled) {
-        setCloudOwnedTrackIdsByPlaylist(
-          owned.map((pl) => ({
-            id: pl.id,
-            name: pl.name,
-            trackIds: pl.tracks.map((t) => t.id),
-          }))
-        );
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.uid, cloudPlaylists.length, cloudPlaylistTracks.length]);
-
-  const playlistOfflineBreakdown = useMemo(() => {
-    if (offlineRecords.length === 0) return [];
-    const bytesById = new Map<string, number>();
-    for (const r of offlineRecords) bytesById.set(r.id, r.sizeBytes || 0);
-    if (user?.uid) {
-      return computePlaylistOfflineBreakdown(cloudOwnedTrackIdsByPlaylist, bytesById);
-    }
-    const localLists = playlists.map((pl) => ({
-      id: pl.id,
-      name: pl.name,
-      trackIds: allPlaylistTracks
-        .filter((t) => t.playlistId === pl.id)
-        .map((t) => t.id),
-    }));
-    return computePlaylistOfflineBreakdown(localLists, bytesById);
-  }, [
-    allPlaylistTracks,
-    cloudOwnedTrackIdsByPlaylist,
-    offlineRecords,
-    playlists,
-    user?.uid,
-  ]);
 
   const currentTrack =
     queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
@@ -651,24 +592,6 @@ export default function PulseApp() {
       audioRef.current.playbackRate = playbackRate;
     }
   }, [playbackRate]);
-
-  useEffect(() => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.storage ||
-      typeof navigator.storage.estimate !== "function"
-    ) {
-      return;
-    }
-    navigator.storage
-      .estimate()
-      .then((est) => {
-        if (typeof est.usage === "number" && typeof est.quota === "number" && est.quota > 0) {
-          setStorageEstimate({ usage: est.usage, quota: est.quota });
-        }
-      })
-      .catch(() => {});
-  }, [offlineRecords.length, totalOfflineBytes]);
 
   const showToast = useCallback(
     (msg: string, action?: { label: string; onAction: () => void }) => {
@@ -939,6 +862,7 @@ export default function PulseApp() {
       setInstallPrompt(event as BeforeInstallPromptEvent);
     };
     const handleAppInstalled = () => {
+      trackEvent("pwa_installed", { platform: navigator.platform });
       setInstallPrompt(null);
       setShowA2hsHint(false);
       try {
@@ -964,9 +888,8 @@ export default function PulseApp() {
 
   const handleInstallApp = useCallback(async () => {
     if (!installPrompt) {
-      const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
       showToast(
-        isIos
+        isAppleMobile()
           ? "Tap Share, then Add to Home Screen"
           : "Open your browser menu and choose Install app or Add to Home screen"
       );
@@ -976,6 +899,7 @@ export default function PulseApp() {
     try {
       await installPrompt.prompt();
       const choice = await installPrompt.userChoice;
+      trackEvent("pwa_install_prompt", { outcome: choice.outcome, platform: navigator.platform });
       if (choice.outcome === "accepted") {
         showToast("Installing Pulse...");
       }
@@ -1001,7 +925,6 @@ export default function PulseApp() {
     handleRestoreDownloads,
     handleDeleteOffline,
     handleCleanupOrphanedDownloads,
-    handleDeleteOfflineIds,
   } = useOfflineDownloads({
     user,
     saavnQuality,
@@ -1017,6 +940,7 @@ export default function PulseApp() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const darkTop = (nowPlayingOpen && currentTrack !== null) || heroVisible;
   // Apply dark class on <html> and update theme-color meta tag
   useEffect(() => {
     const root = document.documentElement;
@@ -1026,10 +950,13 @@ export default function PulseApp() {
       const isDark =
         themeMode === "dark" || (themeMode === "system" && mq.matches);
       root.classList.toggle("dark", isDark);
+      // The player and the top of Home are always dark. These match them and --background.
+      const barColor = darkTop ? "#14121f" : isDark ? "#0c0b12" : "#f7f5fa";
       const metas = document.querySelectorAll('meta[name="theme-color"]');
       metas.forEach((m) =>
-        m.setAttribute("content", isDark ? "#09090b" : "#ffffff")
+        m.setAttribute("content", barColor)
       );
+      getNativePlayer()?.setBars(barColor, isDark || darkTop);
     };
 
     apply();
@@ -1042,7 +969,7 @@ export default function PulseApp() {
     }
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [themeMode]);
+  }, [themeMode, darkTop]);
 
   // Hydrate client-only browser preferences after mount to prevent hydration mismatch (#418)
   useEffect(() => {
@@ -1065,11 +992,8 @@ export default function PulseApp() {
           setAutoPlayRadio(savedAutoPlay === "true");
         }
         if (localStorage.getItem("pulse_a2hs_dismissed") !== "1") {
-          const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-          const isStandalone =
-            window.matchMedia("(display-mode: standalone)").matches ||
-            Boolean((navigator as { standalone?: boolean }).standalone);
-          setShowA2hsHint(isMobile && !isStandalone && !getNativePlayer());
+          const isMobile = /Android/i.test(navigator.userAgent) || isAppleMobile();
+          setShowA2hsHint(isMobile && !isInstalled() && !getNativePlayer());
         }
       } catch {
         // Ignore storage errors
@@ -1095,6 +1019,24 @@ export default function PulseApp() {
     };
   }, []);
 
+  // Taste, history and the welcome questions for someone new
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([db.recentlyPlayed.count(), db.likedTracks.count(), db.playlists.count()])
+      .then((counts) => {
+        if (cancelled) return;
+        const saved = readTaste();
+        setTaste(saved);
+        setHistoryRead(true);
+        const isNew = counts.every((count) => count === 0) && !saved;
+        if (signedOut && isNew && localStorage.getItem("pulse_welcome_seen") !== "true") setTastePicker("welcome");
+      })
+      .catch(() => setHistoryRead(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [signedOut]);
+
   // Subscribe to Firebase Auth
   useEffect(() => {
     return subscribeAuth((fbUser) => {
@@ -1103,11 +1045,7 @@ export default function PulseApp() {
       if (!authPromptCheckedRef.current) {
         authPromptCheckedRef.current = true;
         if (!fbUser && typeof window !== "undefined") {
-          const seen = window.localStorage.getItem("pulse_account_prompt_seen");
-          if (seen !== "true") {
-            setOnboardingPrompt(true);
-            setAccountOpen(true);
-          }
+          setSignedOut(true);
         }
       }
       if (fbUser && typeof window !== "undefined") {
@@ -1527,12 +1465,26 @@ export default function PulseApp() {
   const [playbackOrigin, setPlaybackOrigin] = useState<{
     tab: TabId;
     playlistId?: string | number | null;
+    /** A mix, chart, album or artist. */
+    label?: string;
   }>({ tab: "discover" });
 
+  const originLabel =
+    playbackOrigin.label ??
+    (    playbackOrigin.tab === "likes"
+      ? "Liked songs"
+      : playbackOrigin.tab === "downloads"
+        ? "Downloads"
+        : playbackOrigin.tab === "playlists"
+          ? [...playlists, ...cloudPlaylists].find((p) => p.id === playbackOrigin.playlistId)?.name ?? "Library"
+          : playbackOrigin.tab === "search"
+            ? "Search"
+            : "Home");
+
   const handlePlayDiscoverList = useCallback(
-    (tracks: Track[], index: number, doShuffle = false) => {
+    (tracks: Track[], index: number, doShuffle = false, label?: string) => {
       if (tracks.length === 0) return;
-      setPlaybackOrigin({ tab: "discover" });
+      setPlaybackOrigin({ tab: activeTab, label });
       playTapTimeRef.current = performance.now();
       unlockAudio();
       const ordered = [...tracks];
@@ -1550,7 +1502,7 @@ export default function PulseApp() {
       setIsLoadingTrack(true);
       void loadAndPlayIndex(ordered, startIdx);
     },
-    [loadAndPlayIndex, unlockAudio]
+    [activeTab, loadAndPlayIndex, unlockAudio]
   );
 
   // Play single track (optimistic mini-player + background radio fetch)
@@ -2942,12 +2894,33 @@ export default function PulseApp() {
   });
 
   // Library actions (optimistic UI with quiet rollback on failure)
+  /** Once, after something worth keeping is saved without an account. */
+  const suggestAccount = useCallback((): boolean => {
+    if (user || !signedOut) return false;
+    try {
+      if (localStorage.getItem("pulse_account_prompt_seen") === "true") return false;
+      localStorage.setItem("pulse_account_prompt_seen", "true");
+    } catch {
+      return false;
+    }
+    showToast("Saved on this device only", {
+      label: "Back it up",
+      onAction: () => {
+        setOnboardingPrompt(true);
+        setAccountOpen(true);
+      },
+    });
+    return true;
+  }, [showToast, signedOut, user]);
+
+  /** Resolves to true when the account suggestion was shown, so callers don't replace it. */
   const handleToggleLike = useCallback(
-    async (track: Track) => {
+    async (track: Track): Promise<boolean> => {
       const currentlyLiked = likedIdSet.has(track.id);
       const nextLiked = !currentlyLiked;
       setOptimisticLikes((prev) => ({ ...prev, [track.id]: nextLiked }));
-      showToast(currentlyLiked ? "Removed from Likes" : "Saved to Likes");
+      const suggested = nextLiked && suggestAccount();
+      if (!suggested) showToast(currentlyLiked ? "Removed from Liked songs" : "Added to Liked songs");
 
       try {
         if (user) {
@@ -2971,7 +2944,7 @@ export default function PulseApp() {
           });
         }
       } catch {
-        showToast("Could not update Likes — reverted");
+        showToast("That song couldn't be saved. Try again.");
       } finally {
         setOptimisticLikes((prev) => {
           const copy = { ...prev };
@@ -2979,21 +2952,22 @@ export default function PulseApp() {
           return copy;
         });
       }
+      return suggested;
     },
-    [likedIdSet, showToast, syncOrEnqueue, user]
+    [likedIdSet, showToast, suggestAccount, syncOrEnqueue, user]
   );
 
   const handleSwipeLike = useCallback(
     async (track: Track) => {
       if (likedIdSet.has(track.id)) {
-        showToast(`"${track.title}" is already in Likes`, {
+        showToast(`"${track.title}" is already in Liked songs`, {
           label: "Add to playlist",
           onAction: () => setPickerTrack(track),
         });
         return;
       }
-      await handleToggleLike(track);
-      showToast(`Saved "${track.title}" to Likes`, {
+      if (await handleToggleLike(track)) return;
+      showToast(`Added "${track.title}" to Liked songs`, {
         label: "Add to playlist",
         onAction: () => setPickerTrack(track),
       });
@@ -3147,22 +3121,6 @@ export default function PulseApp() {
       showToast(`Pinned "${pinInput.title}"`);
     },
     [libraryPins, persistLibraryMeta, playlistFolders, showToast]
-  );
-
-  const handleOpenPin = useCallback(
-    (pin: LibraryPin) => {
-      if (pin.type === "playlist") {
-        setSelectedPlaylistId(pin.id);
-        setActiveTab("playlists");
-      } else {
-        setDiscoverViewStack((prev) => [
-          ...prev,
-          { type: pin.type === "artist" ? "artist" : "album", id: pin.id },
-        ]);
-        setActiveTab("discover");
-      }
-    },
-    []
   );
 
   const handleCreateFolder = useCallback(
@@ -3422,7 +3380,6 @@ export default function PulseApp() {
     async (newName: string) => {
       const trimmed = newName.trim();
       if (!trimmed || !selectedPlaylistId) {
-        setEditingPlaylistName(null);
         return;
       }
       if (user && typeof selectedPlaylistId === "string") {
@@ -3430,7 +3387,6 @@ export default function PulseApp() {
       } else if (typeof selectedPlaylistId === "number") {
         await db.playlists.update(selectedPlaylistId, { name: trimmed });
       }
-      setEditingPlaylistName(null);
       showToast("Playlist renamed");
     },
     [selectedPlaylistId, showToast, user]
@@ -3913,26 +3869,38 @@ export default function PulseApp() {
     );
   };
 
+  const openTab = (tab: TabId) => {
+    setActiveTab(tab);
+    setDiscoverViewStack([]);
+  };
+
   const handleSelectTab = (tab: TabId) => {
-    if (tab !== activeTab) {
-      setActiveTab(tab);
+    const atRoot =
+      discoverViewStack.length === 0 && !(tab === "playlists" && (selectedPlaylistId !== null || onLibraryPage));
+    if (tab !== activeTab || !atRoot) {
+      openTab(tab);
+      if (tab === "playlists" && (tab === activeTab || onLibraryPage)) setSelectedPlaylistId(null);
       return;
     }
-    if (tab === "playlists" && selectedPlaylistId !== null) {
-      setSelectedPlaylistId(null);
-      return;
-    }
-    if (tab === "discover") {
-      if (discoverViewStack.length > 0) {
-        setDiscoverViewStack([]);
-        return;
-      }
-      if (query.trim().length > 0 || searchResults.length > 0) {
-        clearSearch();
-        return;
-      }
+    if (tab === "search") {
+      if (submittedQuery) clearSearch();
+      document.getElementById("search-input")?.focus();
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openLibraryPage = (page: "likes" | "downloads") => {
+    setLibraryPageFrom(activeTab === "discover" ? "discover" : "playlists");
+    openTab(page);
+  };
+
+  const openDetail = (target: DetailTarget) => setDiscoverViewStack((stack) => [...stack, target]);
+
+  /** Artists and albums on a song are only names, so look them up. */
+  const searchFor = (text: string) => {
+    openTab("search");
+    setQuery(text);
+    void runSearch(text);
   };
 
   const dexieOwnedPlaylists = useLiveQuery(
@@ -4067,315 +4035,291 @@ export default function PulseApp() {
     }
   };
 
+  // Everything saved, for Library
+  const playlistTracksById = useMemo(() => {
+    const byId = new Map<string, Track[]>();
+    if (user) {
+      for (const playlist of dexieOwnedPlaylists) byId.set(String(playlist.id), playlist.tracks.map(toTrack));
+      if (selectedPlaylistId !== null && cloudPlaylistTracks.length > 0) {
+        byId.set(String(selectedPlaylistId), cloudPlaylistTracks.map(toTrack));
+      }
+    } else {
+      for (const playlist of playlists) byId.set(String(playlist.id), []);
+      for (const track of allPlaylistTracks) byId.get(String(track.playlistId))?.push(toTrack(track));
+    }
+    return byId;
+  }, [allPlaylistTracks, cloudPlaylistTracks, dexieOwnedPlaylists, playlists, selectedPlaylistId, user]);
+  const playlistSummaries = useMemo(
+    () =>
+      activePlaylists.flatMap((playlist) =>
+        playlist.id === undefined
+          ? []
+          : [summarizePlaylist({ ...playlist, id: playlist.id }, playlistTracksById.get(String(playlist.id)) ?? null, offlineIdSet)]
+      ),
+    [activePlaylists, offlineIdSet, playlistTracksById]
+  );
+  const savedTracks = useMemo(
+    () => [...activeLikes, ...[...playlistTracksById.values()].flat(), ...offlineRecords.map(toTrack)],
+    [activeLikes, offlineRecords, playlistTracksById]
+  );
+  const playlistActions = {
+    folders: playlistFolders,
+    pinnedIds: new Set(libraryPins.filter((pin) => pin.type === "playlist").map((pin) => pin.id)),
+    onTogglePin: (playlist: PlaylistSummary) =>
+      handleTogglePin({ id: String(playlist.id), type: "playlist", title: playlist.name, image: playlist.images[0] }),
+    onSetFolder: handleAssignPlaylistFolder,
+    onToggleExcludeFromTaste: handleToggleExcludeFromTaste,
+    onDelete: setDeletingPlaylist,
+  };
+  const selectedSummary = playlistSummaries.find((playlist) => playlist.id === selectedPlaylistId) ?? null;
+
+  const forYou = useMixes({
+    stats: listeningStats,
+    likes: activeLikes,
+    recent: recentlyPlayed,
+    taste,
+    ready: historyRead,
+    isOnline,
+  });
+  const hour = statsNowMs ? new Date(statsNowMs).getHours() : null;
+  const greeting =
+    hour === null ? "Welcome back" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const heroTrack = currentTrack ?? recentlyPlayed[0] ?? null;
+
+  const songActions: SongActions = {
+    currentTrackId: currentTrack?.id,
+    isPlaying,
+    likedIdSet,
+    offlineIdSet,
+    downloadProgress,
+    downloadStatus,
+    downloadErrors,
+    onPlayNext: handlePlayNext,
+    onAddToQueue: handleAddToQueue,
+    onToggleLike: (track) => void handleToggleLike(track),
+    onSwipeLike: (track) => void handleSwipeLike(track),
+    onDownload: handleDownloadTrack,
+    onCancelDownload: handleCancelDownload,
+    onAddToPlaylist: setPickerTrack,
+    onGoToArtist: (track) => searchFor(track.artist.split(",")[0].trim()),
+    onGoToAlbum: (track) => searchFor(track.album),
+  };
+
+  const openLanguageChart = (language: string) => {
+    const title = `Top songs in ${languageLabel(language)}`;
+    loadChart(language).then(
+      ({ tracks }) => openDetail({ type: "songs", id: `chart:${language}`, title, subtitle: "Updated daily", tracks, numbered: true }),
+      () => showToast(`${title} couldn't be loaded`)
+    );
+  };
+
+  const miniPlayerShown = currentTrack !== null && !heroVisible;
+  const showsTab = (tab: TabId) => activeTab === tab && !discoverView;
+
+  const canRefresh = showsTab("discover") || (showsTab("search") && submittedQuery !== "");
+  const handleRefresh = async () => {
+    try {
+      if (activeTab === "search") await runSearch(submittedQuery, undefined, true);
+      else await refreshHome();
+    } catch {
+      showToast("Couldn’t refresh. Check your connection.");
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-dvh overflow-x-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">
+    <div className="min-h-dvh overflow-x-hidden bg-background text-zinc-900 dark:text-zinc-100 flex flex-col">
       {/* Hidden native audio elements (dual deck for gapless/crossfade + isolated local EQ deck) */}
       <audio ref={audioARef} playsInline preload="none" />
       <audio ref={audioBRef} playsInline preload="none" />
       <audio ref={localEqAudioRef} playsInline preload="none" />
 
-      {/* Top App Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/70 dark:border-zinc-800/80 bg-[var(--surface-elevated)] backdrop-blur-xl pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <Image
-              src="/icon-192.png"
-              alt="Pulse"
-              width={32}
-              height={32}
-              sizes="32px"
-              className="h-8 w-8 rounded-xl object-cover shadow-sm ring-1 ring-cyan-500/25"
+      <PullToRefresh enabled={canRefresh} onRefresh={handleRefresh} />
+      <SongActionsProvider value={songActions}>
+        <main
+          className={`mx-auto w-full max-w-2xl flex-1 px-4 pt-[var(--screen-top)] ${miniPlayerShown ? "pb-48" : "pb-32"}`}
+        >
+          {discoverView && (
+            <DetailView
+              target={discoverView}
+              onOpen={openDetail}
+              onBack={closeDetail}
+              onPlayAll={(tracks, index, shuffled) =>
+                handlePlayDiscoverList(tracks, index, shuffled, "title" in discoverView ? discoverView.title : undefined)
+              }
+              onDownloadBatch={handleDownloadBatch}
             />
-            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-950 via-sky-700 to-cyan-500 dark:from-white dark:via-sky-300 dark:to-cyan-400 bg-clip-text text-transparent">
-              Pulse
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {isOfflinePlayback && currentTrack && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                <WifiOff className="h-3.5 w-3.5" />
-                Playing Offline
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setAccountOpen(true)}
-              aria-label="Account and cloud sync"
-              className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition active:scale-95 ${
-                user
-                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
-                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-              }`}
-            >
-              {user ? (
-                <>
-                  <Cloud className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline max-w-[120px] truncate">
-                    {formatUserIdentifier(user)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <UserIcon className="h-3.5 w-3.5" />
-                  <span>Sync</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
+          )}
 
-      {/* Unobtrusive Offline Banner */}
-      {!isOnline && (
-        <div className="bg-zinc-900 dark:bg-zinc-800 text-white text-xs font-medium py-1.5 px-4 text-center flex items-center justify-center gap-1.5">
-          <WifiOff className="h-3.5 w-3.5" />
-          <span>Offline — downloaded tracks play normally</span>
-        </div>
-      )}
-
-      {/* Mobile install guidance; use the browser's native prompt when available. */}
-      {(showA2hsHint || installPrompt) && (
-        <div className="mx-auto w-full max-w-2xl px-4 pt-3">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-700 dark:text-zinc-300">
-            <span>
-              {installPrompt ? (
-                <>Install <strong>Pulse</strong> for quick access and offline playback.</>
-              ) : (
-                <>
-                  Add <strong>Pulse</strong> to your home screen from your
-                  browser menu. On iPhone, use <strong>Share</strong> then{" "}
-                  <strong>Add to Home Screen</strong>.
-                </>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={handleInstallApp}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
-            >
-              <Download className="h-3 w-3" />
-              {installPrompt ? "Install" : "How to install"}
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss install hint"
-              onClick={() => {
-                setShowA2hsHint(false);
-                try {
-                  localStorage.setItem("pulse_a2hs_dismissed", "1");
-                } catch {
-                  // Ignore storage errors
-                }
+          {/* Home stays in place while hidden, so coming back is instant */}
+          <div className={showsTab("discover") ? "" : "hidden"}>
+            <HomeTab
+              greeting={greeting}
+              forYou={forYou}
+              languages={taste?.languages ?? []}
+              recentlyPlayed={recentlyPlayed}
+              offlineIdSet={offlineIdSet}
+              isOnline={isOnline}
+              onOpen={openDetail}
+              onOpenDownloads={() => openLibraryPage("downloads")}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onPlayAll={handlePlayDiscoverList}
+              onClearRecent={async () => {
+                await db.recentlyPlayed.clear();
+                showToast("Cleared recently played");
               }}
-              className="rounded-full p-1 text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-700"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              hero={
+                heroTrack && (
+                  <HomeHero
+                    track={heroTrack}
+                    greeting={greeting}
+                    loaded={currentTrack !== null}
+                    isPlaying={isPlaying}
+                    isLoading={isLoadingTrack}
+                    isLiked={likedIdSet.has(heroTrack.id)}
+                    isDownloaded={offlineIdSet.has(heroTrack.id)}
+                    currentTime={currentTime}
+                    duration={duration}
+                    subscribePlaybackTime={subscribePlaybackTime}
+                    onPlayPause={() => (currentTrack ? void handleTogglePlay() : void playTrackWithRadio(heroTrack))}
+                    onNext={handleNext}
+                    onSeek={handleSeek}
+                    onToggleLike={() => void handleToggleLike(heroTrack)}
+                    onOpenPlayer={() => {
+                      setNowPlayingInitialView("player");
+                      setNowPlayingOpen(true);
+                    }}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onVisibleChange={setHeroVisible}
+                  />
+                )
+              }
+              installHint={
+                (showA2hsHint || installPrompt) && (
+                  <div className="flex items-center gap-1 rounded-2xl bg-zinc-200/70 pl-4 pr-1 dark:bg-zinc-900">
+                    <button
+                      type="button"
+                      onClick={handleInstallApp}
+                      className="flex min-h-13 flex-1 items-center gap-3 text-left text-[15px] font-medium"
+                    >
+                      <Download className="h-5 w-5 shrink-0" />
+                      Add Pulse to your home screen
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Dismiss install hint"
+                      onClick={() => {
+                        setShowA2hsHint(false);
+                        setInstallPrompt(null);
+                        trackEvent("pwa_install_dismissed", { platform: navigator.platform });
+                        try {
+                          localStorage.setItem("pulse_a2hs_dismissed", "1");
+                        } catch {
+                          // Ignore storage errors
+                        }
+                      }}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+                )
+              }
+            />
           </div>
-        </div>
-      )}
 
-      {/* Main Scrollable Content */}
-      <main
-        className={`mx-auto w-full max-w-2xl flex-1 px-4 pt-4 ${
-          currentTrack ? "pb-40" : "pb-24"
-        }`}
-      >
-        <div className={activeTab === "discover" ? "block" : "hidden"}>
-          <DiscoverTab
-            query={query}
-            onQueryChange={setQuery}
-            sourceFilter={sourceFilter}
-            onSourceFilterChange={setSourceFilter}
-            onClearSearch={clearSearch}
-            onRunSearch={runSearch}
-            listeningStats={listeningStats}
-            suggestions={suggestions}
-            showSuggestions={showSuggestions}
-            onShowSuggestionsChange={setShowSuggestions}
-            searching={searching}
-            searchError={searchError}
-            searchResultsCount={searchResults.length}
-            searchResultsView={searchResultsView}
-            discoverView={discoverView}
-            onPushDiscoverView={(view) =>
-              setDiscoverViewStack((prev) => [...prev, view])
-            }
-            onPopDiscoverView={() =>
-              setDiscoverViewStack((prev) => prev.slice(0, -1))
-            }
-            recentlyPlayed={recentlyPlayed}
-            onPlayRecent={(tracks, idx) => playTrackList(tracks, idx)}
-            onClearRecent={async () => {
-              await db.recentlyPlayed.clear();
-              showToast("Cleared recently played");
-            }}
-            onPlayAll={handlePlayDiscoverList}
-            onDownloadBatch={handleDownloadBatch}
-            currentTrackId={currentTrack?.id}
-            isPlaying={isPlaying}
-            isOnline={isOnline}
-            onOpenDownloads={() => setActiveTab("downloads")}
-            likedIdSet={likedIdSet}
-            offlineIdSet={offlineIdSet}
-            downloadProgress={downloadProgress}
-            downloadStatus={downloadStatus}
-            downloadErrors={downloadErrors}
-            onPlayWithRadio={playTrackWithRadio}
-            onPlayNext={handlePlayNext}
-            onAddToQueue={handleAddToQueue}
-            onToggleLike={handleToggleLike}
-            onSwipeLike={handleSwipeLike}
-            onDownload={handleDownloadTrack}
-            onCancelDownload={handleCancelDownload}
-            onAddToPlaylist={setPickerTrack}
-            onGoToArtist={(t) => {
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.artist);
-            }}
-            onGoToAlbum={(t) => {
-              if (!t.album) return;
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.album);
-            }}
-          />
-        </div>
+          {showsTab("search") && (
+            <SearchTab
+              query={query}
+              submittedQuery={submittedQuery}
+              suggestions={suggestions}
+              searching={searching}
+              error={searchError}
+              results={searchResultsView}
+              onQueryChange={setQuery}
+              onSearch={(text) => void runSearch(text)}
+              onClear={clearSearch}
+              onOpen={openDetail}
+              onOpenLanguage={openLanguageChart}
+              onPlaySong={playTrackWithRadio}
+              onPlayAll={handlePlayDiscoverList}
+            />
+          )}
 
-        {activeTab === "downloads" && (
-          <DownloadsTab
-            offlineRecords={offlineRecords}
-            totalOfflineBytes={totalOfflineBytes}
-            storageEstimate={storageEstimate}
-            storagePersistence={storagePersistence}
-            onRequestPersistence={() => void handleRequestPersistence()}
-            missingManifestTracksCount={missingManifestTracks.length}
-            restoringDownloads={restoringDownloads}
-            onRestoreDownloads={handleRestoreDownloads}
-            onClearAllDownloads={handleClearAllDownloads}
-            onPlayAll={playTrackList}
-            currentTrackId={currentTrack?.id}
-            isPlaying={isPlaying}
-            likedIdSet={likedIdSet}
-            onToggleLike={handleToggleLike}
-            onDownload={handleDownloadTrack}
-            onAddToPlaylist={setPickerTrack}
-            onDeleteOffline={handleDeleteOffline}
-            onGoToArtist={(t) => {
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.artist);
-            }}
-            onGoToAlbum={(t) => {
-              if (!t.album) return;
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.album);
-            }}
-          />
-        )}
+          {showsTab("playlists") &&
+            (selectedSummary ? (
+              <PlaylistView
+                key={selectedSummary.id}
+                playlist={selectedSummary}
+                tracks={selectedPlaylistTracks}
+                actions={playlistActions}
+                onBack={() => setSelectedPlaylistId(null)}
+                onPlayAll={playTrackList}
+                onDownloadBatch={handleDownloadBatch}
+                onRename={(name) => void handleRenamePlaylist(name)}
+                onSmartReorder={() => void handleSmartReorderPlaylist()}
+                onMoveTrack={(index, delta) => void handleMovePlaylistTrack(index, delta)}
+                onRemoveTrack={(track) => void handleRemoveTrackFromPlaylistById(selectedPlaylistId, track)}
+              />
+            ) : (
+              <LibraryTab
+                likes={activeLikes}
+                downloadCount={offlineRecords.length}
+                downloadBytes={totalOfflineBytes}
+                onRepeat={listeningStats.onRepeatTracks}
+                playlists={playlistSummaries}
+                savedTracks={savedTracks}
+                actions={playlistActions}
+                syncStatus={user ? cloudSyncStatus : "off"}
+                onRetrySync={() => void handleRetryCloudSync()}
+                onOpenLikes={() => openLibraryPage("likes")}
+                onOpenDownloads={() => openLibraryPage("downloads")}
+                onOpenPlaylist={setSelectedPlaylistId}
+                onOpen={openDetail}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onCreatePlaylist={(name) =>
+                  void handleCreatePlaylist(name).then((id) => {
+                    setSelectedPlaylistId(id);
+                    if (!suggestAccount()) showToast("Playlist created");
+                  })
+                }
+                onImportPlaylist={() => setImportPlaylistOpen(true)}
+                onCreateAiPlaylist={() => setAiPlaylistOpen(true)}
+                onCreateFolder={handleCreateFolder}
+                onDeleteFolder={handleDeleteFolder}
+              />
+            ))}
 
-        {activeTab === "likes" && (
-          <LikesTab
-            activeLikes={activeLikes}
-            currentTrackId={currentTrack?.id}
-            isPlaying={isPlaying}
-            offlineIdSet={offlineIdSet}
-            downloadProgress={downloadProgress}
-            downloadStatus={downloadStatus}
-            downloadErrors={downloadErrors}
-            onDownloadBatch={handleDownloadBatch}
-            onPlayAll={playTrackList}
-            onPlayNext={handlePlayNext}
-            onAddToQueue={handleAddToQueue}
-            onToggleLike={handleToggleLike}
-            onDownload={handleDownloadTrack}
-            onCancelDownload={handleCancelDownload}
-            onAddToPlaylist={setPickerTrack}
-            onGoToArtist={(t) => {
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.artist);
-            }}
-            onGoToAlbum={(t) => {
-              if (!t.album) return;
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.album);
-            }}
-          />
-        )}
+          {showsTab("likes") && (
+            <LikesTab
+              likes={activeLikes}
+              onBack={() => setActiveTab(libraryPageFrom)}
+              onPlayAll={playTrackList}
+              onDownloadBatch={handleDownloadBatch}
+            />
+          )}
 
-        {activeTab === "playlists" && (
-          <PlaylistsTab
-            selectedPlaylist={selectedPlaylist}
-            selectedPlaylistId={selectedPlaylistId}
-            onSelectPlaylistId={setSelectedPlaylistId}
-            selectedPlaylistTracks={selectedPlaylistTracks}
-            activePlaylists={activePlaylists}
-            allPlaylistTracks={allPlaylistTracks}
-            isSignedIn={Boolean(user)}
-            playlistMetaById={playlistMetaById}
-            cloudSyncStatus={cloudSyncStatus}
-            onRetryCloudSync={() => void handleRetryCloudSync()}
-            pins={libraryPins}
-            folders={playlistFolders}
-            onTogglePin={handleTogglePin}
-            onOpenPin={handleOpenPin}
-            onCreateFolder={handleCreateFolder}
-            onDeleteFolder={handleDeleteFolder}
-            onAssignPlaylistFolder={handleAssignPlaylistFolder}
-            onToggleExcludeFromTaste={handleToggleExcludeFromTaste}
-            newPlaylistName={newPlaylistName}
-            onNewPlaylistNameChange={setNewPlaylistName}
-            editingPlaylistName={editingPlaylistName}
-            onEditingPlaylistNameChange={setEditingPlaylistName}
-            onCreatePlaylist={async (name) => {
-              await handleCreatePlaylist(name);
-              showToast("Playlist created");
-            }}
-            onRenamePlaylist={handleRenamePlaylist}
-            onDeletePlaylist={handleDeletePlaylist}
-            onOpenImportPlaylist={() => setImportPlaylistOpen(true)}
-            onSmartReorderPlaylist={handleSmartReorderPlaylist}
-            onOpenAiPlaylist={() => setAiPlaylistOpen(true)}
-            onMovePlaylistTrack={handleMovePlaylistTrack}
-            onRemoveTrackFromPlaylist={(track) =>
-              handleRemoveTrackFromPlaylistById(selectedPlaylistId, track)
-            }
-            onDownloadBatch={handleDownloadBatch}
-            onPlayAll={playTrackList}
-            currentTrackId={currentTrack?.id}
-            isPlaying={isPlaying}
-            likedIdSet={likedIdSet}
-            offlineIdSet={offlineIdSet}
-            downloadProgress={downloadProgress}
-            downloadStatus={downloadStatus}
-            downloadErrors={downloadErrors}
-            onPlayNext={handlePlayNext}
-            onAddToQueue={handleAddToQueue}
-            onToggleLike={handleToggleLike}
-            onDownload={handleDownloadTrack}
-            onCancelDownload={handleCancelDownload}
-            onAddToPlaylist={setPickerTrack}
-            onGoToArtist={(t) => {
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.artist);
-            }}
-            onGoToAlbum={(t) => {
-              if (!t.album) return;
-              setActiveTab("discover");
-              setDiscoverViewStack([]);
-              setQuery(t.album);
-            }}
-          />
-        )}
-      </main>
+          {showsTab("downloads") && (
+            <DownloadsTab
+              offlineRecords={offlineRecords}
+              totalOfflineBytes={totalOfflineBytes}
+              storagePersistence={storagePersistence}
+              onRequestPersistence={() => void handleRequestPersistence()}
+              missingManifestTracksCount={missingManifestTracks.length}
+              restoringDownloads={restoringDownloads}
+              onRestoreDownloads={handleRestoreDownloads}
+              onClearAllDownloads={handleClearAllDownloads}
+              onBack={() => setActiveTab(libraryPageFrom)}
+              onPlayAll={playTrackList}
+              onDeleteOffline={handleDeleteOffline}
+            />
+          )}
+        </main>
+      </SongActionsProvider>
 
       {/* Toast Notification (non-blocking unless interactive action) */}
+      {/* The region is always there, so screen readers announce what appears in it */}
+      <div role="status" className="pointer-events-none fixed inset-x-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[70] flex justify-center">
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -4386,9 +4330,9 @@ export default function PulseApp() {
             transition={PULSE_SNAPPY_SPRING}
             className={`${
               toast.actionLabel ? "pointer-events-auto" : "pointer-events-none"
-            } fixed left-1/2 top-16 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-xs font-medium text-white dark:text-zinc-900 shadow-lg`}
+            } flex items-center gap-3 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-3 text-[15px] font-medium text-white dark:text-zinc-900 shadow-lg`}
           >
-            <span className="whitespace-nowrap">{toast.message}</span>
+            <span className="min-w-0 text-balance">{toast.message}</span>
             {toast.actionLabel && toast.onAction && (
               <button
                 type="button"
@@ -4397,7 +4341,7 @@ export default function PulseApp() {
                   setToast(null);
                   fn?.();
                 }}
-                className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 dark:text-cyan-700 hover:bg-white/25"
+                className="-my-1.5 min-h-11 shrink-0 rounded-xl px-2 text-[15px] font-semibold text-violet-300 dark:text-violet-700"
               >
                 {toast.actionLabel}
               </button>
@@ -4405,37 +4349,15 @@ export default function PulseApp() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Persistent Mini-Player docked above Bottom Nav */}
-      {currentTrack && (
-        <MiniPlayerBar
-          track={currentTrack}
-          isPlaying={isPlaying}
-          isLoadingTrack={isLoadingTrack}
-          currentTime={currentTime}
-          subscribePlaybackTime={subscribePlaybackTime}
-          duration={duration}
-          onOpenNowPlaying={() => {
-            setNowPlayingInitialView("player");
-            setNowPlayingOpen(true);
-          }}
-          onOpenQueue={() => {
-            setNowPlayingInitialView("queue");
-            setNowPlayingOpen(true);
-          }}
-          onTogglePlay={handleTogglePlay}
-          onPrev={handlePrev}
-          onNext={handleNext}
-        />
-      )}
+      </div>
 
       {/* Compact Bulk Download Progress Bar */}
       {bulkProgress && bulkProgress.total > 0 && (
         <div
           className={`fixed inset-x-0 z-30 mx-auto max-w-2xl px-3 ${
-            currentTrack
-              ? "bottom-[calc(4rem+4.5rem+env(safe-area-inset-bottom))]"
-              : "bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
+            miniPlayerShown
+              ? "bottom-[calc(9.6rem+env(safe-area-inset-bottom))]"
+              : "bottom-[calc(5.4rem+env(safe-area-inset-bottom))]"
           }`}
         >
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-900/95 dark:bg-zinc-100/95 px-3.5 py-2 text-xs text-white dark:text-zinc-900 shadow-lg backdrop-blur-md">
@@ -4449,7 +4371,7 @@ export default function PulseApp() {
             <button
               type="button"
               onClick={handleCancelBulkDownload}
-              className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/25"
+              className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
             >
               Cancel
             </button>
@@ -4457,22 +4379,26 @@ export default function PulseApp() {
         </div>
       )}
 
-      {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-      <BottomNav
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        onSearchClick={() => {
-          setActiveTab("discover");
-          setDiscoverViewStack([]);
-          window.scrollTo({ top: 0, behavior: "smooth" });
-          setTimeout(() => {
-            const input = document.querySelector<HTMLInputElement>(
-              'input[type="search"], input[placeholder*="Search"]'
-            );
-            input?.focus();
-          }, 120);
-        }}
-      />
+      <BottomBar>
+        {currentTrack && miniPlayerShown && (
+          <MiniPlayerBar
+            track={currentTrack}
+            isPlaying={isPlaying}
+            isLoadingTrack={isLoadingTrack}
+            currentTime={currentTime}
+            subscribePlaybackTime={subscribePlaybackTime}
+            duration={duration}
+            onOpenNowPlaying={() => {
+              setNowPlayingInitialView("player");
+              setNowPlayingOpen(true);
+            }}
+            onTogglePlay={handleTogglePlay}
+            onPrev={handlePrev}
+            onNext={handleNext}
+          />
+        )}
+        <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+      </BottomBar>
 
       {/* Full-Screen Now Playing Sheet */}
       <NowPlayingSheet
@@ -4517,21 +4443,8 @@ export default function PulseApp() {
         }
         onNavigateToOrigin={() => {
           setNowPlayingOpen(false);
-          if (playbackOrigin.tab === "playlists") {
-            setActiveTab("playlists");
-            if (playbackOrigin.playlistId != null) {
-              setSelectedPlaylistId(playbackOrigin.playlistId);
-            }
-          } else if (
-            playbackOrigin.tab === "likes" ||
-            playbackOrigin.tab === "downloads" ||
-            playbackOrigin.tab === "discover"
-          ) {
-            setActiveTab(playbackOrigin.tab);
-          } else if (currentTrackPlaylists[0]) {
-            setActiveTab("playlists");
-            setSelectedPlaylistId(currentTrackPlaylists[0].id);
-          }
+          openTab(playbackOrigin.tab);
+          if (playbackOrigin.tab === "playlists") setSelectedPlaylistId(playbackOrigin.playlistId ?? null);
         }}
         onCyclePlaybackRate={() => {
           const rates = [1, 1.25, 1.5, 2, 0.75];
@@ -4595,17 +4508,18 @@ export default function PulseApp() {
         onChangeEqPreset={setEqPreset}
         onNavigateToArtist={(artistName) => {
           setNowPlayingOpen(false);
-          setActiveTab("discover");
-          setQuery(artistName);
+          searchFor(artistName.split(",")[0].trim());
         }}
         onNavigateToAlbum={(albumName) => {
           setNowPlayingOpen(false);
-          setActiveTab("discover");
-          setQuery(albumName);
+          searchFor(albumName);
         }}
         onOpenShareCard={(t, lines) => {
           setShareCardData({ track: t, lyricLines: lines });
         }}
+        originLabel={originLabel}
+        menuOpen={playerMenuOpen}
+        onMenuOpenChange={setPlayerMenuOpen}
       />
 
       {/* Add-to-Playlist Modal */}
@@ -4653,45 +4567,63 @@ export default function PulseApp() {
       <AccountModal
         open={accountOpen}
         user={user}
-        themeMode={themeMode}
-        onChangeThemeMode={setThemeMode}
-        saavnQuality={saavnQuality}
-        onChangeSaavnQuality={setSaavnQuality}
-        crossfadeSeconds={crossfadeSeconds}
-        onChangeCrossfadeSeconds={setCrossfadeSeconds}
-        gaplessEnabled={gaplessEnabled}
-        onChangeGaplessEnabled={setGaplessEnabled}
-        bulkProgress={bulkProgress}
-        onDownloadAllLibrary={() => {
-          const allTracks = [
-            ...activeLikes,
-            ...(user
-              ? []
-              : allPlaylistTracks.map(toTrack)),
-          ];
-          void handleDownloadBatch(allTracks);
-        }}
-        onCancelBulkDownload={handleCancelBulkDownload}
-        onCleanupOrphanedDownloads={() =>
-          handleCleanupOrphanedDownloads([
-            ...activeLikes.map((t) => t.id),
-            ...cloudPlaylistTracks.map((t) => t.id),
-          ])
-        }
-        playlistOfflineBreakdown={playlistOfflineBreakdown}
-        onRemovePlaylistOffline={(item) =>
-          handleDeleteOfflineIds(item.trackIds, item.name)
-        }
-        onExportLibrary={handleExportLibrary}
-        onImportLibrary={handleImportLibrary}
         onboardingPrompt={onboardingPrompt}
         onClose={() => {
           setAccountOpen(false);
-          if (onboardingPrompt && typeof window !== "undefined") {
-            window.localStorage.setItem("pulse_account_prompt_seen", "true");
-            setOnboardingPrompt(false);
-          }
+          setOnboardingPrompt(false);
         }}
+      />
+
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        accountName={user ? formatUserIdentifier(user) : null}
+        onOpenAccount={() => setAccountOpen(true)}
+        onOpenTaste={() => setTastePicker("settings")}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
+        quality={saavnQuality}
+        onChangeQuality={setSaavnQuality}
+        gaplessEnabled={gaplessEnabled}
+        onChangeGaplessEnabled={setGaplessEnabled}
+        crossfadeSeconds={crossfadeSeconds}
+        onChangeCrossfadeSeconds={setCrossfadeSeconds}
+        downloadCount={offlineRecords.length}
+        downloadBytes={totalOfflineBytes}
+        bulkProgress={bulkProgress}
+        onDownloadLibrary={() =>
+          void handleDownloadBatch([...activeLikes, ...[...playlistTracksById.values()].flat()])
+        }
+        onCancelBulkDownload={handleCancelBulkDownload}
+        onCleanUpDownloads={() =>
+          handleCleanupOrphanedDownloads([...activeLikes, ...[...playlistTracksById.values()].flat()].map((t) => t.id))
+        }
+        onExportLibrary={handleExportLibrary}
+        onImportLibrary={handleImportLibrary}
+      />
+
+      {tastePicker !== "closed" && (
+        <TastePicker
+          initial={taste}
+          welcome={tastePicker === "welcome"}
+          onDone={(next) => {
+            saveTaste(next);
+            setTaste(next);
+            closeTastePicker();
+          }}
+          onSkip={closeTastePicker}
+        />
+      )}
+
+      <ConfirmSheet
+        open={deletingPlaylist !== null}
+        title={`Delete “${deletingPlaylist?.name ?? ""}”?`}
+        text="The songs stay in your likes and downloads."
+        confirmLabel="Delete playlist"
+        onConfirm={() => {
+          if (deletingPlaylist) void handleDeletePlaylist(deletingPlaylist.id);
+        }}
+        onClose={() => setDeletingPlaylist(null)}
       />
 
       {/* AI Prompted Playlist Modal */}

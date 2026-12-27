@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -136,6 +138,8 @@ class MainActivity : Activity() {
             }
         }
         frame.addView(web, FrameLayout.LayoutParams(MATCH, MATCH))
+        // The page has its own pull to refresh; stretching would drag the bottom bar along
+        web.overScrollMode = View.OVER_SCROLL_NEVER
         web.loadUrl(BuildConfig.BASE_URL)
     }
 
@@ -239,6 +243,8 @@ class MainActivity : Activity() {
                 message.getJSONArray("queue"), message.getInt("index"), message.getInt("revision")
             )
             "options" -> service.setOptions(message)
+            "check-update" -> updater.checkNow()
+            "bars" -> setBars(Color.parseColor(message.getString("color")), message.getBoolean("dark"))
             "resume" -> service.resume()
             "pause" -> service.pause()
             "next" -> service.next()
@@ -292,6 +298,24 @@ class MainActivity : Activity() {
     }
 
     // System bars and Back
+
+    /** The page stops short of the system bars, so the area behind them has to match its colour. */
+    private fun setBars(color: Int, dark: Boolean) {
+        frame.setBackgroundColor(color)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+        } else {
+            @Suppress("DEPRECATION")
+            window.apply {
+                statusBarColor = color
+                navigationBarColor = color
+                decorView.systemUiVisibility =
+                    if (dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+        }
+    }
 
     private fun handleBack() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useScrollLock } from "@/hooks/useScrollLock";
 import { ChevronDown, ChevronUp, Link2, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Track } from "@/lib/types";
@@ -24,6 +25,7 @@ export function ImportPlaylistModal({
   onClose,
   onSavePlaylist,
 }: ImportPlaylistModalProps) {
+  useScrollLock(open);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Disc3,
   Heart,
-  Info,
   ListEnd,
   ListPlus,
   ListStart,
@@ -17,11 +16,15 @@ import {
   Trash2,
   User,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { memo, useEffect, useRef, useState, type TouchEvent } from "react";
+import { BottomSheet, SheetItem } from "@/components/BottomSheet";
+import { Cover } from "@/components/Cover";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
-import { formatDuration } from "@/lib/format";
+import { SourceTag } from "@/components/SourceTag";
+import { formatDuration, songTitle } from "@/lib/format";
 import { PULSE_PRESS_CLASS, PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import type { Track } from "@/lib/types";
 
@@ -45,10 +48,13 @@ interface TrackRowProps {
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onRemove?: (track: Track) => void;
+  removeLabel?: string;
   enableSwipeLike?: boolean;
   onSwipeLike?: (track: Track) => void;
   onGoToArtist?: (track: Track) => void;
   onGoToAlbum?: (track: Track) => void;
+  /** Position in a chart. */
+  rank?: number;
 }
 
 export const TrackRow = memo(function TrackRow({
@@ -71,16 +77,16 @@ export const TrackRow = memo(function TrackRow({
   onMoveUp,
   onMoveDown,
   onRemove,
+  removeLabel = "Remove",
   enableSwipeLike = false,
   onSwipeLike,
   onGoToArtist,
   onGoToAlbum,
+  rank,
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<HTMLDivElement | null>(null);
   const queueRevealRef = useRef<HTMLDivElement | null>(null);
   const rightRevealRef = useRef<HTMLDivElement | null>(null);
@@ -130,30 +136,24 @@ export const TrackRow = memo(function TrackRow({
   const showArtwork = Boolean(rowArtworkSrc);
   const isDownloading =
     typeof downloadProgress === "number" && downloadProgress < 100;
+  const menuItem = (
+    icon: LucideIcon,
+    label: string,
+    action: ((track: Track) => void) | undefined,
+    danger = false
+  ) =>
+    action && (
+      <SheetItem
+        icon={icon}
+        label={label}
+        danger={danger}
+        onSelect={() => {
+          setMenuOpen(false);
+          action(track);
+        }}
+      />
+    );
   const canSwipeLeft = Boolean(onRemove) || enableSwipeLike;
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handleOutside = (event: PointerEvent) => {
-      if (
-        menuContainerRef.current &&
-        !menuContainerRef.current.contains(event.target as Node)
-      ) {
-        setMenuOpen(false);
-      }
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", handleOutside, true);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("pointerdown", handleOutside, true);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [menuOpen]);
 
   const cancelLongPress = () => {
     if (dragRef.current.longPressId !== null) {
@@ -302,17 +302,17 @@ export const TrackRow = memo(function TrackRow({
   return (
     <div
       ref={wrapRef}
-      data-menu-open={menuOpen ? "true" : undefined}
       data-swipe-queue={onAddToQueue ? "true" : undefined}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
-      className={`relative rounded-2xl ${menuOpen ? "z-40" : ""}`}
+      className="relative rounded-2xl"
     >
       {onAddToQueue && (
         <div
           ref={queueRevealRef}
+          aria-hidden="true"
           style={{ opacity: 0 }}
           className="pointer-events-none absolute inset-y-0 left-0 flex w-[96px] items-center justify-center gap-1 bg-emerald-600 text-xs font-semibold text-white"
         >
@@ -323,6 +323,7 @@ export const TrackRow = memo(function TrackRow({
       {canSwipeLeft && (
         <div
           ref={rightRevealRef}
+          inert={!deleteArmed}
           style={{ opacity: deleteArmed ? 1 : 0 }}
           className="absolute inset-y-0 right-0 flex w-[84px] items-center justify-center"
         >
@@ -341,7 +342,7 @@ export const TrackRow = memo(function TrackRow({
               Delete
             </button>
           ) : (
-            <div className="pointer-events-none flex h-full w-full items-center justify-center gap-1 bg-rose-500 text-xs font-semibold text-white">
+            <div aria-hidden="true" className="pointer-events-none flex h-full w-full items-center justify-center gap-1 bg-rose-500 text-xs font-semibold text-white">
               <Heart className="h-4 w-4 fill-current" />
               Like
             </div>
@@ -350,10 +351,10 @@ export const TrackRow = memo(function TrackRow({
       )}
       <div
         ref={fgRef}
-        className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-2 sm:px-2.5 transition-colors bg-white dark:bg-zinc-950 ${
+        className={`relative group flex items-center gap-2.5 sm:gap-3 rounded-2xl px-2 py-1.5 transition-colors bg-background ${
           isActive
-            ? "!bg-[var(--accent-soft)] ring-1 ring-cyan-500/30"
-            : "hover:bg-zinc-50 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-800"
+            ? "!bg-zinc-200/70 dark:!bg-zinc-800/80"
+            : "hover:bg-zinc-100 dark:hover:bg-zinc-900 active:bg-zinc-100 dark:active:bg-zinc-900"
         }`}
       >
       {/* Tap artwork + info to play */}
@@ -363,7 +364,10 @@ export const TrackRow = memo(function TrackRow({
         onClick={() => onPlay(track)}
         className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left"
       >
-        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-800">
+        {rank !== undefined && (
+          <span className="w-9 shrink-0 text-3xl font-bold tabular-nums tracking-[-0.07em]">{rank}</span>
+        )}
+        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[0.8rem] bg-zinc-200 dark:bg-zinc-800">
           {showArtwork ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -379,7 +383,7 @@ export const TrackRow = memo(function TrackRow({
               className="h-full w-full object-cover"
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-zinc-400">
+            <div className="flex h-full w-full items-center justify-center text-zinc-500 dark:text-zinc-400">
               <Music2 className="h-5 w-5" />
             </div>
           )}
@@ -395,455 +399,110 @@ export const TrackRow = memo(function TrackRow({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p
-            className={`truncate text-sm font-medium ${
-              isActive
-                ? "text-zinc-950 dark:text-white"
-                : "text-zinc-900 dark:text-zinc-100"
-            }`}
-          >
-            {track.title}
-          </p>
-          <div className="flex min-w-0 items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span className="min-w-0 truncate">
-              {isDownloading && downloadStatus ? downloadStatus : track.artist}
-            </span>
-            {!(isDownloading && downloadStatus) && (
-              <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
-                {track.duration > 0 ? `· ${formatDuration(track.duration)} ` : ""}
-                · {track.source === "saavn" ? "Saavn" : "YT"}
-              </span>
+          <p className="truncate text-base font-semibold tracking-tight text-foreground">{songTitle(track.title)}</p>
+          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400">
+            {isDownloaded && (
+              <CheckCircle2 role="img" aria-label="Downloaded" className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             )}
-          </div>
+            <span className="truncate">
+              {isDownloading ? downloadStatus || `Downloading ${Math.round(downloadProgress ?? 0)}%` : track.artist}
+            </span>
+            {!isDownloading && <SourceTag source={track.source} />}
+          </p>
         </div>
       </button>
 
-      {/* Standardized Action Controls (identical desktop & mobile) */}
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="-mr-1.5 flex shrink-0 items-center">
+        {isDownloading ? (
+          <button
+            type="button"
+            onClick={() => onCancelDownload?.(track)}
+            aria-label={`Downloading ${Math.round(downloadProgress ?? 0)}%, tap to cancel`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
+          >
+            <svg className="h-7 w-7 -rotate-90" viewBox="0 0 28 28" aria-hidden="true">
+              <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeWidth="2.5" opacity="0.25" />
+              <circle
+                cx="14"
+                cy="14"
+                r="11"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 11}
+                strokeDashoffset={2 * Math.PI * 11 * (1 - Math.min(99, Math.max(2, downloadProgress ?? 0)) / 100)}
+                className="text-[var(--accent-primary)] transition-[stroke-dashoffset] duration-150"
+              />
+            </svg>
+          </button>
+        ) : downloadError && !isDownloaded ? (
+          <button
+            type="button"
+            onClick={() => onDownload(track)}
+            aria-label="Download failed, tap to try again"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
+          >
+            <RotateCcw className="h-5 w-5 text-rose-500" />
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => onToggleLike(track)}
           aria-label={isLiked ? "Unlike track" : "Like track"}
-          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
+          aria-pressed={isLiked}
+          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
           <motion.span
             animate={isLiked ? { scale: [1, 1.28, 1] } : { scale: 1 }}
             transition={PULSE_SNAPPY_SPRING}
             className="inline-flex"
           >
-            <Heart
-              className={`h-4 w-4 ${
-                isLiked ? "fill-rose-500 text-rose-500" : "text-zinc-400"
-              }`}
-            />
+            <Heart className={`h-[22px] w-[22px] ${isLiked ? "fill-rose-500 text-rose-500" : ""}`} />
           </motion.span>
         </button>
-
         <button
           type="button"
-          onClick={() => {
-            if (isDownloading) {
-              onCancelDownload?.(track);
-            } else {
-              onDownload(track);
-            }
-          }}
-          disabled={isDownloaded}
-          aria-label={
-            isDownloaded
-              ? "Saved offline"
-              : isDownloading
-              ? downloadStatus
-                ? `${downloadStatus}, tap to cancel`
-                : `Downloading ${downloadProgress ?? 0}%, tap to cancel`
-              : downloadError
-              ? "Retry download"
-              : "Download offline"
-          }
-          title={
-            isDownloading
-              ? downloadStatus
-                ? `${downloadStatus} (tap to cancel)`
-                : `${downloadProgress ?? 0}% (tap to cancel)`
-              : downloadError
-              ? "Download failed — tap to retry"
-              : undefined
-          }
-          className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-90 ${PULSE_PRESS_CLASS}`}
+          onClick={() => setMenuOpen(true)}
+          aria-label="More track options"
+          aria-haspopup="dialog"
+          className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
-          {isDownloading ? (
-            <span className="relative flex h-7 w-7 items-center justify-center">
-              <svg className="h-7 w-7 -rotate-90" viewBox="0 0 28 28" aria-hidden="true">
-                <circle
-                  cx="14"
-                  cy="14"
-                  r="11"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  className="text-zinc-200 dark:text-zinc-700"
-                />
-                <circle
-                  cx="14"
-                  cy="14"
-                  r="11"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeDasharray={2 * Math.PI * 11}
-                  strokeDashoffset={
-                    2 * Math.PI * 11 * (1 - Math.min(99, Math.max(2, downloadProgress ?? 0)) / 100)
-                  }
-                  className="text-[var(--accent-primary)] transition-[stroke-dashoffset] duration-150"
-                />
-              </svg>
-              <span className="absolute text-[8px] font-bold tabular-nums text-zinc-800 dark:text-zinc-100">
-                {Math.round(downloadProgress ?? 0)}%
-              </span>
-            </span>
-          ) : isDownloaded ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          ) : downloadError ? (
-            <RotateCcw className="h-4 w-4 text-rose-500" />
-          ) : (
-            <ArrowDownToLine className="h-4 w-4 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200" />
-          )}
+          <MoreVertical className="h-[22px] w-[22px]" />
         </button>
+      </div>
+      </div>
 
-        <div ref={menuContainerRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label="More track options"
-            className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
-          >
-            <MoreVertical className="h-4 w-4" />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl py-1 shadow-xl">
-                {/* Quick 4-Icon Row matching Apple Music song menu */}
-                <div className="grid grid-cols-4 gap-1 border-b border-zinc-100 dark:border-zinc-800 px-2 pb-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleLike(track);
-                      setMenuOpen(false);
-                    }}
-                    aria-label={isLiked ? "Remove from Favorites" : "Favorite"}
-                    className="flex h-9 items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <Heart
-                      className={`h-4 w-4 ${
-                        isLiked ? "fill-rose-500 text-rose-500" : ""
-                      }`}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isDownloaded}
-                    onClick={() => {
-                      if (isDownloading) {
-                        onCancelDownload?.(track);
-                      } else {
-                        onDownload(track);
-                      }
-                      setMenuOpen(false);
-                    }}
-                    aria-label={isDownloaded ? "Saved offline" : "Download offline"}
-                    className="flex h-9 items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800 disabled:opacity-50"
-                  >
-                    {isDownloaded ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    ) : (
-                      <ArrowDownToLine className="h-4 w-4" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAddToPlaylist(track);
-                      setMenuOpen(false);
-                    }}
-                    aria-label="Add to playlist"
-                    className="flex h-9 items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ListPlus className="h-4 w-4" />
-                  </button>
-                  {onAddToQueue ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddToQueue(track);
-                        setMenuOpen(false);
-                      }}
-                      aria-label="Add to queue"
-                      className="flex h-9 items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                    >
-                      <ListEnd className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setDetailsOpen(true);
-                      }}
-                      aria-label="Track details"
-                      className="flex h-9 items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                    >
-                      <Info className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-
-                {onPlayNext && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onPlayNext(track);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ListStart className="h-3.5 w-3.5" />
-                    Play next
-                  </button>
-                )}
-                {onAddToQueue && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAddToQueue(track);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ListEnd className="h-3.5 w-3.5" />
-                    Add to queue
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleLike(track);
-                    setMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                >
-                  <Heart
-                    className={`h-3.5 w-3.5 ${
-                      isLiked ? "fill-rose-500 text-rose-500" : ""
-                    }`}
-                  />
-                  {isLiked ? "Remove from Favorites" : "Favorite"}
-                </button>
-                {!isDownloaded && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isDownloading) {
-                        onCancelDownload?.(track);
-                      } else {
-                        onDownload(track);
-                      }
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ArrowDownToLine className="h-3.5 w-3.5" />
-                    {isDownloading
-                      ? `Cancel download (${Math.round(downloadProgress ?? 0)}%)`
-                      : "Download offline"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAddToPlaylist(track);
-                    setMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                >
-                  <ListPlus className="h-3.5 w-3.5" />
-                  Add to playlist
-                </button>
-                {onGoToArtist && track.artist && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onGoToArtist(track);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <User className="h-3.5 w-3.5" />
-                    Go to artist
-                  </button>
-                )}
-                {onGoToAlbum && track.album && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onGoToAlbum(track);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <Disc3 className="h-3.5 w-3.5" />
-                    Go to album
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setDetailsOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                >
-                  <Info className="h-3.5 w-3.5" />
-                  Track details
-                </button>
-                {onMoveUp && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onMoveUp();
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                    Move up
-                  </button>
-                )}
-                {onMoveDown && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onMoveDown();
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-zinc-800"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                    Move down
-                  </button>
-                )}
-                {onRemove && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRemove(track);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 border-t border-zinc-100 dark:border-zinc-800 mt-1 pt-2 px-3.5 py-2 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Remove
-                  </button>
-                )}
-              </div>
-          )}
-        </div>
-
-        {detailsOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4"
-            onClick={() => setDetailsOpen(false)}
-          >
-            <div
-              className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-2xl space-y-4"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800">
-                    {showArtwork ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={artworkSrc}
-                        alt={track.title}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                        <Music2 className="h-6 w-6" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                      {track.title}
-                    </h3>
-                    <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                      {track.artist}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDetailsOpen(false)}
-                  aria-label="Close track details"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <dl className="grid grid-cols-2 gap-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/50 p-3 text-xs">
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-zinc-400">Album</dt>
-                  <dd className="truncate font-medium text-zinc-800 dark:text-zinc-200">
-                    {track.album || "Single"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-zinc-400">Duration</dt>
-                  <dd className="font-medium text-zinc-800 dark:text-zinc-200 tabular-nums">
-                    {track.duration > 0 ? formatDuration(track.duration) : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-zinc-400">Provider</dt>
-                  <dd className="font-medium text-zinc-800 dark:text-zinc-200">
-                    {track.source === "saavn" ? "JioSaavn" : "YouTube"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-wider text-zinc-400">Storage</dt>
-                  <dd className="font-medium text-zinc-800 dark:text-zinc-200">
-                    {isDownloaded ? "Saved offline" : "Streaming"}
-                  </dd>
-                </div>
-              </dl>
-            </div>
+      <BottomSheet open={menuOpen} onClose={() => setMenuOpen(false)} label={`Options for ${track.title}`}>
+        <div className="flex items-center gap-3 px-4 pb-3">
+          <div className="h-14 w-14 shrink-0 overflow-hidden rounded-[0.8rem]">
+            <Cover src={rowArtworkSrc} />
           </div>
-        )}
-
-        {onMoveUp && (
-          <button
-            type="button"
-            onClick={onMoveUp}
-            aria-label="Move track up"
-            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </button>
-        )}
-
-        {onMoveDown && (
-          <button
-            type="button"
-            onClick={onMoveDown}
-            aria-label="Move track down"
-            className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 ${PULSE_PRESS_CLASS}`}
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-      </div>
+          <div className="min-w-0">
+            <p className="truncate text-lg font-semibold tracking-tight">{songTitle(track.title)}</p>
+            <p className="truncate text-sm text-zinc-500 dark:text-zinc-400">
+              {[
+                track.artist,
+                track.duration > 0 && formatDuration(track.duration),
+                track.source === "saavn" ? "Saavn" : "YouTube",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+        </div>
+        {menuItem(ListStart, "Play next", onPlayNext)}
+        {menuItem(ListEnd, "Add to queue", onAddToQueue)}
+        {menuItem(ListPlus, "Add to playlist", onAddToPlaylist)}
+        {isDownloading
+          ? menuItem(X, "Cancel download", onCancelDownload)
+          : !isDownloaded && menuItem(ArrowDownToLine, "Download", onDownload)}
+        {track.artist && menuItem(User, "Go to artist", onGoToArtist)}
+        {track.album && track.album !== "YouTube" && menuItem(Disc3, "Go to album", onGoToAlbum)}
+        {menuItem(ArrowUp, "Move up", onMoveUp)}
+        {menuItem(ArrowDown, "Move down", onMoveDown)}
+        {menuItem(Trash2, removeLabel, onRemove, true)}
+      </BottomSheet>
     </div>
   );
 });

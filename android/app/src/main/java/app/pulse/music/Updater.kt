@@ -49,8 +49,15 @@ class Updater(private val activity: Activity) {
     /** Call whenever the app is opened. Asks the website at most every few hours. */
     fun check() {
         val now = SystemClock.elapsedRealtime()
-        if (dialog != null || (checkedAt != 0L && now - checkedAt < CHECK_EVERY_MS)) return
-        checkedAt = now
+        if (checkedAt == 0L || now - checkedAt >= CHECK_EVERY_MS) check(asked = false)
+    }
+
+    /** The user asked, so always answer, even about a version they chose to install later. */
+    fun checkNow() = check(asked = true)
+
+    private fun check(asked: Boolean) {
+        if (dialog != null) return
+        checkedAt = SystemClock.elapsedRealtime()
         background.execute {
             try {
                 val release = Release(JSONObject(open("${BuildConfig.BASE_URL}/android/latest.json").use {
@@ -58,11 +65,17 @@ class Updater(private val activity: Activity) {
                 }))
                 val snoozed = settings.getInt("snoozedVersion", 0) == release.versionCode &&
                     System.currentTimeMillis() < settings.getLong("snoozedUntil", 0)
-                if (release.versionCode > BuildConfig.VERSION_CODE && !snoozed) onScreen { offer(release) }
+                val newer = release.versionCode > BuildConfig.VERSION_CODE
+                if (newer && (asked || !snoozed)) {
+                    onScreen { offer(release) }
+                } else if (asked) {
+                    onScreen { tell(R.string.update_none) }
+                }
             } catch (e: Exception) {
                 // Offline, for example. Try again the next time the app is opened.
                 Log.i(TAG, "update check failed: $e")
                 checkedAt = 0
+                if (asked) onScreen { tell(R.string.update_unknown) }
             }
         }
     }
@@ -73,6 +86,8 @@ class Updater(private val activity: Activity) {
         dialog = null
         background.shutdownNow()
     }
+
+    private fun tell(text: Int) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
 
     private fun offer(release: Release) {
         val size = Formatter.formatShortFileSize(activity, release.size)
@@ -152,7 +167,7 @@ class Updater(private val activity: Activity) {
         try {
             activity.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(activity, R.string.update_failed, Toast.LENGTH_LONG).show()
+            tell(R.string.update_failed)
         }
     }
 

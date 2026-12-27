@@ -1,5 +1,5 @@
-const CACHE_NAME = "pulse-shell-v18";
-const MAX_RUNTIME_ENTRIES = 60;
+const CACHE_NAME = "pulse-shell-v19";
+const MAX_RUNTIME_ENTRIES = 120;
 const APP_SHELL = [
   "/",
   "/manifest.json",

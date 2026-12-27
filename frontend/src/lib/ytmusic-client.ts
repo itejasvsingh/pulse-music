@@ -1,5 +1,5 @@
 import type { Innertube } from "youtubei.js";
-import type { Track } from "./types.ts";
+import type { DiscoverAlbum, DiscoverArtist, Track } from "./types.ts";
 
 type MusicItem = {
   id?: string;
@@ -48,7 +48,7 @@ function toImage(value: unknown, videoId: string): string {
       : (value as { contents?: unknown[] } | undefined)?.contents ?? []
   ) as { url?: string; width?: number }[];
   const largest = [...list].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0];
-  return largest?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  return largest?.url || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "");
 }
 
 export function mapYtMusicItem(raw: unknown): Track | null {
@@ -69,6 +69,30 @@ export function mapYtMusicItem(raw: unknown): Track | null {
     album: item.album?.name || "YouTube",
     image: toImage(item.thumbnail, id),
     duration: item.duration?.seconds ?? 0,
+  };
+}
+
+type SearchItem = MusicItem & { name?: string; year?: string | number };
+
+export function mapArtist(raw: unknown): DiscoverArtist | null {
+  const item = raw as SearchItem;
+  const name = toText(item?.name) || toText(item?.title);
+  if (!item?.id || !name) return null;
+  return { id: item.id, name, image: toImage(item.thumbnail, "") };
+}
+
+export function mapAlbum(raw: unknown): DiscoverAlbum | null {
+  const item = raw as SearchItem;
+  const title = toText(item?.title);
+  if (!item?.id || !title) return null;
+  const artist = (item.author as { name?: string } | undefined)?.name ?? "";
+  return {
+    id: item.id,
+    title,
+    subtitle: artist,
+    image: toImage(item.thumbnail, ""),
+    year: item.year ? String(item.year) : undefined,
+    source: "saavn",
   };
 }
 
@@ -110,6 +134,44 @@ export const ytMusic = {
         });
         const shelf = videos ? res.videos : res.songs;
         return mapItems(shelf?.contents).slice(0, 20);
+      }),
+      timeoutMs
+    );
+  },
+
+  /** The artist with exactly this name, if there is one. */
+  findArtist(name: string, timeoutMs = 6000): Promise<DiscoverArtist | null> {
+    return withTimeout(
+      getClient().then(async (yt) => {
+        const found = await yt.music.search(name, { type: "artist" });
+        const artist = mapArtist(Array.from<unknown>(found.artists?.contents ?? [])[0]);
+        return artist && artist.name.toLowerCase() === name.toLowerCase() ? artist : null;
+      }),
+      timeoutMs
+    );
+  },
+
+  /** Artists and albums for a search. Their ids open the artist and album pages. */
+  artistsAndAlbums(
+    query: string,
+    timeoutMs = 6000
+  ): Promise<{ artists: DiscoverArtist[]; albums: DiscoverAlbum[] }> {
+    return withTimeout(
+      getClient().then(async (yt) => {
+        const [artists, albums] = await Promise.all([
+          yt.music.search(query, { type: "artist" }),
+          yt.music.search(query, { type: "album" }),
+        ]);
+        return {
+          artists: Array.from<unknown>(artists.artists?.contents ?? [])
+            .map(mapArtist)
+            .filter((a): a is DiscoverArtist => a !== null)
+            .slice(0, 6),
+          albums: Array.from<unknown>(albums.albums?.contents ?? [])
+            .map(mapAlbum)
+            .filter((a): a is DiscoverAlbum => a !== null)
+            .slice(0, 12),
+        };
       }),
       timeoutMs
     );

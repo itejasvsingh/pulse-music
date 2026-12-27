@@ -20,6 +20,8 @@ export function useSearch() {
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  /** The search the results are for. Empty before the first one. */
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -30,16 +32,17 @@ export function useSearch() {
   >(new Map());
 
   const runSearch = useCallback(
-    async (q: string, overrideSource?: SearchProviderFilter) => {
+    async (q: string, overrideSource?: SearchProviderFilter, fresh = false) => {
       const trimmed = q.trim();
       if (!trimmed) return;
+      setSubmittedQuery(trimmed);
       const parsed = parseSearchQuerySource(trimmed);
       const activeFilter = overrideSource ?? sourceFilter;
       const effectiveSource =
         parsed.source !== "all" ? parsed.source : activeFilter;
       const cacheKey = `${effectiveSource}:${parsed.cleanQuery.toLowerCase()}`;
       const cached = searchCacheRef.current.get(cacheKey);
-      if (cached && Date.now() < cached.expiresAt) {
+      if (!fresh && cached && Date.now() < cached.expiresAt) {
         searchControllerRef.current?.abort();
         setShowSuggestions(false);
         setSearchError(null);
@@ -56,6 +59,8 @@ export function useSearch() {
       setShowSuggestions(false);
       setSearching(true);
       setSearchError(null);
+      // Never leave the previous search's songs under a new search
+      setSearchResults([]);
       try {
         const res = await fetch(
           `/api/music/search?q=${encodeURIComponent(parsed.cleanQuery)}&source=${effectiveSource}`,
@@ -81,8 +86,11 @@ export function useSearch() {
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (seq !== searchSeqRef.current) return;
+        console.warn("Search failed", err);
         setSearchError(
-          err instanceof Error ? err.message : "Could not search tracks"
+          navigator.onLine === false
+            ? "You're offline. Your downloads are in Library."
+            : "Search isn't working right now."
         );
       } finally {
         if (seq === searchSeqRef.current) {
@@ -94,6 +102,10 @@ export function useSearch() {
   );
 
   const clearSearch = useCallback(() => {
+    searchControllerRef.current?.abort();
+    searchSeqRef.current += 1;
+    setSearching(false);
+    setSubmittedQuery("");
     setQuery("");
     setSuggestions([]);
     setShowSuggestions(false);
@@ -157,6 +169,7 @@ export function useSearch() {
     searchResults,
     searching,
     searchError,
+    submittedQuery,
     suggestions,
     showSuggestions,
     setShowSuggestions,

@@ -7,7 +7,26 @@ import {
 import { fetchPublicSpotifyPlaylist } from "./spotify-public.ts";
 import type { DiscoverAlbum, DiscoverPlaylist, Track } from "./types.ts";
 
-export type TrendingTab = "all" | "spotify" | "hindi" | "punjabi" | "tamil";
+/** Languages with a JioSaavn Top 50 playlist. */
+export const CHART_LANGUAGES = [
+  "hindi",
+  "punjabi",
+  "english",
+  "tamil",
+  "telugu",
+  "malayalam",
+  "kannada",
+  "marathi",
+  "bengali",
+  "gujarati",
+  "bhojpuri",
+] as const;
+export type ChartLanguage = (typeof CHART_LANGUAGES)[number];
+export type TrendingTab = "all" | "spotify" | ChartLanguage;
+
+function isChartLanguage(value: string): value is ChartLanguage {
+  return (CHART_LANGUAGES as readonly string[]).includes(value);
+}
 
 export interface ChartEntry {
   title: string;
@@ -46,18 +65,8 @@ const tabCache = new Map<
 const inFlightTabRequests = new Map<TrendingTab, Promise<TrendingChartResponse>>();
 
 export function parseTrendingTab(raw: string | null | undefined): TrendingTab {
-  switch ((raw || "").trim().toLowerCase()) {
-    case "spotify":
-      return "spotify";
-    case "hindi":
-      return "hindi";
-    case "punjabi":
-      return "punjabi";
-    case "tamil":
-      return "tamil";
-    default:
-      return "all";
-  }
+  const tab = (raw || "").trim().toLowerCase();
+  return tab === "spotify" || isChartLanguage(tab) ? tab : "all";
 }
 
 export function extractPrimaryArtist(artist: string): string {
@@ -450,13 +459,8 @@ async function buildTrendingForTab(
 ): Promise<TrendingChartResponse> {
   const updatedAt = Date.now();
 
-  if (tab === "hindi" || tab === "punjabi" || tab === "tamil") {
-    const queryMap: Record<"hindi" | "punjabi" | "tamil", string> = {
-      hindi: "Hindi Top 50",
-      punjabi: "Punjabi Top 50",
-      tamil: "Tamil Top 50",
-    };
-    const tracks = await fetchJioSaavnChartPlaylist(queryMap[tab], 50);
+  if (isChartLanguage(tab)) {
+    const tracks = await fetchJioSaavnChartPlaylist(`${tab} Top 50`, 50);
     return {
       tab,
       tracks: rankAndDeduplicateTracks(

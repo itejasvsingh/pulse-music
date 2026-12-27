@@ -1,5 +1,6 @@
 "use client";
 
+import { useScrollLock } from "@/hooks/useScrollLock";
 import { Download, Loader2, Share2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -24,6 +25,7 @@ export function ShareCardModal({
   lyricLines = [],
   stats = null,
 }: ShareCardModalProps) {
+  useScrollLock(open);
   const [mode, setMode] = useState<"lyric" | "stats">(
     track ? "lyric" : "stats"
   );
@@ -163,7 +165,7 @@ export function ShareCardModal({
 
         <div className="flex items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-950 p-3 min-h-[280px]">
           {generating ? (
-            <Loader2 className="h-7 w-7 animate-spin text-zinc-400" />
+            <Loader2 className="h-7 w-7 animate-spin text-zinc-500 dark:text-zinc-400" />
           ) : previewUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img

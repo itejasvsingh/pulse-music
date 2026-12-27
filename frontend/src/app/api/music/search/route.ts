@@ -43,8 +43,13 @@ export async function GET(request: NextRequest) {
   try {
     const directYtId = extractYouTubeUrlId(query);
     if (directYtId) {
-      const track = await getYouTubeTrackById(directYtId);
-      return NextResponse.json({ query, source: "youtube", tracks: [track] });
+      try {
+        const track = await getYouTubeTrackById(directYtId);
+        return NextResponse.json({ query, source: "youtube", tracks: [track] });
+      } catch (err) {
+        // Any 11-letter word looks like a video id: "radioactive" is a search, not a video
+        if (directYtId !== query) throw err;
+      }
     }
 
     if (source === "saavn") {
@@ -77,7 +82,8 @@ export async function GET(request: NextRequest) {
         saavnRes.status === "fulfilled" ? saavnRes.value : [];
       const ytTracks = ytRes.status === "fulfilled" ? ytRes.value : [];
 
-      if (saavnTracks.length === 0 && ytTracks.length === 0) {
+      // One provider answering "nothing found" is an answer. Both failing is an error.
+      if (saavnRes.status === "rejected" && ytRes.status === "rejected") {
         return NextResponse.json(
           { error: "Both music providers failed to return results" },
           { status: 502 }
