@@ -44,6 +44,8 @@ import { useMixes } from "@/hooks/useMixes";
 import { useNativePlayer } from "@/hooks/useNativePlayer";
 import { trackEvent } from "@/lib/analytics";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
+import { useStayAwake } from "@/hooks/useStayAwake";
+import { stayAwake } from "@/lib/keep-awake";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
@@ -1166,6 +1168,7 @@ export default function PulseApp() {
 
   const unlockAudio = useCallback(() => {
     if (getNativePlayer()) return;
+    stayAwake();
     // The second player is only for blending songs
     const players = crossfadeSecondsRef.current > 0 ? [audioARef.current, audioBRef.current] : [audioARef.current];
     for (const el of players) {
@@ -1686,6 +1689,7 @@ export default function PulseApp() {
       return;
     }
     if (audio.paused) {
+      stayAwake();
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
       if (!audio.src) {
@@ -2910,6 +2914,8 @@ export default function PulseApp() {
       if (cleanupRef.current) cleanupRef.current();
     };
   }, []);
+
+  useStayAwake(audioRef);
 
   useAudioInterruptionResume({
     audioRef,
