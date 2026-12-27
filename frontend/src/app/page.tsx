@@ -20,29 +20,23 @@ import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { useBackStack } from "@/hooks/useBackStack";
 
-const DownloadsTab = dynamic(
-  () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
-  { ssr: false }
-);
-const LikesTab = dynamic(
-  () => import("@/components/LikesTab").then((m) => m.LikesTab),
-  { ssr: false }
-);
-const PlaylistsTab = dynamic(
-  () => import("@/components/PlaylistsTab").then((m) => m.PlaylistsTab),
-  { ssr: false }
-);
+// One import per screen, shared with useSaveForOffline: the bundler builds a separate copy for every
+// place that imports a screen, and saving a copy that is never shown would not help offline.
+const screens = {
+  DownloadsTab: () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
+  LikesTab: () => import("@/components/LikesTab").then((m) => m.LikesTab),
+  PlaylistsTab: () => import("@/components/PlaylistsTab").then((m) => m.PlaylistsTab),
+  NowPlayingSheet: () => import("@/components/NowPlayingSheet").then((m) => m.NowPlayingSheet),
+  AccountModal: () => import("@/components/AccountModal").then((m) => m.AccountModal),
+  PlaylistPickerModal: () => import("@/components/PlaylistPickerModal").then((m) => m.PlaylistPickerModal),
+};
+const DownloadsTab = dynamic(screens.DownloadsTab, { ssr: false });
+const LikesTab = dynamic(screens.LikesTab, { ssr: false });
+const PlaylistsTab = dynamic(screens.PlaylistsTab, { ssr: false });
 
-const NowPlayingSheet = dynamic(
-  () =>
-    import("@/components/NowPlayingSheet").then((m) => m.NowPlayingSheet),
-  { ssr: false }
-);
+const NowPlayingSheet = dynamic(screens.NowPlayingSheet, { ssr: false });
 
-const AccountModal = dynamic(
-  () => import("@/components/AccountModal").then((m) => m.AccountModal),
-  { ssr: false }
-);
+const AccountModal = dynamic(screens.AccountModal, { ssr: false });
 const ImportPlaylistModal = dynamic(
   () =>
     import("@/components/ImportPlaylistModal").then(
@@ -50,13 +44,7 @@ const ImportPlaylistModal = dynamic(
     ),
   { ssr: false }
 );
-const PlaylistPickerModal = dynamic(
-  () =>
-    import("@/components/PlaylistPickerModal").then(
-      (m) => m.PlaylistPickerModal
-    ),
-  { ssr: false }
-);
+const PlaylistPickerModal = dynamic(screens.PlaylistPickerModal, { ssr: false });
 const AiPlaylistModal = dynamic(
   () => import("@/components/AiPlaylistModal").then((m) => m.AiPlaylistModal),
   { ssr: false }
@@ -69,6 +57,8 @@ import {
   useAudioInterruptionResume,
   useMediaSession,
 } from "@/hooks/useMediaSession";
+import { useNativePlayer } from "@/hooks/useNativePlayer";
+import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
 import {
@@ -164,6 +154,7 @@ import type {
 } from "@/lib/types";
 import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
+import { getNativePlayer } from "@/lib/native-player";
 
 async function fetchRadioTracks(track: Track): Promise<Track[]> {
   const params = new URLSearchParams({
@@ -1078,7 +1069,7 @@ export default function PulseApp() {
           const isStandalone =
             window.matchMedia("(display-mode: standalone)").matches ||
             Boolean((navigator as { standalone?: boolean }).standalone);
-          setShowA2hsHint(isMobile && !isStandalone);
+          setShowA2hsHint(isMobile && !isStandalone && !getNativePlayer());
         }
       } catch {
         // Ignore storage errors
@@ -1237,6 +1228,7 @@ export default function PulseApp() {
     "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
   const unlockAudio = useCallback(() => {
+    if (getNativePlayer()) return;
     for (const el of [audioARef.current, audioBRef.current]) {
       if (el && !el.src) {
         el.src = SILENT_WAV;
@@ -1329,6 +1321,18 @@ export default function PulseApp() {
       cancelPreloadAndCrossfade();
       const reqId = ++playReqSeqRef.current;
       restoredResumePosRef.current = 0;
+
+      const native = getNativePlayer();
+      if (native) {
+        loggedPlayTrackIdRef.current = null;
+        setQueueIndex(index);
+        setIsLoadingTrack(true);
+        setCurrentTime(resumeAtSeconds ?? 0);
+        setDuration(track.duration || 0);
+        native.play(list, index, resumeAtSeconds);
+        return;
+      }
+
       userPausedRef.current = false;
       const currentActiveEl = audioRef.current;
       for (const el of [audioARef.current, audioBRef.current]) {
@@ -1704,6 +1708,17 @@ export default function PulseApp() {
     }
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    const native = getNativePlayer();
+    if (native) {
+      if (isPlaying) {
+        native.pause();
+      } else if (native.loaded) {
+        native.resume();
+      } else {
+        await loadAndPlayIndex(queue, queueIndex, restoredResumePosRef.current);
+      }
+      return;
+    }
     if (audio.paused) {
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
@@ -1740,6 +1755,11 @@ export default function PulseApp() {
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
+    const native = getNativePlayer();
+    if (native?.loaded) {
+      native.next();
+      return;
+    }
     if (repeatMode === "one") {
       const audio = audioRef.current;
       if (audio) {
@@ -1815,6 +1835,11 @@ export default function PulseApp() {
   }, [queue, queueIndex, repeatMode, shuffle, loadAndPlayIndex, reportPlayRejection]);
 
   const handlePrev = useCallback(() => {
+    const native = getNativePlayer();
+    if (native?.loaded) {
+      native.previous();
+      return;
+    }
     const audio = audioRef.current;
     if (audio && audio.currentTime > 3) {
       audio.currentTime = 0;
@@ -1838,6 +1863,13 @@ export default function PulseApp() {
       }
       const audio = audioRef.current;
       if (!audio) return;
+      const native = getNativePlayer();
+      if (native?.loaded) {
+        native.seek(time);
+        emitPlaybackTime(time);
+        setCurrentTime(time);
+        return;
+      }
       if (!audio.src) {
         restoredResumePosRef.current = time;
         emitPlaybackTime(time);
@@ -2183,6 +2215,10 @@ export default function PulseApp() {
       const onPlaying = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
         backgroundSkipsRef.current = 0;
+        // Set here as well as after rendering, which phones can put off while locked
+        if ("mediaSession" in navigator) {
+          navigator.mediaSession.playbackState = "playing";
+        }
         if (lastFailureRef.current) lastFailureRef.current.playedSince = true;
         const active = currentTrackRef.current;
         if (playTapTimeRef.current !== null) {
@@ -2434,9 +2470,14 @@ export default function PulseApp() {
   // Restore last playback session paused on app open
   useEffect(() => {
     let cancelled = false;
-    db.playbackSession
-      .get("last")
-      .then(async (session) => {
+    const native = getNativePlayer();
+    Promise.all([db.playbackSession.get("last"), native?.hello()])
+      .then(async ([session, playing]) => {
+        // The Android app is already playing: useNativePlayer shows that instead
+        if (playing?.queue?.length) {
+          sessionRestoredRef.current = true;
+          return;
+        }
         if (cancelled || !session || session.queue.length === 0) {
           sessionRestoredRef.current = true;
           return;
@@ -2450,7 +2491,9 @@ export default function PulseApp() {
 
         const track = session.queue[session.queueIndex];
         const audio = audioRef.current;
-        if (track && audio) {
+        if (native) {
+          restoredResumePosRef.current = session.position || 0;
+        } else if (track && audio) {
           try {
             if (track.source === "youtube") {
               const offline = await db.offlineDownloads.get(track.id);
@@ -2847,6 +2890,36 @@ export default function PulseApp() {
     userPausedRef,
   });
 
+  useSaveForOffline(screens);
+
+  useNativePlayer({
+    queue,
+    queueIndex,
+    options: {
+      repeat: repeatMode,
+      shuffle,
+      rate: playbackRate,
+      radio: autoPlayRadio,
+      quality: saavnQuality,
+      sleep: sleepTimer,
+    },
+    downloadedIds: offlineIdSet,
+    currentTrackRef,
+    setQueue,
+    setQueueIndex,
+    setIsPlaying,
+    setIsLoadingTrack,
+    setIsOfflinePlayback,
+    setCurrentTime,
+    setDuration,
+    setShuffle,
+    setRepeatMode,
+    setPlaybackRate,
+    setSleepTimer,
+    emitPlaybackTime,
+    showToast,
+  });
+
   useMediaSession({
     currentTrack,
     currentTrackRef,
@@ -2864,6 +2937,7 @@ export default function PulseApp() {
     handlePrev,
     handleSeek,
     handleTogglePlay,
+    cancelPreloadAndCrossfade,
     reportPlayRejection,
   });
 
@@ -3199,6 +3273,11 @@ export default function PulseApp() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
     });
+    const native = getNativePlayer();
+    if (native) {
+      await native.saveFile("pulse-library.json", blob);
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

@@ -125,6 +125,7 @@ interface UseMediaSessionOptions {
   handlePrev: () => void;
   handleSeek: (time: number) => void;
   handleTogglePlay: () => Promise<void> | void;
+  cancelPreloadAndCrossfade: () => void;
   reportPlayRejection: (error: unknown, trackId?: string) => void;
 }
 
@@ -149,6 +150,7 @@ export function useMediaSession({
   handlePrev,
   handleSeek,
   handleTogglePlay,
+  cancelPreloadAndCrossfade,
   reportPlayRejection,
 }: UseMediaSessionOptions) {
   useEffect(() => {
@@ -221,6 +223,7 @@ export function useMediaSession({
     handlePrev,
     handleSeek,
     handleTogglePlay,
+    cancelPreloadAndCrossfade,
     reportPlayRejection,
   });
 
@@ -232,6 +235,7 @@ export function useMediaSession({
       handlePrev,
       handleSeek,
       handleTogglePlay,
+      cancelPreloadAndCrossfade,
       reportPlayRejection,
     };
   }, [
@@ -241,6 +245,7 @@ export function useMediaSession({
     handlePrev,
     handleSeek,
     handleTogglePlay,
+    cancelPreloadAndCrossfade,
     reportPlayRejection,
   ]);
 
@@ -318,6 +323,8 @@ export function useMediaSession({
         h.sendYtCommand("pauseVideo");
         setIsPlaying(false);
       } else {
+        // Two songs play during a crossfade: stop the incoming one too
+        h.cancelPreloadAndCrossfade();
         audioRef.current?.pause();
       }
     });
@@ -330,6 +337,7 @@ export function useMediaSession({
         h.sendYtCommand("pauseVideo");
         setIsPlaying(false);
       } else {
+        h.cancelPreloadAndCrossfade();
         audioRef.current?.pause();
         setIsPlaying(false);
       }

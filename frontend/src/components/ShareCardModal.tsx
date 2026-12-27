@@ -6,6 +6,7 @@ import {
   renderLyricShareCard,
   renderStatsShareCard,
 } from "@/lib/share-card";
+import { getNativePlayer } from "@/lib/native-player";
 import type { ListeningStatsSummary, Track } from "@/lib/types";
 
 interface ShareCardModalProps {
@@ -83,9 +84,15 @@ export function ShareCardModal({
 
   const handleDownload = () => {
     if (!previewUrl) return;
+    const name = mode === "stats" ? "pulse-stats-card.png" : "pulse-lyric-card.png";
+    const native = getNativePlayer();
+    if (native && blob) {
+      void native.saveFile(name, blob);
+      return;
+    }
     const a = document.createElement("a");
     a.href = previewUrl;
-    a.download = mode === "stats" ? "pulse-stats-card.png" : "pulse-lyric-card.png";
+    a.download = name;
     a.click();
   };
 
