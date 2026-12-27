@@ -62,6 +62,8 @@ interface NowPlayingSheetProps {
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onPrev: () => void;
+  /** Always the previous song, where the button first restarts the current one. */
+  onSwipePrev: () => void;
   onNext: () => void;
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
@@ -174,6 +176,23 @@ function QueueReorderRow({
   onRemoveFromQueue?: (index: number) => void;
 }) {
   const dragControls = useDragControls();
+  const canRemove = Boolean(onRemoveFromQueue) && !active;
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const swipe = useRef({ x: 0, y: 0, dx: 0, state: "idle" as "idle" | "undecided" | "swiping" });
+  const slide = (dx: number, animate: boolean) => {
+    const row = rowRef.current;
+    if (!row) return;
+    row.style.transition = animate ? "transform 180ms ease-out, opacity 180ms ease-out" : "none";
+    row.style.transform = dx ? `translate3d(${dx}px, 0, 0)` : "";
+    row.style.opacity = String(1 - Math.min(0.7, -dx / 300));
+  };
+  const endSwipe = (remove: boolean) => {
+    const { state, dx } = swipe.current;
+    swipe.current.state = "idle";
+    if (state !== "swiping") return;
+    slide(0, true);
+    if (remove && dx < -96) onRemoveFromQueue?.(idx);
+  };
   return (
     <Reorder.Item
       value={item}
@@ -181,12 +200,36 @@ function QueueReorderRow({
       dragControls={dragControls}
       layout="position"
       transition={{ duration: 0.16, ease: "easeOut" }}
-      className={`flex w-full items-center gap-2 rounded-2xl p-2 text-left transition-colors ${
+    >
+    <div
+      ref={rowRef}
+      onTouchStart={(e) => {
+        const onHandle = (e.target as Element).closest("[data-reorder]");
+        const { clientX: x, clientY: y } = e.touches[0];
+        swipe.current = { x, y, dx: 0, state: canRemove && !onHandle && e.touches.length === 1 ? "undecided" : "idle" };
+      }}
+      onTouchMove={(e) => {
+        const s = swipe.current;
+        if (s.state === "idle") return;
+        const dx = e.touches[0].clientX - s.x;
+        const dy = Math.abs(e.touches[0].clientY - s.y);
+        if (s.state === "undecided") {
+          if (dy > 10 || dx > 10) s.state = "idle";
+          else if (dx < -10 && -dx > dy * 1.2) s.state = "swiping";
+          if (s.state !== "swiping") return;
+        }
+        s.dx = Math.min(0, dx);
+        slide(s.dx, false);
+      }}
+      onTouchEnd={() => endSwipe(true)}
+      onTouchCancel={() => endSwipe(false)}
+      className={`flex w-full touch-pan-y items-center gap-2 rounded-2xl p-2 text-left transition-colors ${
         active ? "bg-white/14" : "hover:bg-white/8"
       }`}
     >
       <button
         type="button"
+        data-reorder
         aria-label={`Reorder ${item.title}`}
         onPointerDown={(e) => {
           e.stopPropagation();
@@ -227,6 +270,7 @@ function QueueReorderRow({
           <X className="h-4 w-4" />
         </button>
       )}
+    </div>
     </Reorder.Item>
   );
 }
@@ -252,6 +296,7 @@ export function NowPlayingSheet({
   onTogglePlay,
   onSeek,
   onPrev,
+  onSwipePrev,
   onNext,
   onToggleShuffle,
   onCycleRepeat,
@@ -649,6 +694,8 @@ export function NowPlayingSheet({
           onDragEnd={(_, info) => {
             if (info.offset.y > 90 || info.velocity.y > 420) {
               onClose();
+            } else if (activeView === "player" && info.offset.y < -60 && -info.offset.y > Math.abs(info.offset.x) * 1.5) {
+              setActiveView("queue");
             }
           }}
           className="dark fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#14121f] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white shadow-[var(--shadow-sheet)]"
@@ -833,9 +880,11 @@ export function NowPlayingSheet({
                     queue.length > 1 ? queue[queueIndex > 0 ? queueIndex - 1 : queue.length - 1] : null
                   }
                   nextTrack={
-                    queue.length > 1 ? queue[queueIndex < queue.length - 1 ? queueIndex + 1 : 0] : null
+                    queue.length > 1
+                      ? (queue[queueIndex + 1] ?? (shuffle || repeatMode === "all" ? queue[0] : null))
+                      : null
                   }
-                  onPrev={onPrev}
+                  onPrev={onSwipePrev}
                   onNext={onNext}
                 />
               )}

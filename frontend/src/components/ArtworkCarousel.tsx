@@ -1,7 +1,7 @@
 "use client";
 
 import { Music2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import type { Track } from "@/lib/types";
 
 interface ArtworkCarouselProps {
@@ -11,6 +11,12 @@ interface ArtworkCarouselProps {
   nextTrack: Track | null;
   onPrev: () => void;
   onNext: () => void;
+  /** Draws a cover some other way than the player's framed square. */
+  renderCover?: (track: Track) => ReactNode;
+  /** Size, and which direction the browser may still scroll. */
+  className?: string;
+  /** Shown over the covers without moving along. */
+  children?: ReactNode;
 }
 
 function Cover({ src, title }: { src: string; title: string }) {
@@ -47,6 +53,9 @@ export function ArtworkCarousel({
   nextTrack,
   onPrev,
   onNext,
+  renderCover = (song) => <Cover src={song.id === track.id ? artworkSrc : song.image} title={song.id === track.id ? `${song.title} cover` : ""} />,
+  className = "min-h-0 flex-1 touch-none",
+  children,
 }: ArtworkCarouselProps) {
   const slidesRef = useRef<HTMLDivElement | null>(null);
   const finishRef = useRef<(() => void) | null>(null);
@@ -108,6 +117,8 @@ export function ArtworkCarousel({
       const finish = () => {
         cancelFinish();
         changeSong();
+        // When the song stays the same after all, its cover has to come back
+        fallbackTimerRef.current = setTimeout(() => moveTo(0, true), 700);
       };
       if (Math.abs(dx - target) < 2) {
         finish();
@@ -133,7 +144,7 @@ export function ArtworkCarousel({
 
   return (
     <div
-      className="relative min-h-0 w-full flex-1 touch-none overflow-hidden"
+      className={`relative w-full overflow-hidden ${className}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -148,16 +159,17 @@ export function ArtworkCarousel({
       >
         {prevTrack && (
           <div className="absolute inset-0 -translate-x-full" aria-hidden="true">
-            <Cover src={prevTrack.image} title="" />
+            {renderCover(prevTrack)}
           </div>
         )}
-        <Cover src={artworkSrc} title={`${track.title} cover`} />
+        {renderCover(track)}
         {nextTrack && (
           <div className="absolute inset-0 translate-x-full" aria-hidden="true">
-            <Cover src={nextTrack.image} title="" />
+            {renderCover(nextTrack)}
           </div>
         )}
       </div>
+      {children}
     </div>
   );
 }

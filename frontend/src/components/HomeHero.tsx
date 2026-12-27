@@ -2,6 +2,7 @@
 
 import { Heart, Loader2, Pause, Play, SkipForward, User } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { ArtworkCarousel } from "@/components/ArtworkCarousel";
 import { Cover } from "@/components/Cover";
 import { WaveformScrubber } from "@/components/WaveformScrubber";
 import { largeArtwork } from "@/lib/artwork-url";
@@ -22,6 +23,10 @@ interface HomeHeroProps {
   duration: number;
   subscribePlaybackTime: (listener: (time: number) => void) => () => void;
   onPlayPause: () => void;
+  /** The songs either side in the queue: swipe the cover to play them. */
+  prevTrack: Track | null;
+  nextTrack: Track | null;
+  onPrev: () => void;
   onNext: () => void;
   onSeek: (time: number) => void;
   onToggleLike: () => void;
@@ -46,6 +51,9 @@ export function HomeHero({
   duration,
   subscribePlaybackTime,
   onPlayPause,
+  prevTrack,
+  nextTrack,
+  onPrev,
   onNext,
   onSeek,
   onToggleLike,
@@ -74,10 +82,20 @@ export function HomeHero({
       aria-label={isPlaying ? "Now playing" : "Continue listening"}
       className="relative -mx-4 -mt-[var(--screen-top)] overflow-hidden rounded-b-[2rem] bg-[#14121f] pb-6 text-white sm:mx-0 sm:rounded-[2rem]"
     >
-      <div className="relative h-[min(100vw,25rem)] sm:h-[27rem] short:h-36">
-        <div className="absolute inset-0 overflow-hidden [mask-image:linear-gradient(#000_48%,transparent)]">
-          <Cover src={largeArtwork(track.image)} trackId={track.id} offline={isDownloaded} className="scale-105" />
-        </div>
+      <ArtworkCarousel
+        track={track}
+        artworkSrc={track.image}
+        prevTrack={prevTrack}
+        nextTrack={nextTrack}
+        onPrev={onPrev}
+        onNext={onNext}
+        className="h-[min(100vw,25rem)] touch-pan-y sm:h-[27rem] short:h-36"
+        renderCover={(song) => (
+          <div className="absolute inset-0 overflow-hidden [mask-image:linear-gradient(#000_48%,transparent)]">
+            <Cover src={largeArtwork(song.image)} trackId={song.id} offline={song.id === track.id && isDownloaded} className="scale-105" />
+          </div>
+        )}
+      >
         {/* The top matches the phone's status bar and keeps the greeting readable on any cover */}
         <div className="absolute inset-0 bg-linear-to-b from-[#14121f] via-transparent via-34% to-[#14121f]/90" />
         <button type="button" onClick={onOpenPlayer} disabled={!loaded} aria-label="Open player" className="absolute inset-0" />
@@ -87,9 +105,9 @@ export function HomeHero({
             <User className="h-6 w-6" />
           </button>
         </div>
-      </div>
+      </ArtworkCarousel>
 
-      <div ref={controlsRef} className="relative -mt-28 px-5 short:-mt-20">
+      <div ref={controlsRef} className="pointer-events-none relative -mt-28 px-5 short:-mt-20">
         <h1 className="line-clamp-2 text-balance text-[2.9rem] short:text-3xl font-bold leading-[0.98] tracking-[-0.05em] [text-shadow:0_1px_18px_rgb(20_18_31/0.6)]">
           {songTitle(track.title)}
         </h1>
@@ -98,7 +116,7 @@ export function HomeHero({
           <SourceTag source={track.source} />
         </p>
         {loaded && (
-          <div className="mt-3">
+          <div className="pointer-events-auto mt-3">
             <WaveformScrubber
               key={track.id}
               trackId={track.id}
@@ -109,7 +127,7 @@ export function HomeHero({
             />
           </div>
         )}
-        <div className="mt-4 flex items-center gap-1">
+        <div className="pointer-events-auto mt-4 flex items-center gap-1">
           <button
             type="button"
             onClick={onPlayPause}

@@ -1804,6 +1804,17 @@ export default function PulseApp() {
     loadAndPlayIndex(queue, prevIndex);
   }, [queue, queueIndex, loadAndPlayIndex]);
 
+  const neighbour = (step: 1 | -1) =>
+    queue.length > 1 && queueIndex >= 0 ? queue[(queueIndex + step + queue.length) % queue.length] : null;
+
+  /** A swipe always goes to the previous song; the button first restarts one that has been playing. */
+  const handleSwipePrev = () => {
+    if (queue.length < 2) return handlePrev();
+    const index = (queueIndex - 1 + queue.length) % queue.length;
+    setQueueIndex(index);
+    loadAndPlayIndex(queue, index);
+  };
+
   const handleSeek = useCallback(
     (time: number) => {
       cancelPreloadAndCrossfade();
@@ -4182,6 +4193,9 @@ export default function PulseApp() {
                     duration={duration}
                     subscribePlaybackTime={subscribePlaybackTime}
                     onPlayPause={() => (currentTrack ? void handleTogglePlay() : void playTrackWithRadio(heroTrack))}
+                    prevTrack={neighbour(-1)}
+                    nextTrack={queueIndex + 1 < queue.length || shuffle || repeatMode === "all" ? neighbour(1) : null}
+                    onPrev={handleSwipePrev}
                     onNext={handleNext}
                     onSeek={handleSeek}
                     onToggleLike={() => void handleToggleLike(heroTrack)}
@@ -4393,7 +4407,7 @@ export default function PulseApp() {
               setNowPlayingOpen(true);
             }}
             onTogglePlay={handleTogglePlay}
-            onPrev={handlePrev}
+            onPrev={handleSwipePrev}
             onNext={handleNext}
           />
         )}
@@ -4427,6 +4441,7 @@ export default function PulseApp() {
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
         onPrev={handlePrev}
+        onSwipePrev={handleSwipePrev}
         onNext={handleNext}
         onToggleShuffle={() => setShuffle((prev) => !prev)}
         onCycleRepeat={cycleRepeat}

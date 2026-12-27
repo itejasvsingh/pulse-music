@@ -21,6 +21,7 @@ import { BottomSheet, SheetItem } from "@/components/BottomSheet";
 import { Cover, CoverMosaic } from "@/components/Cover";
 import type { DetailTarget } from "@/components/DetailView";
 import { ConfirmSheet, NameSheet } from "@/components/Dialogs";
+import { useLongPress } from "@/hooks/useLongPress";
 import { PlaylistMenu, type PlaylistActions } from "@/components/PlaylistMenu";
 import { ICON_BUTTON, ScreenHeader } from "@/components/ScreenHeader";
 import { formatBytes } from "@/lib/format";
@@ -80,6 +81,7 @@ export function LibraryTab({
   const [folderId, setFolderId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [naming, setNaming] = useState<"playlist" | "folder" | null>(null);
+  const onLongPress = useLongPress();
   const [menuFor, setMenuFor] = useState<PlaylistSummary | null>(null);
   const [deletingFolder, setDeletingFolder] = useState(false);
   const { folders, pinnedIds } = actions;
@@ -279,7 +281,11 @@ export function LibraryTab({
           {section === "playlists"
             ? shownPlaylists.map((playlist) => (
                 <div key={playlist.id} className="relative min-w-0">
-                  <button type="button" onClick={() => onOpenPlaylist(playlist.id)} className="block w-full text-left transition active:scale-[0.98]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlaylist(playlist.id)}
+                    {...onLongPress(() => setMenuFor(playlist))}
+                    className="block w-full select-none [-webkit-touch-callout:none] text-left transition active:scale-[0.98]">
                     <span className="mb-2.5 block aspect-square overflow-hidden rounded-[1.25rem]">
                       <CoverMosaic images={playlist.images} />
                     </span>
