@@ -1328,6 +1328,7 @@ export default function PulseApp() {
 
       cancelPreloadAndCrossfade();
       const reqId = ++playReqSeqRef.current;
+      restoredResumePosRef.current = 0;
       userPausedRef.current = false;
       const currentActiveEl = audioRef.current;
       for (const el of [audioARef.current, audioBRef.current]) {
@@ -1414,6 +1415,8 @@ export default function PulseApp() {
         audioRef.current = targetAudio;
         targetAudio.volume = 1;
         targetAudio.src = resolved.url;
+        // A position set before any audio loaded (session restore) carries over to the next src
+        targetAudio.currentTime = 0;
         targetAudio.playbackRate = playbackRateRef.current;
         if (resumeAtSeconds && resumeAtSeconds > 0) {
           const applyResumeSeek = () => {
