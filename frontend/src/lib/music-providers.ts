@@ -58,11 +58,11 @@ function pickSaavnImage(image: SaavnSong["image"]): string {
   return "";
 }
 
-/** The best one there is. */
-function pickSaavnDownloadUrl(urls: SaavnSong["downloadUrl"]): string | undefined {
+/** The best one there is, or the smaller 160 kbps one. */
+function pickSaavnDownloadUrl(urls: SaavnSong["downloadUrl"], small = false): string | undefined {
   if (!Array.isArray(urls) || urls.length === 0) return undefined;
   return (
-    urls.find((u) => u.quality === "320kbps")?.url ??
+    (small ? undefined : urls.find((u) => u.quality === "320kbps")?.url) ??
     urls.find((u) => u.quality === "160kbps")?.url ??
     urls[urls.length - 1]?.url
   );
@@ -212,7 +212,7 @@ export async function searchSaavn(
   return tracks;
 }
 
-export async function getSaavnStream(id: string): Promise<string> {
+export async function getSaavnStream(id: string, small = false): Promise<string> {
   try {
     const detailsRes = await fetch(
       `${JIOSAAVN_OFFICIAL_API}?__call=song.getDetails&cc=in&_marker=0&_format=json&pids=${encodeURIComponent(id)}`,
@@ -231,7 +231,7 @@ export async function getSaavnStream(id: string): Promise<string> {
       const encUrl = song?.encrypted_media_url;
       if (encUrl) {
         const bitrate =
-          String(song?.["320kbps"]) === "true"
+          !small && String(song?.["320kbps"]) === "true"
             ? 320
             : 128; // Saavn answers this with 160 kbps, the most these songs have
         const authRes = await fetch(
@@ -269,7 +269,7 @@ export async function getSaavnStream(id: string): Promise<string> {
   const song: SaavnSong | undefined = Array.isArray(json?.data)
     ? json.data[0]
     : json?.data;
-  const url = pickSaavnDownloadUrl(song?.downloadUrl);
+  const url = pickSaavnDownloadUrl(song?.downloadUrl, small);
   if (!url) {
     throw new Error("No playable Saavn audio URL found");
   }

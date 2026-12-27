@@ -8,6 +8,7 @@ import {
 } from "./artwork-cache";
 import { runWithQuotaGuard } from "./offline-quota";
 import { db, type OfflineMetaRecord } from "./db";
+import { getDownloadQuality } from "./download-quality";
 import { getNativePlayer } from "./native-player";
 import type { LyricsPayload } from "./lyrics";
 import {
@@ -778,7 +779,7 @@ export async function downloadTrackForOffline(
     let remoteUrl: string | undefined;
     let fallbackUrl: string | undefined;
     const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=download`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=download${getDownloadQuality() === "saver" ? "&size=small" : ""}`,
       { signal }
     );
     if (streamRes.ok) {

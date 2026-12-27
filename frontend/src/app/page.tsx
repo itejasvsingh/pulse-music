@@ -288,17 +288,12 @@ export default function PulseApp() {
     const saved = Number(localStorage.getItem("pulse_crossfade_sec") || "0");
     return Number.isFinite(saved) ? Math.min(12, Math.max(0, saved)) : 0;
   });
-  const [gaplessEnabled, setGaplessEnabled] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    return localStorage.getItem("pulse_gapless") !== "false";
-  });
   const [eqPreset, setEqPreset] = useState<EqPresetId>(() => {
     if (typeof window === "undefined") return "flat";
     const saved = localStorage.getItem("pulse_eq_preset") as EqPresetId | null;
     return saved || "flat";
   });
   const crossfadeSecondsRef = useRef<number>(crossfadeSeconds);
-  const gaplessEnabledRef = useRef<boolean>(gaplessEnabled);
   const eqPresetRef = useRef<EqPresetId>(eqPreset);
   const cleanupRef = useRef<(() => void) | null>(null);
   const playTapTimeRef = useRef<number | null>(null);
@@ -557,13 +552,6 @@ export default function PulseApp() {
       localStorage.setItem("pulse_crossfade_sec", String(crossfadeSeconds));
     }
   }, [crossfadeSeconds]);
-
-  useEffect(() => {
-    gaplessEnabledRef.current = gaplessEnabled;
-    if (typeof window !== "undefined") {
-      localStorage.setItem("pulse_gapless", String(gaplessEnabled));
-    }
-  }, [gaplessEnabled]);
 
   useEffect(() => {
     eqPresetRef.current = eqPreset;
@@ -1969,7 +1957,6 @@ export default function PulseApp() {
 
     const maybePreloadNextDeck = (curAudio: HTMLAudioElement, currentSec: number) => {
       if (repeatModeRef.current === "one") return;
-      if (!gaplessEnabledRef.current && crossfadeSecondsRef.current <= 0) return;
       if (preloadedNextRef.current || preloadingIndexRef.current !== null) return;
       if (currentSec < 2) return;
       if (performance.now() < preloadRetryAtRef.current) return;
@@ -2006,7 +1993,6 @@ export default function PulseApp() {
             return;
           }
           const loadStandbyElement =
-            (gaplessEnabledRef.current || crossfadeSecondsRef.current > 0) &&
             (typeof document === "undefined" ||
               document.visibilityState === "visible");
           if (loadStandbyElement) {
@@ -2204,7 +2190,6 @@ export default function PulseApp() {
 
         if (
           repeatModeRef.current !== "one" &&
-          (gaplessEnabledRef.current || crossfadeSecondsRef.current > 0) &&
           preloadedNextRef.current
         ) {
           if (completeStandbyHandoff(audio)) {
@@ -4572,8 +4557,6 @@ export default function PulseApp() {
         onOpenTaste={() => setTastePicker("settings")}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
-        gaplessEnabled={gaplessEnabled}
-        onChangeGaplessEnabled={setGaplessEnabled}
         crossfadeSeconds={crossfadeSeconds}
         onChangeCrossfadeSeconds={setCrossfadeSeconds}
         downloadCount={offlineRecords.length}

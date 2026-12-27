@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 import { db, type OfflineMetaRecord } from "@/lib/db";
+import { getDownloadQuality, subscribeToDownloadQuality } from "@/lib/download-quality";
 import { freeToLoad, isOldDownload, upgradeSize, type Connection } from "@/lib/download-upgrade";
 import { isQuotaExceededError, upgradeDownload } from "@/lib/offline";
 import { isAppleMobile } from "@/lib/platform";
@@ -29,7 +30,9 @@ interface UseDownloadUpgradesOptions {
  * iPhones don't tell web apps what they are connected to, so there the user is asked first.
  */
 export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: UseDownloadUpgradesOptions) {
-  const waiting = downloads.filter(isOldDownload);
+  const quality = useSyncExternalStore(subscribeToDownloadQuality, getDownloadQuality, () => "high" as const);
+  // Someone who chose smaller downloads wants to keep them
+  const waiting = quality === "high" ? downloads.filter(isOldDownload) : [];
   const [question, setQuestion] = useState<{ count: number; bytes: number } | null>(null);
   const allowed = useRef(false);
   const running = useRef<AbortController | null>(null);
@@ -74,6 +77,10 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
   });
 
   useEffect(() => {
+    if (quality === "saver") running.current?.abort();
+  }, [quality]);
+
+  useEffect(() => {
     if (!hasWork) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
@@ -107,7 +114,7 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
   }, [hasWork, run, currentTrackRef]);
 
   return {
-    question,
+    question: quality === "high" ? question : null,
     accept: () => {
       allowed.current = true;
       localStorage.removeItem(ASK_KEY);

@@ -55,6 +55,8 @@ export async function GET(request: NextRequest) {
   const id = searchParams.get("id")?.trim() ?? "";
   const source = searchParams.get("source") ?? "saavn";
   const mode = searchParams.get("mode") === "download" ? "download" : "stream";
+  // Only for downloads: what is streamed is always the best there is
+  const small = mode === "download" && searchParams.get("size") === "small";
   const provider = searchParams.get("provider")?.trim() ?? "";
 
   if (!id) {
@@ -125,7 +127,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const cacheKey = `saavn:${id}`;
+  const cacheKey = `saavn:${id}${small ? ":small" : ""}`;
   const cached = getCached(cacheKey);
   if (cached) {
     return NextResponse.json({
@@ -138,7 +140,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const directUrl = await getSaavnStream(id);
+    const directUrl = await getSaavnStream(id, small);
     const url = buildVercelRelayUrl(directUrl);
     setCached(cacheKey, url, "saavn", directUrl);
     return NextResponse.json({
