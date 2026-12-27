@@ -6,7 +6,7 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
 import { DetailView, type DetailTarget } from "@/components/DetailView";
@@ -144,6 +144,7 @@ import { languageLabel } from "@/lib/languages";
 import { summarizePlaylist, type PlaylistSummary } from "@/lib/library-groups";
 import { getNativePlayer } from "@/lib/native-player";
 import { isAppleMobile, isInstalled } from "@/lib/platform";
+import { WhenShown } from "@/components/WhenShown";
 import { ProgressBar } from "@/components/DownloadProgress";
 import { formatBytes, songTitle } from "@/lib/format";
 import { setSavedCovers } from "@/lib/saved-covers";
@@ -226,7 +227,16 @@ export default function PulseApp() {
   const [heroVisible, setHeroVisible] = useState(false);
   /** Where Likes or Downloads was opened from, so Back returns there. */
   const [libraryPageFrom, setLibraryPageFrom] = useState<TabId>("playlists");
-  const openSheets = useSyncExternalStore(subscribeToSheets, getOpenSheets, getOpenSheets);
+  const [openSheets, setOpenSheets] = useState(getOpenSheets);
+  useEffect(
+    () =>
+      // Not urgent: drawing this whole page at once would make the sheet that is sliding in stutter
+      subscribeToSheets(() => {
+        const sheets = getOpenSheets();
+        startTransition(() => setOpenSheets(sheets));
+      }),
+    []
+  );
   const [onboardingPrompt, setOnboardingPrompt] = useState(false);
   /** Known to have no account here, rather than still checking. */
   const [signedOut, setSignedOut] = useState(false);
@@ -1149,7 +1159,9 @@ export default function PulseApp() {
 
   const unlockAudio = useCallback(() => {
     if (getNativePlayer()) return;
-    for (const el of [audioARef.current, audioBRef.current]) {
+    // The second player is only for blending songs
+    const players = crossfadeSecondsRef.current > 0 ? [audioARef.current, audioBRef.current] : [audioARef.current];
+    for (const el of players) {
       if (el && !el.src) {
         el.src = SILENT_WAV;
         el.play().catch(() => {});
@@ -1168,7 +1180,7 @@ export default function PulseApp() {
       const pre = preloadedNextRef.current;
       preloadedNextRef.current = null;
       const standby = pre.deck === "A" ? audioARef.current : audioBRef.current;
-      if (standby && standby !== audioRef.current) {
+      if (standby && standby !== audioRef.current && standby.getAttribute("src")) {
         standby.pause();
         standby.volume = 1;
         standby.removeAttribute("src");
@@ -1663,17 +1675,20 @@ export default function PulseApp() {
         return;
       }
       try {
-        await audio.play();
+        const playing = audio.play();
         setIsPlaying(true);
+        await playing;
       } catch (error) {
+        setIsPlaying(!audio.paused);
         reportPlayRejection(error, currentTrack.id);
       }
     } else {
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
-      cancelPreloadAndCrossfade();
+      // Silence first, tidy up afterwards
       audio.pause();
       setIsPlaying(false);
+      if (isCrossfadingRef.current) cancelPreloadAndCrossfade();
     }
   }, [
     cancelPreloadAndCrossfade,
@@ -1997,7 +2012,10 @@ export default function PulseApp() {
             preloadingIndexRef.current = null;
             return;
           }
+          // Only a blend needs a second player. Without one it would sit there paused, and iPhones
+          // may show that one on the lock screen.
           const loadStandbyElement =
+            crossfadeSecondsRef.current > 0 &&
             (typeof document === "undefined" ||
               document.visibilityState === "visible");
           if (loadStandbyElement) {
@@ -2177,9 +2195,12 @@ export default function PulseApp() {
       const onPause = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
         if (isCrossfadingRef.current) return;
-        if (!userPausedRef.current && !audio.ended) {
-          wasInterruptedRef.current = true;
-        }
+        // Every song "pauses" as it ends, on iPhones just before it counts as ended. The next one
+        // follows, or onEnded says it's over.
+        const atEnd = audio.ended || (audio.duration > 0 && audio.duration - audio.currentTime < 0.4);
+        if (atEnd && !userPausedRef.current) return;
+        if (!userPausedRef.current) wasInterruptedRef.current = true;
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
         setIsPlaying(false);
       };
       const onEnded = () => {
@@ -2825,6 +2846,7 @@ export default function PulseApp() {
     audioRef,
     wasInterruptedRef,
     userPausedRef,
+    setIsPlaying,
   });
 
   useSaveForOffline();
@@ -4127,7 +4149,7 @@ export default function PulseApp() {
           )}
 
           {/* Home stays in place while hidden, so coming back is instant */}
-          <div className={showsTab("discover") ? "" : "hidden"}>
+          <WhenShown shown={showsTab("discover")}>
             <HomeTab
               greeting={greeting}
               forYou={forYou}
@@ -4204,7 +4226,7 @@ export default function PulseApp() {
                 )
               }
             />
-          </div>
+          </WhenShown>
 
           {showsTab("search") && (
             <SearchTab
@@ -4282,6 +4304,8 @@ export default function PulseApp() {
               downloadingSongs={downloadingSongs}
               bulkProgress={bulkProgress}
               onCancelBulkDownload={handleCancelBulkDownload}
+              upgrade={upgrades.progress}
+              onStopUpgrade={upgrades.stop}
               offlineRecords={offlineRecords}
               totalOfflineBytes={totalOfflineBytes}
               storagePersistence={storagePersistence}

@@ -1,3 +1,14 @@
+/**
+ * Sliding panels. As a transform string the browser animates them by itself, so they stay smooth
+ * while the page is busy, and without a bounce no gap shows under them.
+ */
+export const SHEET_MOTION = {
+  initial: { transform: "translateY(100%)" },
+  animate: { transform: "translateY(0%)" },
+  exit: { transform: "translateY(100%)", transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } },
+  transition: { duration: 0.3, ease: [0.32, 0.72, 0, 1] },
+} as const;
+
 export const PULSE_SPRING = {
   type: "spring",
   stiffness: 380,

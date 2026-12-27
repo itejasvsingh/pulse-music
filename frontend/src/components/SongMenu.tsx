@@ -5,7 +5,7 @@ import { Disc3, ListPlus, ListX, Moon, Share2, Trash2, User, type LucideIcon } f
 import { useEffect, useRef } from "react";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { songTitle } from "@/lib/format";
-import { PULSE_SPRING } from "@/lib/motion";
+import { SHEET_MOTION } from "@/lib/motion";
 import type { Track } from "@/lib/types";
 
 type SleepChoice = { mode: "minutes"; minutes: number } | { mode: "end_of_track" } | null;
@@ -52,8 +52,8 @@ export function SongMenu({
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    sheetRef.current?.focus();
-    return () => opener?.focus?.();
+    sheetRef.current?.focus({ preventScroll: true });
+    return () => opener?.focus?.({ preventScroll: true });
   }, []);
 
   const item = (Icon: LucideIcon, label: string, action: (() => void) | undefined, danger = false) =>
@@ -91,10 +91,7 @@ export function SongMenu({
         aria-modal="true"
         aria-label={`Options for ${track.title}`}
         tabIndex={-1}
-        initial={{ y: "100%" }}
-        animate={{ y: 0 }}
-        exit={{ y: "100%" }}
-        transition={PULSE_SPRING}
+        {...SHEET_MOTION}
         onClick={(e) => e.stopPropagation()}
         className="max-h-[85%] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-[#2b2740] px-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 outline-none"
       >

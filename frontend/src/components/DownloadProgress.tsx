@@ -5,6 +5,7 @@ import { Cover } from "@/components/Cover";
 import { ICON_BUTTON } from "@/components/ScreenHeader";
 import { useSongActions } from "@/components/SongRow";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
+import type { UpgradeProgress } from "@/hooks/useDownloadUpgrades";
 import { songTitle } from "@/lib/format";
 import type { Track } from "@/lib/types";
 
@@ -31,6 +32,28 @@ interface DownloadProgressProps {
   songs: Track[];
   bulk: BulkDownloadProgress | null;
   onCancelBulk: () => void;
+}
+
+/** Old downloads being replaced by 320 kbps ones. */
+export function UpgradeProgressCard({ upgrade, onStop }: { upgrade: UpgradeProgress; onStop: () => void }) {
+  const { song, percent, done, total } = upgrade;
+  return (
+    <section aria-label="Upgrading" className="mt-4 rounded-[1.5rem] bg-zinc-200/70 px-4 pb-4 pt-3 dark:bg-zinc-900">
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <h2 className="text-base font-semibold tracking-tight">
+          Upgrading to 320 kbps · {done + 1} of {total}
+        </h2>
+        <button type="button" onClick={onStop} className="-mr-2 h-11 px-2 text-[0.94rem] font-medium text-zinc-600 dark:text-zinc-300">
+          Stop
+        </button>
+      </div>
+      <ProgressBar percent={((done + percent / 100) / total) * 100} label="Upgrading downloads" />
+      <p className="mt-2 flex justify-between gap-3 text-sm text-zinc-600 dark:text-zinc-300">
+        <span className="truncate">{songTitle(song.title)}</span>
+        <span className="shrink-0 tabular-nums">{percent}%</span>
+      </p>
+    </section>
+  );
 }
 
 /** What is being downloaded right now, at the top of Downloads. */

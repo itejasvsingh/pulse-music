@@ -8,6 +8,7 @@ import {
 } from "./artwork-cache";
 import { runWithQuotaGuard } from "./offline-quota";
 import { db, type OfflineMetaRecord } from "./db";
+import { upgradeSize } from "./download-upgrade";
 import { getDownloadQuality } from "./download-quality";
 import { getNativePlayer } from "./native-player";
 import type { LyricsPayload } from "./lyrics";
@@ -412,7 +413,11 @@ export async function getOfflineArtworkUrl(
  * Replaces the sound of a downloaded Saavn song by the 320 kbps one. False when there is none.
  * The old copy stays until the new one is complete.
  */
-export async function upgradeDownload(song: OfflineMetaRecord, signal: AbortSignal): Promise<boolean> {
+export async function upgradeDownload(
+  song: OfflineMetaRecord,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void
+): Promise<boolean> {
   const link = await fetch(`/api/music/stream?id=${encodeURIComponent(song.id)}&source=saavn&mode=download`, { signal });
   if (!link.ok) throw new Error(`Stream lookup failed (${link.status})`);
   const { url, directUrl } = (await link.json()) as { url: string; directUrl?: string };
@@ -423,12 +428,21 @@ export async function upgradeDownload(song: OfflineMetaRecord, signal: AbortSign
   const response = await fetchSaavnAudioWithFallback(url, directUrl, fetch, signal);
   const type = response.headers.get("content-type") ?? "";
   if (type && !/^(audio\/|application\/octet-stream)/i.test(type)) throw new Error(`Not a song: ${type}`);
-  const data = await response.arrayBuffer();
   const expected = Number(response.headers.get("content-length")) || 0;
-  if (data.byteLength < 10_000 || (expected > 0 && data.byteLength !== expected)) throw new Error("Incomplete download");
+  const estimate = expected || upgradeSize([song]);
+  const chunks: BlobPart[] = [];
+  let received = 0;
+  if (!response.body) throw new Error("Empty answer");
+  const reader = response.body.getReader();
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    chunks.push(part.value);
+    received += part.value.byteLength;
+    onProgress(Math.min(99, Math.round((received / estimate) * 100)));
+  }
+  if (received < 10_000 || (expected > 0 && received !== expected)) throw new Error("Incomplete download");
   signal.throwIfAborted();
 
-  const audioBlob = new Blob([data], { type: type.startsWith("audio/") ? type : "audio/mp4" });
+  const audioBlob = new Blob(chunks, { type: type.startsWith("audio/") ? type : "audio/mp4" });
   // First, so that being stopped in between only means doing this song again
   await getNativePlayer()?.copyDownload(song.id, audioBlob);
   let replaced = false;

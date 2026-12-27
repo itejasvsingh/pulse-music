@@ -4,8 +4,9 @@ import { CloudDownload, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SheetItem } from "@/components/BottomSheet";
 import { ConfirmSheet } from "@/components/Dialogs";
-import { DownloadProgress } from "@/components/DownloadProgress";
+import { DownloadProgress, UpgradeProgressCard } from "@/components/DownloadProgress";
 import { SongListPage } from "@/components/SongListPage";
+import type { UpgradeProgress } from "@/hooks/useDownloadUpgrades";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { toTrack, type OfflineMetaRecord } from "@/lib/db";
@@ -18,6 +19,8 @@ interface DownloadsTabProps {
   downloadingSongs: Track[];
   bulkProgress: BulkDownloadProgress | null;
   onCancelBulkDownload: () => void;
+  upgrade: UpgradeProgress | null;
+  onStopUpgrade: () => void;
   offlineRecords: OfflineMetaRecord[];
   totalOfflineBytes: number;
   storagePersistence: StoragePersistenceStatus;
@@ -35,6 +38,8 @@ export function DownloadsTab({
   downloadingSongs,
   bulkProgress,
   onCancelBulkDownload,
+  upgrade,
+  onStopUpgrade,
   offlineRecords,
   totalOfflineBytes,
   storagePersistence,
@@ -98,6 +103,7 @@ export function DownloadsTab({
         }
       >
         <DownloadProgress songs={downloadingSongs} bulk={bulkProgress} onCancelBulk={onCancelBulkDownload} />
+        {upgrade && <UpgradeProgressCard upgrade={upgrade} onStop={onStopUpgrade} />}
         {atRisk && (
           <p className="mt-4 rounded-2xl bg-amber-500/12 px-4 py-3 text-[0.94rem] text-amber-900 dark:text-amber-200">
             Safari may delete these after 7 days without opening Pulse. To keep them, tap Share, then Add to Home Screen.

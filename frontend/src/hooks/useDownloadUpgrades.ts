@@ -19,6 +19,13 @@ const connection = () => (navigator as { connection?: NetworkInformation }).conn
 const network = () =>
   freeToLoad(connection(), isAppleMobile() || /Android/.test(navigator.userAgent));
 
+export interface UpgradeProgress {
+  song: OfflineMetaRecord;
+  percent: number;
+  done: number;
+  total: number;
+}
+
 interface UseDownloadUpgradesOptions {
   downloads: OfflineMetaRecord[];
   currentTrackRef: MutableRefObject<Track | null>;
@@ -34,6 +41,7 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
   // Someone who chose smaller downloads wants to keep them
   const waiting = quality === "high" ? downloads.filter(isOldDownload) : [];
   const [question, setQuestion] = useState<{ count: number; bytes: number } | null>(null);
+  const [progress, setProgress] = useState<UpgradeProgress | null>(null);
   const allowed = useRef(false);
   const running = useRef<AbortController | null>(null);
 
@@ -42,6 +50,7 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
     const controller = new AbortController();
     running.current = controller;
     let done = 0;
+    let finished = 0;
     let failures = 0;
     const tried = new Set<string>();
     try {
@@ -54,7 +63,12 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
         if (!next) break;
         tried.add(next.id);
         try {
-          if (await upgradeDownload(next, controller.signal)) done += 1;
+          // Songs that failed are not tried again now, so they no longer count
+          const left = songs.filter((song) => isOldDownload(song) && !tried.has(song.id) && song.id !== currentTrackRef.current?.id);
+          const total = finished + 1 + left.length;
+          const show = (percent: number) => setProgress({ song: next, percent, done: finished, total });
+          show(0);
+          if (await upgradeDownload(next, controller.signal, show)) done += 1;
           failures = 0;
         } catch (error) {
           if (controller.signal.aborted) break;
@@ -63,9 +77,11 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
           if (isQuotaExceededError(error)) break;
           failures += 1;
         }
+        finished += 1;
       }
     } finally {
       running.current = null;
+      setProgress(null);
       if (done > 0) showToast(`${done} ${done === 1 ? "download is" : "downloads are"} now in 320 kbps`);
     }
   }, [currentTrackRef, showToast]);
@@ -114,6 +130,8 @@ export function useDownloadUpgrades({ downloads, currentTrackRef, showToast }: U
   }, [hasWork, run, currentTrackRef]);
 
   return {
+    progress,
+    stop: () => running.current?.abort(),
     question: quality === "high" ? question : null,
     accept: () => {
       allowed.current = true;

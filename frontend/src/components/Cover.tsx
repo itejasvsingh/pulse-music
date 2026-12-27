@@ -1,6 +1,7 @@
 "use client";
 
 import { Music2 } from "lucide-react";
+import { memo } from "react";
 import { useCover } from "@/hooks/useOfflineArtwork";
 
 interface CoverProps {
@@ -13,7 +14,7 @@ interface CoverProps {
 }
 
 /** Cover art that fills its box, with a plain note when there is none or it fails to load. */
-export function Cover({ src = "", alt = "", trackId = "", offline = false, className = "" }: CoverProps) {
+export const Cover = memo(function Cover({ src = "", alt = "", trackId = "", offline = false, className = "" }: CoverProps) {
   const { url, onError } = useCover(src, offline ? trackId : "");
   if (!url) {
     return (
@@ -34,7 +35,7 @@ export function Cover({ src = "", alt = "", trackId = "", offline = false, class
       className={`h-full w-full object-cover ${className}`}
     />
   );
-}
+});
 
 /** Four covers in a square, or one if there aren't four different ones. */
 export function CoverMosaic({ images }: { images: string[] }) {

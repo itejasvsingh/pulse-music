@@ -2,10 +2,10 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, type ReactNode, type SyntheticEvent, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { useScrollLock } from "@/hooks/useScrollLock";
-import { PULSE_SPRING } from "@/lib/motion";
+import { SHEET_MOTION } from "@/lib/motion";
 import { registerSheet } from "@/lib/sheet-stack";
 
 interface BottomSheetProps {
@@ -38,7 +38,8 @@ function Panel({ onClose, label, children }: BottomSheetProps) {
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
+    // The panel is still below the screen: don't scroll to it
+    panelRef.current?.focus({ preventScroll: true });
     const unregister = registerSheet({ close: () => closeRef.current() });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -54,13 +55,30 @@ function Panel({ onClose, label, children }: BottomSheetProps) {
     };
   }, []);
 
+  // Pull the sheet down to close it. A list that scrolls only follows the finger from the handle.
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const drag = useRef({ y: 0, dy: 0, at: 0, active: false });
+  const follow = (dy: number, animate: boolean) => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    surface.style.transition = animate ? "transform 200ms cubic-bezier(0.32, 0.72, 0, 1)" : "none";
+    surface.style.transform = dy > 0 ? `translate3d(0, ${dy}px, 0)` : "";
+  };
+  const endDrag = (event: TouchEvent, close: boolean) => {
+    event.stopPropagation();
+    const { active, dy, at } = drag.current;
+    drag.current.active = false;
+    if (!active || dy <= 0) return;
+    const quick = dy > 24 && dy / Math.max(1, event.timeStamp - at) > 0.5;
+    if (close && (dy > 90 || quick)) onClose();
+    else follow(0, true);
+  };
+
   return (
+    // Portals pass React events to the component that opened them: a swipeable row, for example
     <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.18 }}
-      // Portals pass React events to the component that opened them: a swipeable row, for example
+      exit={{ opacity: 1 }}
+      transition={{ duration: 0.2 }}
       onClick={(e) => {
         e.stopPropagation();
         onClose();
@@ -69,22 +87,49 @@ function Panel({ onClose, label, children }: BottomSheetProps) {
       onTouchStart={stop}
       onTouchMove={stop}
       onTouchEnd={stop}
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center"
+      className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center"
     >
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2 }}
+        className="absolute inset-0 bg-black/50"
+      />
       <motion.div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        initial={{ y: "100%" }}
-        animate={{ y: 0 }}
-        exit={{ y: "100%" }}
-        transition={PULSE_SPRING}
+        {...SHEET_MOTION}
         onClick={stop}
-        className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[2rem] bg-white px-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 text-foreground outline-none dark:bg-zinc-900 sm:rounded-[2rem]"
+        className="relative w-full max-w-lg text-foreground outline-none"
       >
-        {children}
+        <div
+          ref={surfaceRef}
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            const surface = e.currentTarget;
+            const onHandle = e.touches[0].clientY - surface.getBoundingClientRect().top < 40;
+            const fixed = surface.scrollHeight <= surface.clientHeight + 1;
+            const onSlider = (e.target as Element).closest("input");
+            drag.current = { y: e.touches[0].clientY, dy: 0, at: e.timeStamp, active: (onHandle || fixed) && !onSlider };
+          }}
+          onTouchMove={(e) => {
+            e.stopPropagation();
+            if (!drag.current.active) return;
+            drag.current.dy = e.touches[0].clientY - drag.current.y;
+            follow(drag.current.dy, false);
+          }}
+          onTouchEnd={(e) => endDrag(e, true)}
+          onTouchCancel={(e) => endDrag(e, false)}
+          className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[2rem] bg-white px-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2 dark:bg-zinc-900 sm:rounded-[2rem]"
+        >
+          <span aria-hidden="true" className="mx-auto mb-3 block h-1 w-9 rounded-full bg-zinc-300 dark:bg-zinc-700 sm:hidden" />
+          {children}
+        </div>
       </motion.div>
     </motion.div>
   );

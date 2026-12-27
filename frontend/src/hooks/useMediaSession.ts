@@ -8,7 +8,11 @@ interface AudioInterruptionResumeOptions {
   audioRef: MutableRefObject<HTMLAudioElement | null>;
   wasInterruptedRef: MutableRefObject<boolean>;
   userPausedRef: MutableRefObject<boolean>;
+  setIsPlaying: (playing: boolean) => void;
 }
+
+/** Paused again this soon after resuming by itself: something else wants the sound. */
+const TAKEN_AGAIN_MS = 4000;
 
 /**
  * Resumes playback after iOS audio interruptions (calls, Siri, app switches)
@@ -18,7 +22,41 @@ export function useAudioInterruptionResume({
   audioRef,
   wasInterruptedRef,
   userPausedRef,
+  setIsPlaying,
 }: AudioInterruptionResumeOptions) {
+  const resumedAtRef = useRef(-TAKEN_AGAIN_MS);
+
+  // iPhones let one page play at a time. Two open Pulses, say in Safari and on the home screen, would
+  // each see the other as an interruption and keep taking the sound back.
+  useEffect(() => {
+    const channel = "BroadcastChannel" in window ? new BroadcastChannel("pulse-playing") : null;
+    const giveUp = () => {
+      userPausedRef.current = true;
+      wasInterruptedRef.current = false;
+      audioRef.current?.pause();
+      setIsPlaying(false);
+    };
+    const isSong = (target: EventTarget | null) =>
+      target === audioRef.current && !audioRef.current?.currentSrc.startsWith("data:");
+    const onPlaying = (event: Event) => {
+      if (isSong(event.target)) channel?.postMessage("playing");
+    };
+    const onPause = (event: Event) => {
+      const audio = audioRef.current;
+      if (!isSong(event.target) || !audio || audio.ended || userPausedRef.current) return;
+      if (performance.now() - resumedAtRef.current < TAKEN_AGAIN_MS) giveUp();
+    };
+    if (channel) channel.onmessage = () => !audioRef.current?.paused && giveUp();
+    // Media events don't bubble
+    document.addEventListener("playing", onPlaying, true);
+    document.addEventListener("pause", onPause, true);
+    return () => {
+      channel?.close();
+      document.removeEventListener("playing", onPlaying, true);
+      document.removeEventListener("pause", onPause, true);
+    };
+  }, [audioRef, setIsPlaying, userPausedRef, wasInterruptedRef]);
+
   useEffect(() => {
     type AudioSessionLike = {
       type: string;
@@ -61,6 +99,7 @@ export function useAudioInterruptionResume({
         audio.paused &&
         audio.src
       ) {
+        resumedAtRef.current = performance.now();
         audio.play().catch(() => {
           // Keep wasInterruptedRef true so staggered retry or visibilitychange can resume
         });
@@ -209,12 +248,11 @@ export function useMediaSession({
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.playbackState = currentTrackRef.current
-      ? isPlaying
-        ? "playing"
-        : "paused"
-      : "none";
-  }, [currentTrackRef, isPlaying]);
+    // A locked phone may draw this late, when the next song is already playing: ask the player itself
+    const audio = audioRef.current;
+    const playing = isPlaying || Boolean(!ytEmbedTrack && audio?.src && !audio.paused);
+    navigator.mediaSession.playbackState = currentTrackRef.current ? (playing ? "playing" : "paused") : "none";
+  }, [audioRef, currentTrack, currentTrackRef, isPlaying, ytEmbedTrack]);
 
   const handlersRef = useRef({
     ytEmbedTrack,
@@ -324,8 +362,8 @@ export function useMediaSession({
         setIsPlaying(false);
       } else {
         // Two songs play during a crossfade: stop the incoming one too
-        h.cancelPreloadAndCrossfade();
         audioRef.current?.pause();
+        h.cancelPreloadAndCrossfade();
       }
     });
 
