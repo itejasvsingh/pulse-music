@@ -42,7 +42,15 @@ MIN_VALID_AUDIO_BYTES = 10 * 1024  # 10 KB minimum valid audio size
 POT_SERVER_URL = "http://127.0.0.1:4416"
 YTDLP_PROXY = os.getenv("YTDLP_PROXY", "").strip()
 RESOLVED_URL_TTL_SECONDS = 20 * 60  # 20 minutes
-RANGE_CHUNK_BYTES = 2 * 1024 * 1024  # 2 MB Range chunks to avoid single-GET throttling
+RANGE_CHUNK_BYTES = 1024 * 1024  # 1 MB Range chunks; larger or open-ended GETs get throttled or 403
+
+# (yt-dlp player client, use PO token, timeout seconds), tried in order.
+# YouTube retires clients regularly: compare with _DEFAULT_CLIENTS in yt-dlp when playback breaks.
+YTDLP_CLIENT_TIERS: List[Tuple[str, bool, float]] = [
+    ("visionos", False, 10.0),
+    ("android_vr", False, 8.0),
+    ("mweb", True, 12.0),
+]
 DOWNLOAD_TOTAL_TIMEOUT_SECONDS = 35.0
 FFMPEG_TIMEOUT_SECONDS = 20
 LOCK_ACQUIRE_TIMEOUT_SECONDS = 15.0
@@ -670,13 +678,8 @@ async def _extract_stream_fast(
     video_id: str,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     attempts: List[Dict[str, Any]] = []
-    tiers: List[Tuple[str, bool, float]] = [
-        ("android_vr", False, 8.0),
-        ("tv_simply", False, 8.0),
-        ("mweb", True, 12.0),
-    ]
 
-    for player_client, use_pot, timeout_s in tiers:
+    for player_client, use_pot, timeout_s in YTDLP_CLIENT_TIERS:
         tier_start = time.perf_counter()
         try:
             info = await asyncio.wait_for(
@@ -763,7 +766,7 @@ def _ytdlp_download_m4a_sync(video_id: str, target: Path) -> str:
     tmp_m4a = Path(f"{tmp_stem}.m4a")
     last_err: Optional[Exception] = None
 
-    for player_client, use_pot in (("android_vr", False), ("tv_simply", False), ("mweb", True)):
+    for player_client, use_pot, _ in YTDLP_CLIENT_TIERS:
         ydl_opts = _build_ytdlp_opts(
             player_client, use_pot=use_pot, download_outtmpl=f"{tmp_stem}.%(ext)s"
         )
@@ -791,7 +794,7 @@ async def _download_direct_with_ranges(
     tmp_raw: Path,
     video_id: str,
 ) -> Tuple[str, int]:
-    """Download in 2 MB Range chunks when Content-Length is known, else stream."""
+    """Download in RANGE_CHUNK_BYTES chunks when Content-Length is known, else stream."""
     deadline = time.monotonic() + DOWNLOAD_TOTAL_TIMEOUT_SECONDS
 
     if known_length and known_length > RANGE_CHUNK_BYTES:
@@ -923,6 +926,30 @@ def _parse_range_header(range_header: str, file_size: int) -> Optional[Tuple[int
         return None
     end = min(end, file_size - 1)
     return start, end
+
+
+def _parse_open_range(range_header: Optional[str]) -> Optional[Tuple[int, Optional[int]]]:
+    """Parse a client Range before the total size is known. None means pass it through as is."""
+    if not range_header:
+        return 0, None
+    match = re.match(r"^bytes=(\d+)-(\d*)$", range_header.strip())
+    if not match:
+        return None
+    start = int(match.group(1))
+    end = int(match.group(2)) if match.group(2) else None
+    if end is not None and end < start:
+        return None
+    return start, end
+
+
+def _chunk_range(start: int, end: Optional[int]) -> str:
+    chunk_end = start + RANGE_CHUNK_BYTES - 1
+    return f"bytes={start}-{chunk_end if end is None else min(chunk_end, end)}"
+
+
+def _content_range_total(value: Optional[str]) -> Optional[int]:
+    match = re.match(r"^bytes \d+-\d+/(\d+)$", (value or "").strip())
+    return int(match.group(1)) if match else None
 
 
 def _serve_cached_file(
@@ -1185,14 +1212,16 @@ async def proxy_audio_stream(
 
     client = get_http_client()
     upstream = None
+    wanted = _parse_open_range(range_header)
+    upstream_range = _chunk_range(*wanted) if wanted else range_header
     for attempt in range(2):
         headers: Dict[str, str] = {
             str(k): str(v)
             for k, v in (info.get("http_headers") or {}).items()
             if isinstance(k, str) and isinstance(v, str)
         }
-        if range_header:
-            headers["Range"] = range_header
+        if upstream_range:
+            headers["Range"] = upstream_range
 
         req = client.build_request("GET", info["url"], headers=headers)
         try:
@@ -1239,16 +1268,73 @@ async def proxy_audio_stream(
         if key in upstream.headers:
             resp_headers[key] = upstream.headers[key]
 
+    status_code = upstream.status_code
+    total = _content_range_total(upstream.headers.get("content-range"))
+    chunked = wanted is not None and status_code == 206 and total is not None
+    start, last = 0, 0
+    if chunked:
+        # The client sees one response covering its whole range; chunking is upstream only.
+        start = wanted[0]
+        last = total - 1 if wanted[1] is None else min(wanted[1], total - 1)
+        resp_headers["Content-Length"] = str(last - start + 1)
+        resp_headers.pop("content-length", None)
+        resp_headers.pop("content-range", None)
+        if range_header:
+            resp_headers["Content-Range"] = f"bytes {start}-{last}/{total}"
+        else:
+            status_code = 200
+
     async def stream_body():
+        current = upstream
+        stream_info = info
+        offset = start
+        refreshed = False
         try:
-            async for chunk in upstream.aiter_bytes(chunk_size=65536):
-                yield chunk
+            while True:
+                async for chunk in current.aiter_bytes(chunk_size=65536):
+                    offset += len(chunk)
+                    yield chunk
+                if not chunked or offset > last:
+                    return
+                await current.aclose()
+
+                headers = {
+                    **(stream_info.get("http_headers") or {}),
+                    "Range": _chunk_range(offset, last),
+                }
+                current = await client.send(
+                    client.build_request("GET", stream_info["url"], headers=headers),
+                    stream=True,
+                    follow_redirects=False,
+                )
+                if current.status_code in (403, 410) and not refreshed:
+                    # The signed URL died mid-track: resolve once more and resume at offset.
+                    refreshed = True
+                    await current.aclose()
+                    resolved_url_cache.delete(video_id)
+                    stream_info, _ = await _resolve_video_url(video_id, force_refresh=True)
+                    headers = {
+                        **(stream_info.get("http_headers") or {}),
+                        "Range": _chunk_range(offset, last),
+                    }
+                    current = await client.send(
+                        client.build_request("GET", stream_info["url"], headers=headers),
+                        stream=True,
+                        follow_redirects=False,
+                    )
+                if (
+                    current.status_code != 206
+                    or _content_range_total(current.headers.get("content-range")) != total
+                ):
+                    raise RuntimeError(
+                        f"Upstream HTTP {current.status_code} while resuming at byte {offset}"
+                    )
         finally:
-            await upstream.aclose()
+            await current.aclose()
 
     return StreamingResponse(
         stream_body(),
-        status_code=upstream.status_code,
+        status_code=status_code,
         headers=resp_headers,
     )
 

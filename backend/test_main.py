@@ -63,10 +63,10 @@ class PulseBackendTests(unittest.TestCase):
 
         def fake_extract(video_id: str, player_client: str, use_pot: bool):
             called_clients.append((player_client, use_pot))
+            if player_client == "visionos":
+                raise asyncio.TimeoutError("slow visionos")
             if player_client == "android_vr":
-                raise asyncio.TimeoutError("slow android_vr")
-            if player_client == "tv_simply":
-                raise RuntimeError("tv_simply blocked")
+                raise RuntimeError("android_vr blocked")
             return {
                 "video_id": video_id,
                 "url": "https://cdn.example.com/mweb.m4a",
@@ -82,7 +82,7 @@ class PulseBackendTests(unittest.TestCase):
 
         self.assertEqual(
             called_clients,
-            [("android_vr", False), ("tv_simply", False), ("mweb", True)],
+            [("visionos", False), ("android_vr", False), ("mweb", True)],
         )
         self.assertEqual(info["source"], "yt-dlp:mweb")
         self.assertEqual(len(attempts), 3)
@@ -142,6 +142,85 @@ class PulseBackendTests(unittest.TestCase):
         self.assertEqual(captured_headers.get("User-Agent"), "CustomYTAgent/2.0")
         self.assertEqual(captured_headers.get("Origin"), "https://www.youtube.com")
         self.assertEqual(captured_headers.get("Range"), "bytes=0-3")
+
+    def _stream_through_fake_upstream(self, vid, payload, range_header, expire_at=None):
+        """Serve payload from a fake CDN that rejects ranges over RANGE_CHUNK_BYTES."""
+        seen = []
+        expired = {"old": False}
+
+        def build_request(method, url, headers=None):
+            return (url, (headers or {}).get("Range"))
+
+        async def send(req, **_kwargs):
+            url, rng = req
+            seen.append(rng)
+            start, end = (int(x) for x in rng.removeprefix("bytes=").split("-"))
+            if start == expire_at and url.endswith("/old"):
+                expired["old"] = True
+            resp = MagicMock()
+            resp.aclose = AsyncMock()
+            too_big = end - start + 1 > main.RANGE_CHUNK_BYTES
+            if too_big or (expired["old"] and url.endswith("/old")):
+                resp.status_code, resp.headers, body = 403, {}, b""
+            else:
+                body = payload[start : end + 1]
+                resp.status_code = 206
+                resp.headers = {
+                    "content-type": "audio/mp4",
+                    "content-length": str(len(body)),
+                    "content-range": f"bytes {start}-{start + len(body) - 1}/{len(payload)}",
+                }
+
+            async def iter_bytes(chunk_size=65536):
+                for i in range(0, len(body), chunk_size):
+                    yield body[i : i + chunk_size]
+
+            resp.aiter_bytes = iter_bytes
+            return resp
+
+        client = MagicMock()
+        client.build_request.side_effect = build_request
+        client.send = send
+        info = {"http_headers": {}, "content_type": "audio/mp4", "source": "yt-dlp:visionos"}
+        main.resolved_url_cache.set(vid, {**info, "url": "https://cdn/old"})
+        with patch("main.get_http_client", return_value=client), patch(
+            "main._extract_stream_fast",
+            new=AsyncMock(return_value=({**info, "url": "https://cdn/new"}, [])),
+        ):
+            headers = dict(self.headers)
+            if range_header:
+                headers["Range"] = range_header
+            res = self.client.get(f"/api/audio/{vid}?mode=stream", headers=headers)
+        return res, seen
+
+    def test_stream_splits_open_ended_range_into_chunks(self) -> None:
+        size = main.RANGE_CHUNK_BYTES * 2 + 777
+        payload = bytes(i % 251 for i in range(size))
+
+        res, seen = self._stream_through_fake_upstream("chunkOpen1", payload, "bytes=0-")
+        self.assertEqual(res.status_code, 206)
+        self.assertEqual(res.headers["content-range"], f"bytes 0-{size - 1}/{size}")
+        self.assertEqual(res.headers["content-length"], str(size))
+        self.assertEqual(res.content, payload)
+        self.assertEqual(len(seen), 3)
+
+        res, _ = self._stream_through_fake_upstream("chunkNone1", payload, None)
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("content-range", res.headers)
+        self.assertEqual(res.content, payload)
+
+        res, _ = self._stream_through_fake_upstream("chunkSeek1", payload, "bytes=500-")
+        self.assertEqual(res.headers["content-range"], f"bytes 500-{size - 1}/{size}")
+        self.assertEqual(res.content, payload[500:])
+
+    def test_stream_resumes_when_url_expires_mid_track(self) -> None:
+        chunk = main.RANGE_CHUNK_BYTES
+        payload = bytes(i % 251 for i in range(chunk * 2 + 9))
+        res, _ = self._stream_through_fake_upstream(
+            "chunkExp1", payload, "bytes=0-", expire_at=chunk
+        )
+        self.assertEqual(res.status_code, 206)
+        self.assertEqual(res.content, payload)
 
     def test_mode_download_chunked_range_and_atomic_cache(self) -> None:
         chunk_size = main.RANGE_CHUNK_BYTES

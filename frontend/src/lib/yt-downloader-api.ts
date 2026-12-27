@@ -20,6 +20,9 @@ const RAPIDAPI_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const RAPIDAPI_CACHE_MAX_ENTRIES = 500;
 const COOLDOWN_429_MS = 60 * 60 * 1000; // 60 minutes
 const COOLDOWN_TRANSIENT_MS = 5 * 60 * 1000; // 5 minutes for 403/502/503/504
+// Waits between retries while a provider is still converting an uncached track.
+// Each retry spends one API request, so back off instead of polling quickly.
+const PROCESSING_RETRY_DELAYS_MS = [1000, 2000, 3000, 4000];
 const PROGRESS_POLL_INTERVAL_MS = 550;
 const PROGRESS_POLL_MAX_ATTEMPTS = 20;
 const PROGRESS_POLL_MAX_MS = 10_000;
@@ -343,6 +346,9 @@ function extractUrlAndHeaders(
 
 function isProcessingResponse(data: Record<string, unknown>): boolean {
   if (data.status === "processing") return true;
+  if (typeof data.msg === "string" && /^in (process|queue)/i.test(data.msg)) {
+    return true;
+  }
   if (
     data.data &&
     typeof data.data === "object" &&
@@ -483,7 +489,7 @@ async function callSingleProvider(
       : `https://www.youtube.com/watch?v=${videoId}`;
 
   const baseUrl = buildTargetUrl(provider.host, provider.endpoint);
-  const maxAttempts = 2;
+  const maxAttempts = PROCESSING_RETRY_DELAYS_MS.length + 1;
   const requestTimeoutMs = mode === "stream" ? 8_000 : 12_000;
   const maxPollMs = mode === "stream" ? 3_000 : PROGRESS_POLL_MAX_MS;
 
@@ -559,7 +565,9 @@ async function callSingleProvider(
     }
 
     if (isProcessingResponse(json) && attempt < maxAttempts - 1) {
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) =>
+        setTimeout(r, PROCESSING_RETRY_DELAYS_MS[attempt])
+      );
       continue;
     }
 
