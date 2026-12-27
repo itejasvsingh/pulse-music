@@ -425,7 +425,7 @@ export async function upgradeDownload(
     await db.offlineMeta.update(song.id, { bestAudio: true });
     return false;
   }
-  const response = await fetchSaavnAudioWithFallback(url, directUrl, fetch, signal);
+  const response = await fetchSaavnAudioWithFallback(directUrl ?? url, url, fetch, signal);
   const type = response.headers.get("content-type") ?? "";
   if (type && !/^(audio\/|application\/octet-stream)/i.test(type)) throw new Error(`Not a song: ${type}`);
   const expected = Number(response.headers.get("content-length")) || 0;
@@ -535,6 +535,20 @@ export async function resolvePlayableAudio(
     isOffline: false,
     cleanup: () => {},
   };
+}
+
+/** A whole song in memory, so it can start without waiting for the network. */
+export async function loadSong(
+  source: { url: string; fallbackUrl?: string },
+  signal: AbortSignal
+): Promise<{ url: string; cleanup: () => void }> {
+  const response = await fetchSaavnAudioWithFallback(source.url, source.fallbackUrl, fetch, signal);
+  const type = response.headers.get("content-type") ?? "";
+  const data = await response.arrayBuffer();
+  const expected = Number(response.headers.get("content-length")) || 0;
+  if (data.byteLength < 10_000 || (expected > 0 && data.byteLength !== expected)) throw new Error("Incomplete song");
+  const url = URL.createObjectURL(new Blob([data], { type: type.startsWith("audio/") ? type : "audio/mp4" }));
+  return { url, cleanup: () => URL.revokeObjectURL(url) };
 }
 
 export type StoragePersistenceStatus =
@@ -806,8 +820,9 @@ export async function downloadTrackForOffline(
         url?: string;
         directUrl?: string;
       };
-      remoteUrl = streamJson.url;
-      fallbackUrl = streamJson.directUrl;
+      // Straight from Saavn; through Pulse's own server when that doesn't work
+      remoteUrl = streamJson.directUrl ?? streamJson.url;
+      fallbackUrl = streamJson.url;
     } else if (savedStreamUrl) {
       remoteUrl = savedStreamUrl;
     } else {

@@ -124,6 +124,7 @@ import {
   getStoragePersistenceStatus,
   requestPersistentStorage,
   resolveDeezerTrack,
+  loadSong,
   resolvePlayableAudio,
   saveMissingCovers,
   shouldDeleteOfflineTrack,
@@ -168,6 +169,9 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
+
+/** Seconds. Songs fade out or end in silence, so nothing is missed. */
+const HANDOFF_BEFORE_END = 0.06;
 
 export default function PulseApp() {
   const [activeTab, setActiveTab] = useState<TabId>("discover");
@@ -281,6 +285,9 @@ export default function PulseApp() {
     cleanup: () => void;
     deck: "A" | "B";
   } | null>(null);
+  /** Loading the whole next song, so it follows without a gap. */
+  const nextSongLoadRef = useRef<AbortController | null>(null);
+  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preloadingIndexRef = useRef<number | null>(null);
   const preloadRetryAtRef = useRef<number>(0);
   const radioExtendedForRef = useRef<string | null>(null);
@@ -1176,6 +1183,10 @@ export default function PulseApp() {
     }
     isCrossfadingRef.current = false;
     preloadingIndexRef.current = null;
+    nextSongLoadRef.current?.abort();
+    nextSongLoadRef.current = null;
+    if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current);
+    handoffTimerRef.current = null;
     if (preloadedNextRef.current) {
       const pre = preloadedNextRef.current;
       preloadedNextRef.current = null;
@@ -1242,6 +1253,15 @@ export default function PulseApp() {
     },
     [computeNextQueueIndex]
   );
+
+  // The song that is ready to follow is no longer the next one: let go of it, and the right one is loaded
+  useEffect(() => {
+    const pre = preloadedNextRef.current;
+    if (!pre || isCrossfadingRef.current) return;
+    const next = computeNextQueueIndex(queue, queueIndex, repeatMode, shuffle);
+    const stillNext = queue[pre.index]?.id === pre.track.id && next !== null && (shuffle ? pre.index !== queueIndex : pre.index === next);
+    if (!stillNext) cancelPreloadAndCrossfade();
+  }, [cancelPreloadAndCrossfade, computeNextQueueIndex, queue, queueIndex, repeatMode, shuffle]);
 
   // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
@@ -1751,6 +1771,8 @@ export default function PulseApp() {
       isCrossfadingRef.current = false;
       preloadedNextRef.current = null;
       preloadingIndexRef.current = null;
+      nextSongLoadRef.current?.abort();
+      nextSongLoadRef.current = null;
 
       const prevCleanup = cleanupRef.current;
       cleanupRef.current = pre.cleanup;
@@ -1814,7 +1836,8 @@ export default function PulseApp() {
 
   const handleSeek = useCallback(
     (time: number) => {
-      cancelPreloadAndCrossfade();
+      // The next song stays the next song
+      if (isCrossfadingRef.current) cancelPreloadAndCrossfade();
       if (ytEmbedTrack) {
         sendYtCommand("seekTo", [time, true]);
         emitPlaybackTime(time);
@@ -1911,6 +1934,8 @@ export default function PulseApp() {
       isCrossfadingRef.current = false;
       preloadedNextRef.current = null;
       preloadingIndexRef.current = null;
+      nextSongLoadRef.current?.abort();
+      nextSongLoadRef.current = null;
 
       if (targetAudio === outgoingAudio) {
         // Reuse the already-unlocked active <audio> element so iOS background/lockscreen playback never loses its audio session
@@ -2042,6 +2067,48 @@ export default function PulseApp() {
         });
     };
 
+    /** Once this song has arrived completely, or is nearly over, the next one gets the connection. */
+    const maybeLoadNextSong = (audio: HTMLAudioElement, remaining: number) => {
+      const pre = preloadedNextRef.current;
+      if (!pre || nextSongLoadRef.current || crossfadeSecondsRef.current > 0) return;
+      if (pre.url.startsWith("blob:") || navigator.onLine === false) return;
+      if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+      const { buffered, duration } = audio;
+      const complete = buffered.length > 0 && buffered.end(buffered.length - 1) >= duration - 1;
+      if (!complete && remaining > 45) return;
+      const load = new AbortController();
+      nextSongLoadRef.current = load;
+      loadSong(pre, load.signal).then(
+        (song) => {
+          if (load.signal.aborted || preloadedNextRef.current !== pre) return song.cleanup();
+          const before = pre.cleanup;
+          pre.url = song.url;
+          pre.cleanup = () => {
+            song.cleanup();
+            before();
+          };
+        },
+        (error: unknown) => {
+          // It still plays, from the network, as before
+          if (!load.signal.aborted) console.warn(`Loading "${pre.track.title}" early failed`, error);
+        }
+      );
+    };
+
+    /** "ended" arrives late, which would be heard as silence, so switch right at the end instead. */
+    const maybePlanHandoff = (audio: HTMLAudioElement, remaining: number) => {
+      if (handoffTimerRef.current || remaining > 1.2 || crossfadeSecondsRef.current > 0) return;
+      const src = audio.src;
+      const wait = ((remaining - HANDOFF_BEFORE_END) * 1000) / (audio.playbackRate || 1);
+      handoffTimerRef.current = setTimeout(() => {
+        handoffTimerRef.current = null;
+        const left = audio.duration - audio.currentTime;
+        if (audio.paused || audio.src !== src || left > 0.3) return;
+        if (repeatModeRef.current === "one" || sleepTimerRef.current?.mode === "end_of_track") return;
+        if (preloadedNextRef.current?.url.startsWith("blob:")) completeStandbyHandoff(audio);
+      }, Math.max(0, wait));
+    };
+
     // Add radio tracks while the last song is still playing. Fetching after it ends leaves
     // the page silent, and phones suspend silent background pages.
     const maybeExtendQueueWithRadio = (currentSec: number) => {
@@ -2154,6 +2221,8 @@ export default function PulseApp() {
           maybeExtendQueueWithRadio(cur);
           maybePreloadNextDeck(audio, cur);
           maybeStartCrossfade(audio, remaining);
+          maybeLoadNextSong(audio, remaining);
+          maybePlanHandoff(audio, remaining);
         }
       };
       const onLoadedMetadata = () => {
