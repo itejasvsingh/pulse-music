@@ -14,7 +14,7 @@ import { ConfirmSheet } from "@/components/Dialogs";
 import { HomeHero } from "@/components/HomeHero";
 import { HomeTab } from "@/components/HomeTab";
 import { SongActionsProvider, type SongActions } from "@/components/SongRow";
-import { BottomBar } from "@/components/BottomBar";
+import { BottomBar, DOCK_CARD } from "@/components/BottomBar";
 import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { useBackStack } from "@/hooks/useBackStack";
@@ -144,7 +144,8 @@ import { languageLabel } from "@/lib/languages";
 import { summarizePlaylist, type PlaylistSummary } from "@/lib/library-groups";
 import { getNativePlayer } from "@/lib/native-player";
 import { isAppleMobile, isInstalled } from "@/lib/platform";
-import { formatBytes } from "@/lib/format";
+import { ProgressBar } from "@/components/DownloadProgress";
+import { formatBytes, songTitle } from "@/lib/format";
 import { setSavedCovers } from "@/lib/saved-covers";
 import { getOpenSheets, subscribeToSheets } from "@/lib/sheet-stack";
 import { readTaste, saveTaste, type TastePreferences } from "@/lib/taste";
@@ -893,6 +894,7 @@ export default function PulseApp() {
     downloadStatus,
     downloadErrors,
     bulkProgress,
+    downloadingSongs,
     handleDownloadTrack,
     handleCancelBulkDownload,
     handleDownloadBatch,
@@ -4277,6 +4279,9 @@ export default function PulseApp() {
 
           {showsTab("downloads") && (
             <DownloadsTab
+              downloadingSongs={downloadingSongs}
+              bulkProgress={bulkProgress}
+              onCancelBulkDownload={handleCancelBulkDownload}
               offlineRecords={offlineRecords}
               totalOfflineBytes={totalOfflineBytes}
               storagePersistence={storagePersistence}
@@ -4328,28 +4333,27 @@ export default function PulseApp() {
       </div>
 
       {/* Compact Bulk Download Progress Bar */}
-      {bulkProgress && bulkProgress.total > 0 && (
+      {bulkProgress && bulkProgress.total > 0 && activeTab !== "downloads" && (
         <div
-          className={`fixed inset-x-0 z-30 mx-auto max-w-2xl px-3 ${
+          className={`fixed inset-x-0 z-30 mx-auto max-w-2xl px-2.5 ${
             miniPlayerShown
-              ? "bottom-[calc(9.6rem+env(safe-area-inset-bottom))]"
-              : "bottom-[calc(5.4rem+env(safe-area-inset-bottom))]"
+              ? "bottom-[calc(9.9rem+env(safe-area-inset-bottom))]"
+              : "bottom-[calc(5.2rem+env(safe-area-inset-bottom))]"
           }`}
         >
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-900/95 dark:bg-zinc-100/95 px-3.5 py-2 text-xs text-white dark:text-zinc-900 shadow-lg backdrop-blur-md">
-            <span className="truncate font-medium">
-              Downloading {bulkProgress.completed + bulkProgress.failed}/
-              {bulkProgress.total}
-              {bulkProgress.currentTrack
-                ? ` — ${bulkProgress.currentTrack.title}`
-                : ""}
-            </span>
-            <button
-              type="button"
-              onClick={handleCancelBulkDownload}
-              className="shrink-0 rounded-full bg-white/15 dark:bg-zinc-900/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
-            >
-              Cancel
+          <div className={`flex items-center gap-2 rounded-2xl py-1 pl-4 pr-2 ${DOCK_CARD}`}>
+            <button type="button" onClick={() => openLibraryPage("downloads")} className="min-w-0 flex-1 py-2 text-left">
+              <span className="mb-1.5 block truncate text-sm font-medium">
+                Downloading {bulkProgress.completed + bulkProgress.failed} of {bulkProgress.total}
+                {bulkProgress.currentTrack ? ` · ${songTitle(bulkProgress.currentTrack.title)}` : ""}
+              </span>
+              <ProgressBar
+                percent={((bulkProgress.completed + bulkProgress.failed) / bulkProgress.total) * 100}
+                label="Downloads"
+              />
+            </button>
+            <button type="button" onClick={handleCancelBulkDownload} className="h-11 shrink-0 px-3 text-sm font-semibold">
+              Stop
             </button>
           </div>
         </div>

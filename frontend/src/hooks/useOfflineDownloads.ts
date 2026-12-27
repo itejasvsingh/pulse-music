@@ -37,6 +37,12 @@ export function useOfflineDownloads({
   const [downloadProgress, setDownloadProgress] = useState<
     Record<string, number>
   >({});
+  /** Songs behind the numbers in downloadProgress, for showing what is on its way. */
+  const [started, setStarted] = useState<Track[]>([]);
+  const start = useCallback((track: Track) => {
+    setStarted((songs) => [...songs.filter((song) => song.id !== track.id), track]);
+    setDownloadProgress((prev) => ({ ...prev, [track.id]: 1 }));
+  }, []);
   const [downloadStatus, setDownloadStatus] = useState<Record<string, string>>(
     {}
   );
@@ -143,11 +149,11 @@ export function useOfflineDownloads({
         delete copy[track.id];
         return copy;
       });
-      setDownloadProgress((prev) => ({ ...prev, [track.id]: 1 }));
+      start(track);
       downloadQueueRef.current.push(track);
       pumpDownloadQueue();
     },
-    [offlineIdSet, pumpDownloadQueue]
+    [offlineIdSet, pumpDownloadQueue, start]
   );
 
   const handleCancelBulkDownload = useCallback(() => {
@@ -162,6 +168,7 @@ export function useOfflineDownloads({
       }
       const controller = new AbortController();
       bulkControllerRef.current = controller;
+      let skipped = 0;
 
       try {
         const result = await runBulkDownload({
@@ -171,13 +178,36 @@ export function useOfflineDownloads({
           signal: controller.signal,
           onProgress: (p) => setBulkProgress(p),
           downloadOne: async (t, sig) => {
-            await downloadTrackForOffline(
-              t,
-              (pct) => {
-                setDownloadProgress((prev) => ({ ...prev, [t.id]: pct }));
-              },
-              sig
-            );
+            // Its own controller, so one song can be cancelled without stopping the rest
+            const one = new AbortController();
+            const stop = () => one.abort();
+            sig.addEventListener("abort", stop, { once: true });
+            downloadControllersRef.current.set(t.id, one);
+            start(t);
+            try {
+              await downloadTrackForOffline(
+                t,
+                (pct) => {
+                  setDownloadProgress((prev) => ({ ...prev, [t.id]: pct }));
+                },
+                one.signal
+              );
+            } catch (error) {
+              setDownloadProgress((prev) => {
+                const copy = { ...prev };
+                delete copy[t.id];
+                return copy;
+              });
+              if (one.signal.aborted && !sig.aborted) {
+                skipped += 1;
+                return;
+              }
+              if (!sig.aborted) setDownloadErrors((prev) => ({ ...prev, [t.id]: true }));
+              throw error;
+            } finally {
+              sig.removeEventListener("abort", stop);
+              downloadControllersRef.current.delete(t.id);
+            }
             if (user) {
               await upsertCloudDownloadManifest(user.uid, t).catch(() => {});
             }
@@ -193,7 +223,7 @@ export function useOfflineDownloads({
           showToast("All tracks are already downloaded");
         } else if (result.cancelled) {
           showToast(
-            `Download cancelled (${result.completed}/${result.total} saved)`
+            `Download stopped (${result.completed - skipped} of ${result.total} saved)`
           );
         } else if (result.failed > 0) {
           const hitQuota = result.failures.some(
@@ -202,17 +232,17 @@ export function useOfflineDownloads({
           showToast(
             hitQuota
               ? STORAGE_FULL_MESSAGE
-              : `Downloaded ${result.completed}/${result.total} (${result.failed} failed)`
+              : `Downloaded ${result.completed - skipped} of ${result.total} (${result.failed} failed)`
           );
         } else {
-          showToast(`Downloaded ${result.completed} tracks`);
+          showToast(`Downloaded ${result.completed - skipped} songs`);
         }
       } finally {
         bulkControllerRef.current = null;
         setBulkProgress(null);
       }
     },
-    [offlineIdSetRef, showToast, user]
+    [offlineIdSetRef, showToast, start, user]
   );
 
   const handleCancelDownload = useCallback(
@@ -271,7 +301,7 @@ export function useOfflineDownloads({
         const already = await db.offlineMeta.get(next.id);
         if (already) continue;
         try {
-          setDownloadProgress((prev) => ({ ...prev, [next.id]: 1 }));
+          start(next);
           await downloadTrackForOffline(next, (pct) => {
             setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
           });
@@ -287,7 +317,7 @@ export function useOfflineDownloads({
     await Promise.all([worker(), worker()]);
     setRestoringDownloads(false);
     showToast("Downloads restore finished");
-  }, [missingManifestTracks, restoringDownloads, showToast]);
+  }, [missingManifestTracks, restoringDownloads, showToast, start]);
 
   const handleDeleteOffline = useCallback(
     async (track: Track) => {
@@ -392,6 +422,7 @@ export function useOfflineDownloads({
 
   return {
     restoringDownloads,
+    downloadingSongs: started.filter((song) => (downloadProgress[song.id] ?? 100) < 100),
     downloadProgress,
     downloadStatus,
     downloadErrors,

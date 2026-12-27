@@ -28,6 +28,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkCarousel } from "@/components/ArtworkCarousel";
 import { SongMenu } from "@/components/SongMenu";
 import { Cover } from "@/components/Cover";
+import { DownloadRing } from "@/components/DownloadRing";
 import { SeekBar } from "@/components/SeekBar";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { type EqPresetId } from "@/lib/audio-eq";
@@ -638,11 +639,11 @@ export function NowPlayingSheet({
           type="button"
           onClick={() => onDownload(currentTrack)}
           disabled={isDownloading || isDownloaded}
-          aria-label={isDownloaded ? "Saved offline" : isDownloading ? "Downloading" : "Download offline"}
+          aria-label={isDownloaded ? "Saved offline" : isDownloading ? `Downloading ${Math.round(downloadProgress ?? 0)}%` : "Download offline"}
           className="flex h-14 short:h-12 w-14 items-center justify-center rounded-[1.25rem] bg-white/12 transition active:scale-95"
         >
           {isDownloading ? (
-            <Loader2 className="h-5 w-5 animate-spin" />
+            <DownloadRing percent={downloadProgress ?? 0} />
           ) : isDownloaded ? (
             <CheckCircle2 className="h-5 w-5 text-emerald-300" />
           ) : (

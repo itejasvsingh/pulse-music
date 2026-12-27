@@ -838,10 +838,11 @@ export async function downloadTrackForOffline(
       const chunks: Uint8Array[] = [];
       let received = 0;
       let lastEmittedPct = 4;
+      const bytesPerSecond = track.source === "youtube" ? 17_500 : getDownloadQuality() === "saver" ? 21_000 : 41_000;
       const estimatedBytes =
         contentLength > 0
           ? contentLength
-          : Math.max(1_500_000, Math.round((track.duration > 0 ? track.duration : 210) * 16_000));
+          : Math.max(1_500_000, Math.round((track.duration > 0 ? track.duration : 210) * bytesPerSecond));
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;

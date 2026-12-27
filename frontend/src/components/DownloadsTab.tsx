@@ -4,8 +4,10 @@ import { CloudDownload, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { SheetItem } from "@/components/BottomSheet";
 import { ConfirmSheet } from "@/components/Dialogs";
+import { DownloadProgress } from "@/components/DownloadProgress";
 import { SongListPage } from "@/components/SongListPage";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
+import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { toTrack, type OfflineMetaRecord } from "@/lib/db";
 import { formatBytes } from "@/lib/format";
 import type { StoragePersistenceStatus } from "@/lib/offline";
@@ -13,6 +15,9 @@ import { isAppleMobile, isInstalled } from "@/lib/platform";
 import type { Track } from "@/lib/types";
 
 interface DownloadsTabProps {
+  downloadingSongs: Track[];
+  bulkProgress: BulkDownloadProgress | null;
+  onCancelBulkDownload: () => void;
   offlineRecords: OfflineMetaRecord[];
   totalOfflineBytes: number;
   storagePersistence: StoragePersistenceStatus;
@@ -27,6 +32,9 @@ interface DownloadsTabProps {
 }
 
 export function DownloadsTab({
+  downloadingSongs,
+  bulkProgress,
+  onCancelBulkDownload,
   offlineRecords,
   totalOfflineBytes,
   storagePersistence,
@@ -58,8 +66,8 @@ export function DownloadsTab({
         onPlay={onPlayAll}
         onRemove={onDeleteOffline}
         removeLabel="Delete download"
-        emptyTitle="No downloads yet"
-        emptyText="Choose Download in any song’s menu to play it without internet."
+        emptyTitle={downloadingSongs.length > 0 ? "" : "No downloads yet"}
+        emptyText={downloadingSongs.length > 0 ? "" : "Choose Download in any song’s menu to play it without internet."}
         menu={
           tracks.length > 0
             ? (close) => (
@@ -89,6 +97,7 @@ export function DownloadsTab({
             : undefined
         }
       >
+        <DownloadProgress songs={downloadingSongs} bulk={bulkProgress} onCancelBulk={onCancelBulkDownload} />
         {atRisk && (
           <p className="mt-4 rounded-2xl bg-amber-500/12 px-4 py-3 text-[0.94rem] text-amber-900 dark:text-amber-200">
             Safari may delete these after 7 days without opening Pulse. To keep them, tap Share, then Add to Home Screen.
