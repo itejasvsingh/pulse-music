@@ -12,7 +12,6 @@ import {
   Loader2,
   Mic2,
   MoreVertical,
-  Music2,
   Pause,
   Play,
   Radio,
@@ -28,6 +27,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkCarousel } from "@/components/ArtworkCarousel";
 import { SongMenu } from "@/components/SongMenu";
+import { Cover } from "@/components/Cover";
 import { SeekBar } from "@/components/SeekBar";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { type EqPresetId } from "@/lib/audio-eq";
@@ -245,14 +245,7 @@ function QueueReorderRow({
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
         <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-white/10">
-          {item.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.image} alt={item.title} className="h-full w-full object-cover" />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-zinc-500 dark:text-zinc-400">
-              <Music2 className="h-4 w-4" />
-            </div>
-          )}
+          <Cover src={item.image} />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold tracking-tight text-white">{item.title}</p>
@@ -628,9 +621,8 @@ export function NowPlayingSheet({
           }`}
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/12">
-            {upNext?.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={upNext.image} alt="" className="h-full w-full object-cover" />
+            {upNext ? (
+              <Cover src={upNext.image} />
             ) : (
               <ListMusic className="h-5 w-5" />
             )}
@@ -691,9 +683,11 @@ export function NowPlayingSheet({
             draggedRef.current = true;
           }}
           onDragEnd={(_, info) => {
-            if (info.offset.y > 90 || info.velocity.y > 420) {
+            // Mostly up or down, or it was a swipe to the side
+            if (Math.abs(info.offset.y) < Math.abs(info.offset.x) * 1.2) return;
+            if (info.offset.y > 90 || (info.offset.y > 30 && info.velocity.y > 420)) {
               onClose();
-            } else if (activeView === "player" && info.offset.y < -60 && -info.offset.y > Math.abs(info.offset.x) * 1.5) {
+            } else if (activeView === "player" && info.offset.y < -60) {
               setActiveView("queue");
             }
           }}
@@ -883,6 +877,7 @@ export function NowPlayingSheet({
                       ? (queue[queueIndex + 1] ?? (shuffle || repeatMode === "all" ? queue[0] : null))
                       : null
                   }
+                  onVerticalDrag={(e) => sheetDragControls.start(e)}
                   onPrev={onSwipePrev}
                   onNext={onNext}
                 />

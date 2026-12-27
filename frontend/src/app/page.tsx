@@ -124,6 +124,7 @@ import {
   requestPersistentStorage,
   resolveDeezerTrack,
   resolvePlayableAudio,
+  saveMissingCovers,
   shouldDeleteOfflineTrack,
   type StoragePersistenceStatus,
 } from "@/lib/offline";
@@ -142,6 +143,7 @@ import { languageLabel } from "@/lib/languages";
 import { summarizePlaylist, type PlaylistSummary } from "@/lib/library-groups";
 import { getNativePlayer } from "@/lib/native-player";
 import { isAppleMobile, isInstalled } from "@/lib/platform";
+import { setSavedCovers } from "@/lib/saved-covers";
 import { getOpenSheets, subscribeToSheets } from "@/lib/sheet-stack";
 import { readTaste, saveTaste, type TastePreferences } from "@/lib/taste";
 
@@ -476,6 +478,15 @@ export default function PulseApp() {
     () => new Set(offlineRecords.map((r) => r.id)),
     [offlineRecords]
   );
+  useEffect(() => setSavedCovers(offlineRecords), [offlineRecords]);
+  useEffect(() => {
+    if (!isOnline) return;
+    // Once things have settled, and only for what an earlier download left out
+    const timer = setTimeout(() => {
+      saveMissingCovers().catch((error: unknown) => console.warn("Saving missing covers failed", error));
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [isOnline]);
   const searchResultsView = useMemo(() => {
     if (searchResults.length === 0 || offlineRecords.length === 0) {
       return searchResults;
@@ -4107,7 +4118,7 @@ export default function PulseApp() {
       <PullToRefresh enabled={canRefresh} onRefresh={handleRefresh} />
       <SongActionsProvider value={songActions}>
         <main
-          className={`mx-auto w-full max-w-2xl flex-1 px-4 pt-[var(--screen-top)] ${miniPlayerShown ? "pb-48" : "pb-32"}`}
+          className={`mx-auto w-full max-w-2xl flex-1 px-4 pt-[var(--screen-top)] ${miniPlayerShown ? "pb-52" : "pb-32"}`}
         >
           {discoverView && (
             <DetailView

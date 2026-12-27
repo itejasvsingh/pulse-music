@@ -1,5 +1,6 @@
 "use client";
 
+import { DOCK_CARD } from "@/components/BottomBar";
 import { House, Library, Search } from "lucide-react";
 
 /** Likes and downloads are pages of Library, opened from there. */
@@ -18,7 +19,7 @@ const TABS = [
 
 export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
   return (
-    <nav aria-label="Main" className="grid grid-cols-3 px-3 pb-1.5 pt-1">
+    <nav aria-label="Main" className={`grid grid-cols-3 rounded-[2rem] px-3 pb-1.5 pt-1 ${DOCK_CARD}`}>
       {TABS.map(({ id, label, Icon, tabs }) => {
         const active = (tabs as readonly TabId[]).includes(activeTab);
         return (

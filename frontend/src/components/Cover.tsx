@@ -1,13 +1,12 @@
 "use client";
 
 import { Music2 } from "lucide-react";
-import { useState } from "react";
-import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
+import { useCover } from "@/hooks/useOfflineArtwork";
 
 interface CoverProps {
   src?: string;
   alt?: string;
-  /** With this and `offline`, uses the cover saved with the download. */
+  /** With this and `offline`, the cover saved with the download comes first, not only when the web one fails. */
   trackId?: string;
   offline?: boolean;
   className?: string;
@@ -15,10 +14,8 @@ interface CoverProps {
 
 /** Cover art that fills its box, with a plain note when there is none or it fails to load. */
 export function Cover({ src = "", alt = "", trackId = "", offline = false, className = "" }: CoverProps) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const saved = useOfflineArtworkUrl(trackId, src, Boolean(trackId) && offline);
-  const url = saved || src;
-  if (!url || failedSrc === url) {
+  const { url, onError } = useCover(src, offline ? trackId : "");
+  if (!url) {
     return (
       <span className={`flex h-full w-full items-center justify-center bg-zinc-200 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 ${className}`}>
         <Music2 className="h-2/5 max-h-10 w-2/5 max-w-10" />
@@ -33,7 +30,7 @@ export function Cover({ src = "", alt = "", trackId = "", offline = false, class
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => setFailedSrc(url)}
+      onError={onError}
       className={`h-full w-full object-cover ${className}`}
     />
   );

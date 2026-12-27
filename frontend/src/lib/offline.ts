@@ -401,6 +401,17 @@ export async function getOfflineArtworkUrl(
   return fallbackUrl;
 }
 
+/** Gives downloads that were saved without their cover one, for when there is no connection. */
+export async function saveMissingCovers(): Promise<void> {
+  const missing = await db.offlineDownloads.filter((song) => !song.artworkBlob).primaryKeys();
+  for (const id of missing) {
+    if (!navigator.onLine) return;
+    const song = await db.offlineMeta.get(id);
+    const cover = song && (await fetchHdArtworkBlobWithFallback(song.image, song));
+    if (cover) await db.offlineDownloads.update(id, { artworkBlob: cover.blob, artworkMimeType: cover.mimeType });
+  }
+}
+
 export async function getMediaSessionArtworkUrl(
   track: Pick<Track, "id" | "source" | "image">
 ): Promise<string> {

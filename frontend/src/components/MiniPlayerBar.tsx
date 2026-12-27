@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { DOCK_CARD } from "@/components/BottomBar";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { PULSE_SPRING } from "@/lib/motion";
 import { songTitle } from "@/lib/format";
@@ -29,7 +30,7 @@ function MiniPlayerProgressBar({
     duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
 
   return (
-    <div className="h-0.5 w-full overflow-hidden bg-zinc-200 dark:bg-zinc-800">
+    <div className="mx-4 h-0.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
       <div
         className="h-full bg-[var(--accent-primary)] transition-[width] duration-200"
         style={{ width: `${progressPct}%` }}
@@ -141,7 +142,9 @@ export function MiniPlayerBar({
       dragElastic={0.35}
       dragSnapToOrigin
       onDragEnd={(_, info) => {
-        if (info.offset.y < -35 || info.velocity.y < -300) {
+        // A slanted swipe to another song must not open the player as well
+        if (Math.abs(info.offset.y) < Math.abs(info.offset.x) * 1.2) return;
+        if (info.offset.y < -35 || (info.offset.y < -15 && info.velocity.y < -300)) {
           onOpenNowPlaying();
         }
       }}
@@ -150,7 +153,7 @@ export function MiniPlayerBar({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
       transition={PULSE_SPRING}
-      className="overflow-hidden rounded-t-[2rem]"
+      className={`overflow-hidden rounded-[1.4rem] ${DOCK_CARD}`}
     >
       <div
         ref={cardRef}
@@ -165,7 +168,7 @@ export function MiniPlayerBar({
             <motion.div
               layoutId="pulse-player-artwork"
               transition={PULSE_SPRING}
-              className="h-12 w-12 shrink-0 overflow-hidden rounded-xl rounded-tl-3xl bg-zinc-100 dark:bg-zinc-800"
+              className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 dark:bg-zinc-800"
             >
               {showArtwork ? (
                 // eslint-disable-next-line @next/next/no-img-element
