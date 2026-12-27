@@ -1,21 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { TrackListSkeleton } from "@/components/Skeletons";
+import { ArtistView } from "@/components/ArtistView";
+import { CollectionView } from "@/components/CollectionView";
+import { MoodView } from "@/components/MoodView";
 import { SongListPage } from "@/components/SongListPage";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import type { Track } from "@/lib/types";
-
-const loading = () => <TrackListSkeleton count={6} />;
-/** Shared with useSaveForOffline, so these pages open without a connection too. */
-export const detailScreens = {
-  ArtistView: () => import("@/components/ArtistView").then((m) => m.ArtistView),
-  CollectionView: () => import("@/components/CollectionView").then((m) => m.CollectionView),
-  MoodView: () => import("@/components/MoodView").then((m) => m.MoodView),
-};
-const ArtistView = dynamic(detailScreens.ArtistView, { ssr: false, loading });
-const CollectionView = dynamic(detailScreens.CollectionView, { ssr: false, loading });
-const MoodView = dynamic(detailScreens.MoodView, { ssr: false, loading });
 
 /** A page opened from Home, Search or Library. */
 export type DetailTarget =

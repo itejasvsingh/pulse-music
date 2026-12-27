@@ -6,11 +6,10 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PULSE_SNAPPY_SPRING } from "@/lib/motion";
 import { BottomNav, type TabId } from "@/components/BottomNav";
-import { DetailView, detailScreens, type DetailTarget } from "@/components/DetailView";
+import { DetailView, type DetailTarget } from "@/components/DetailView";
 import { ConfirmSheet } from "@/components/Dialogs";
 import { HomeHero } from "@/components/HomeHero";
 import { HomeTab } from "@/components/HomeTab";
@@ -20,39 +19,20 @@ import { MiniPlayerBar } from "@/components/MiniPlayerBar";
 import type { SleepTimerState } from "@/components/NowPlayingSheet";
 import { useBackStack } from "@/hooks/useBackStack";
 
-// One import per screen, shared with useSaveForOffline: the bundler builds a separate copy for every
-// place that imports a screen, and saving a copy that is never shown would not help offline.
-const screens = {
-  DownloadsTab: () => import("@/components/DownloadsTab").then((m) => m.DownloadsTab),
-  LikesTab: () => import("@/components/LikesTab").then((m) => m.LikesTab),
-  SearchTab: () => import("@/components/SearchTab").then((m) => m.SearchTab),
-  LibraryTab: () => import("@/components/LibraryTab").then((m) => m.LibraryTab),
-  PlaylistView: () => import("@/components/PlaylistView").then((m) => m.PlaylistView),
-  SettingsSheet: () => import("@/components/SettingsSheet").then((m) => m.SettingsSheet),
-  NowPlayingSheet: () => import("@/components/NowPlayingSheet").then((m) => m.NowPlayingSheet),
-  AccountModal: () => import("@/components/AccountModal").then((m) => m.AccountModal),
-  PlaylistPickerModal: () => import("@/components/PlaylistPickerModal").then((m) => m.PlaylistPickerModal),
-  ImportPlaylistModal: () => import("@/components/ImportPlaylistModal").then((m) => m.ImportPlaylistModal),
-  AiPlaylistModal: () => import("@/components/AiPlaylistModal").then((m) => m.AiPlaylistModal),
-  ShareCardModal: () => import("@/components/ShareCardModal").then((m) => m.ShareCardModal),
-  TastePicker: () => import("@/components/TastePicker").then((m) => m.TastePicker),
-  ...detailScreens,
-};
-const DownloadsTab = dynamic(screens.DownloadsTab, { ssr: false });
-const LikesTab = dynamic(screens.LikesTab, { ssr: false });
-const SearchTab = dynamic(screens.SearchTab, { ssr: false });
-const LibraryTab = dynamic(screens.LibraryTab, { ssr: false });
-const PlaylistView = dynamic(screens.PlaylistView, { ssr: false });
-const SettingsSheet = dynamic(screens.SettingsSheet, { ssr: false });
-const TastePicker = dynamic(screens.TastePicker, { ssr: false });
-
-const NowPlayingSheet = dynamic(screens.NowPlayingSheet, { ssr: false });
-
-const AccountModal = dynamic(screens.AccountModal, { ssr: false });
-const ImportPlaylistModal = dynamic(screens.ImportPlaylistModal, { ssr: false });
-const PlaylistPickerModal = dynamic(screens.PlaylistPickerModal, { ssr: false });
-const AiPlaylistModal = dynamic(screens.AiPlaylistModal, { ssr: false });
-const ShareCardModal = dynamic(screens.ShareCardModal, { ssr: false });
+// Imported directly, not loaded when opened: Library and the rest have to open without a connection.
+import { AccountModal } from "@/components/AccountModal";
+import { AiPlaylistModal } from "@/components/AiPlaylistModal";
+import { DownloadsTab } from "@/components/DownloadsTab";
+import { ImportPlaylistModal } from "@/components/ImportPlaylistModal";
+import { LibraryTab } from "@/components/LibraryTab";
+import { LikesTab } from "@/components/LikesTab";
+import { NowPlayingSheet } from "@/components/NowPlayingSheet";
+import { PlaylistPickerModal } from "@/components/PlaylistPickerModal";
+import { PlaylistView } from "@/components/PlaylistView";
+import { SearchTab } from "@/components/SearchTab";
+import { SettingsSheet } from "@/components/SettingsSheet";
+import { ShareCardModal } from "@/components/ShareCardModal";
+import { TastePicker } from "@/components/TastePicker";
 import {
   useAudioInterruptionResume,
   useMediaSession,
@@ -2853,7 +2833,7 @@ export default function PulseApp() {
     userPausedRef,
   });
 
-  useSaveForOffline(screens);
+  useSaveForOffline();
 
   useNativePlayer({
     queue,
