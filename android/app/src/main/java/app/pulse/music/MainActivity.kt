@@ -55,11 +55,12 @@ class MainActivity : Activity() {
     private var page: JavaScriptReplyProxy? = null
     private val waiting = mutableListOf<JSONObject>()
     private var fileChooser: ValueCallback<Array<Uri>>? = null
-    private var visible = false
+    private lateinit var updater: Updater
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         offline = OfflineSongs(this)
+        updater = Updater(this)
         frame = FrameLayout(this)
         setContentView(frame)
         keepClearOfSystemBars(frame)
@@ -80,15 +81,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        visible = true
         web.onResume()
         // Catch up on everything that happened while locked
         PlaybackService.instance?.let { send(it.snapshot(withQueue = true)) }
         main.post(tick)
+        updater.check()
     }
 
     override fun onStop() {
-        visible = false
         main.removeCallbacks(tick)
         web.onPause()
         super.onStop()
@@ -99,6 +99,7 @@ class MainActivity : Activity() {
         connection?.let(MediaController::releaseFuture)
         main.removeCallbacksAndMessages(null)
         files.shutdown()
+        updater.close()
         web.destroy()
         super.onDestroy()
     }

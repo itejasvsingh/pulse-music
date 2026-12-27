@@ -5,4 +5,11 @@
     <string name="retry">Try again</string>
     <string name="saved">Saved to Downloads: %1$s</string>
     <string name="save_failed">Couldn\'t save %1$s</string>
+    <string name="update_title">Update available</string>
+    <string name="update_details">Pulse %1$s (%2$s). Music stops while it installs.</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading update</string>
+    <string name="update_failed">Couldn\'t update Pulse</string>
+    <string name="update_failed_details">The download didn\'t finish or was damaged. Nothing has changed.</string>
 </resources>
