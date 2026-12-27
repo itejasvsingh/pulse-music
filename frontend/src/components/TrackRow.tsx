@@ -367,7 +367,7 @@ export const TrackRow = memo(function TrackRow({
         {rank !== undefined && (
           <span className="w-8 shrink-0 text-2xl font-bold tabular-nums tracking-[-0.07em]">{rank}</span>
         )}
-        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[0.8rem] bg-zinc-200 dark:bg-zinc-800">
+        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-[0.9rem] bg-zinc-200 dark:bg-zinc-800">
           {showArtwork ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -399,8 +399,8 @@ export const TrackRow = memo(function TrackRow({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-semibold tracking-tight text-foreground">{songTitle(track.title)}</p>
-          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="truncate text-[1.12rem] font-semibold tracking-tight text-foreground">{songTitle(track.title)}</p>
+          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.96rem] text-zinc-500 dark:text-zinc-400">
             {isDownloaded && (
               <CheckCircle2 role="img" aria-label="Downloaded" className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             )}

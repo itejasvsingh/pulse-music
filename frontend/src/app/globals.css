@@ -132,7 +132,7 @@ html.dark .pulse-liquid-glass {
 /* Skip off-screen layout/paint for long track lists */
 .pulse-row-offscreen {
   content-visibility: auto;
-  contain-intrinsic-size: auto 62px;
+  contain-intrinsic-size: auto 69px;
 }
 
 /* Largest square that fits its box, so the cover never pushes the controls off short screens */
