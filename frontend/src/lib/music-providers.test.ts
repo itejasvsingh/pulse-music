@@ -7,7 +7,17 @@ import {
   searchSaavn,
   searchYouTube,
   searchYouTubeMusicRapidAPI,
+  getYouTubeRelated,
 } from "./music-providers.ts";
+import { mapYtMusicItem, ytMusic } from "./ytmusic-client.ts";
+
+// Keep tests off the network: direct YouTube Music is down unless a test stubs it.
+ytMusic.search = async () => {
+  throw new Error("offline in tests");
+};
+ytMusic.related = async () => {
+  throw new Error("offline in tests");
+};
 
 function restoreEnv(key: string, prev: string | undefined): void {
   if (prev === undefined) {
@@ -381,4 +391,45 @@ test("extractYouTubeUrlId accepts direct video IDs and supported YouTube URLs", 
     "Ullam123456"
   );
   assert.equal(extractYouTubeUrlId("not-a-video-id"), null);
+});
+
+test("YouTube Music results are used directly, without touching Piped", async (t) => {
+  const track = mapYtMusicItem({
+    id: "J7p4bzqLvCw",
+    title: "Blinding Lights",
+    artists: [{ name: "The Weeknd" }],
+    album: { name: "After Hours" },
+    duration: { seconds: 202 },
+    thumbnail: {
+      contents: [
+        { url: "https://img/small", width: 60 },
+        { url: "https://img/large", width: 120 },
+      ],
+    },
+  });
+  assert.deepEqual(track, {
+    id: "J7p4bzqLvCw",
+    source: "youtube",
+    title: "Blinding Lights",
+    artist: "The Weeknd",
+    album: "After Hours",
+    image: "https://img/large",
+    duration: 202,
+  });
+  assert.equal(mapYtMusicItem({ id: "UC-channel-id" }), null);
+  assert.equal(
+    mapYtMusicItem({
+      id: "J7p4bzqLvCw",
+      flex_columns: [{}, { title: { text: "A.R. Rahman • Album • 5:58" } }],
+    })?.artist,
+    "A.R. Rahman"
+  );
+
+  t.mock.method(ytMusic, "search", async () => [track, track, track]);
+  t.mock.method(ytMusic, "related", async () => [track]);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Piped must not be called");
+  });
+  assert.equal((await searchYouTube("blinding lights")).length, 3);
+  assert.deepEqual(await getYouTubeRelated("4NRXx6U8ABQ"), [track]);
 });

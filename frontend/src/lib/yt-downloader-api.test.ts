@@ -1035,3 +1035,41 @@ test("youtube-mp36 without a URL falls back to download info progress resolution
     resetRapidApiEnv();
   }
 });
+
+test("an uncached track is retried until youtube-mp36 finishes converting", async (t) => {
+  clearRapidApiCache();
+  clearRapidApiCooldowns();
+  resetRapidApiEnv();
+  process.env.RAPIDAPI_KEY = "test-key";
+  process.env.RAPIDAPI_YT_HOST = "youtube-mp36.p.rapidapi.com";
+  process.env.RAPIDAPI_YT_ENDPOINT = "/dl";
+  process.env.RAPIDAPI_YT_PARAM = "id";
+
+  // Run the backoff waits instantly but record them.
+  const waits: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms?: number) => {
+    waits.push(ms ?? 0);
+    return realSetTimeout(fn, 0);
+  }) as typeof setTimeout);
+
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls += 1;
+    return Response.json(
+      calls < 4
+        ? { status: "processing", msg: "in process", link: "" }
+        : { status: "ok", msg: "success", link: "https://iota.123tokyo.xyz/a.mp3" }
+    );
+  });
+
+  try {
+    const res = await resolveViaRapidApi("DkqGMHlFGyU");
+    assert.equal(res?.url, "https://iota.123tokyo.xyz/a.mp3");
+    assert.equal(calls, 4);
+    assert.deepEqual(waits, [1000, 2000, 3000]);
+  } finally {
+    clearRapidApiCache();
+    resetRapidApiEnv();
+  }
+});

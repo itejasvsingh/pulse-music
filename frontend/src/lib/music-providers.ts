@@ -1,6 +1,7 @@
 import { isStrictTrackMatch, normalizeTrackText } from "./matcher.ts";
 import { selectBestPipedAudioStream, type PipedAudioStream } from "./piped.ts";
 import type { Track } from "./types.ts";
+import { ytMusic } from "./ytmusic-client.ts";
 
 const SAAVN_BASE = "https://saavn.sumit.co/api";
 const JIOSAAVN_OFFICIAL_API = "https://www.jiosaavn.com/api.php";
@@ -833,11 +834,19 @@ async function searchYouTubeWithFilter(
 ): Promise<Track[]> {
   const hasRapidApi3 = Boolean(getRapidApi3Config());
 
+  // YouTube Music directly first: public Piped instances are usually down.
+  try {
+    const tracks = await ytMusic.search(query, filter, 2500);
+    if (tracks.length > 0) return tracks;
+  } catch (err) {
+    console.warn("YouTube Music search failed, trying Piped", err);
+  }
+
   try {
     const pipedTracks = await searchPipedYouTube(
       query,
       filter,
-      hasRapidApi3 ? 3000 : 4000
+      hasRapidApi3 ? 2000 : 4000
     );
     if (pipedTracks.length > 0) {
       return pipedTracks;
@@ -867,7 +876,12 @@ export async function searchYouTube(
   if (terms.length === 0 || matchingMusic.length >= 3) return musicTracks;
 
   try {
-    const videoResults = await searchPipedYouTube(query, "videos", 2500);
+    const videoResults = await ytMusic
+      .search(query, "videos", 2000)
+      .catch(() => [] as Track[])
+      .then((tracks) =>
+        tracks.length > 0 ? tracks : searchPipedYouTube(query, "videos", 2000)
+      );
     return mergeYouTubeSearchResults(
       matchingMusic,
       videoResults,
@@ -919,6 +933,13 @@ export async function getYouTubeStream(videoId: string): Promise<string> {
 }
 
 export async function getYouTubeRelated(videoId: string): Promise<Track[]> {
+  try {
+    const tracks = await ytMusic.related(videoId);
+    if (tracks.length > 0) return tracks;
+  } catch (err) {
+    console.warn("YouTube Music related lookup failed, trying Piped", err);
+  }
+
   try {
     const data = await fetchPipedSearchFallback<{
       relatedStreams?: Array<{
