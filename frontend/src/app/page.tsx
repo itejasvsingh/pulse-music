@@ -165,6 +165,19 @@ import type {
 import { SPOTIFY_LIKED_SEED_SYNC_KEY } from "@/lib/spotify-liked-seed";
 import { useLiveQuery } from "@/lib/useLiveQuery";
 
+async function fetchRadioTracks(track: Track): Promise<Track[]> {
+  const params = new URLSearchParams({
+    id: track.id,
+    source: track.source,
+    title: track.title,
+    artist: track.artist,
+  });
+  const res = await fetch(`/api/music/related?${params.toString()}`);
+  if (!res.ok) throw new Error(`Radio lookup failed (HTTP ${res.status})`);
+  const data = (await res.json()) as { tracks?: Track[] };
+  return data.tracks ?? [];
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
@@ -261,6 +274,16 @@ export default function PulseApp() {
     deck: "A" | "B";
   } | null>(null);
   const preloadingIndexRef = useRef<number | null>(null);
+  const preloadRetryAtRef = useRef<number>(0);
+  const radioExtendedForRef = useRef<string | null>(null);
+  const backgroundSkipsRef = useRef<number>(0);
+  const linkRefreshRef = useRef<{ id: string; at: number } | null>(null);
+  const lastFailureRef = useRef<{
+    id: string;
+    time: number;
+    at: number;
+    playedSince: boolean;
+  } | null>(null);
   const crossfadeRafRef = useRef<number>(0);
   const isCrossfadingRef = useRef<boolean>(false);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState<number>(() => {
@@ -1276,6 +1299,26 @@ export default function PulseApp() {
     (list: Track[], index: number, resumeAtSeconds?: number) => Promise<void>
   >(async () => {});
 
+  // While the app is hidden, a silent page gets suspended and the YouTube iframe cannot
+  // start, so move on to the next track instead. Capped so a dead network cannot loop.
+  const skipFailedTrackInBackground = useCallback(
+    (list: Track[], index: number): boolean => {
+      if (document.visibilityState !== "hidden") return false;
+      if (backgroundSkipsRef.current >= 3) return false;
+      const nextIdx = computeNextQueueIndex(
+        list,
+        index,
+        repeatModeRef.current,
+        shuffleRef.current
+      );
+      if (nextIdx === null || nextIdx === index) return false;
+      backgroundSkipsRef.current += 1;
+      void loadAndPlayIndexRef.current(list, nextIdx);
+      return true;
+    },
+    [computeNextQueueIndex]
+  );
+
   // Core audio loader with sequence counter to prevent track-switch races and blob leaks
   const loadAndPlayIndex = useCallback(
     async (list: Track[], index: number, resumeAtSeconds?: number) => {
@@ -1416,6 +1459,8 @@ export default function PulseApp() {
           return;
         }
         if (err instanceof DOMException && err.name === "NotAllowedError") {
+          // Blocked in the background: resume as soon as the app is opened again
+          wasInterruptedRef.current = document.visibilityState === "hidden";
           setIsPlaying(false);
           reportPlayRejection(err, track.id);
           return;
@@ -1436,6 +1481,7 @@ export default function PulseApp() {
           );
           return;
         }
+        if (skipFailedTrackInBackground(list, index)) return;
         if (track.source === "youtube" && !track.id.startsWith("dz:")) {
           userPausedRef.current = true;
           wasInterruptedRef.current = false;
@@ -1464,7 +1510,7 @@ export default function PulseApp() {
         }
       }
     },
-    [cancelPreloadAndCrossfade, findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast]
+    [cancelPreloadAndCrossfade, findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast, skipFailedTrackInBackground]
   );
 
   useEffect(() => {
@@ -1703,7 +1749,11 @@ export default function PulseApp() {
     }
 
     let nextIndex: number;
-    if (shuffle && queue.length > 1) {
+    const preloaded = preloadedNextRef.current;
+    if (shuffle && preloaded && queue[preloaded.index]?.id === preloaded.track.id) {
+      // Use the shuffled track that is already loaded so lock screen Next is instant
+      nextIndex = preloaded.index;
+    } else if (shuffle && queue.length > 1) {
       do {
         nextIndex = Math.floor(Math.random() * queue.length);
       } while (nextIndex === queueIndex);
@@ -1846,12 +1896,16 @@ export default function PulseApp() {
       const pre = preloadedNextRef.current;
       if (!pre) return false;
 
+      const incoming = pre.deck === "A" ? audioARef.current : audioBRef.current;
+      // A crossfade that was already audible when the app got hidden keeps its deck
+      const alreadyFadingIn =
+        isCrossfadingRef.current && Boolean(incoming && !incoming.paused);
       const preferSameElement =
         crossfadeSecondsRef.current <= 0 ||
-        (typeof document !== "undefined" &&
+        (!alreadyFadingIn &&
+          typeof document !== "undefined" &&
           document.visibilityState === "hidden");
 
-      const incoming = pre.deck === "A" ? audioARef.current : audioBRef.current;
       const targetAudio =
         preferSameElement || !incoming ? outgoingAudio : incoming;
 
@@ -1931,6 +1985,7 @@ export default function PulseApp() {
       if (!gaplessEnabledRef.current && crossfadeSecondsRef.current <= 0) return;
       if (preloadedNextRef.current || preloadingIndexRef.current !== null) return;
       if (currentSec < 2) return;
+      if (performance.now() < preloadRetryAtRef.current) return;
 
       const curQueue = queueRef.current;
       const nextIdx = computeNextQueueIndex(
@@ -1985,7 +2040,34 @@ export default function PulseApp() {
           preloadingIndexRef.current = null;
         })
         .catch(() => {
+          // timeupdate fires ~4x a second: back off instead of hammering the API
+          preloadRetryAtRef.current = performance.now() + 15_000;
           preloadingIndexRef.current = null;
+        });
+    };
+
+    // Add radio tracks while the last song is still playing. Fetching after it ends leaves
+    // the page silent, and phones suspend silent background pages.
+    const maybeExtendQueueWithRadio = (currentSec: number) => {
+      if (currentSec < 10 || !autoPlayRadioRef.current) return;
+      if (repeatModeRef.current !== "off" || shuffleRef.current) return;
+      const active = currentTrackRef.current;
+      const curQueue = queueRef.current;
+      if (!active || active.id.startsWith("dz:") || navigator.onLine === false) return;
+      if (curQueue.length === 0 || queueIndexRef.current < curQueue.length - 1) return;
+      if (radioExtendedForRef.current === active.id) return;
+      radioExtendedForRef.current = active.id;
+      void fetchRadioTracks(active)
+        .then((tracks) => {
+          setQueue((prev) => {
+            if (prev[prev.length - 1]?.id !== active.id) return prev;
+            const existingIds = new Set(prev.map((t) => t.id));
+            const added = tracks.filter((t) => t?.id && !existingIds.has(t.id));
+            return added.length > 0 ? [...prev, ...added] : prev;
+          });
+        })
+        .catch(() => {
+          // onEnded tries once more
         });
     };
 
@@ -1993,6 +2075,8 @@ export default function PulseApp() {
       const cf = crossfadeSecondsRef.current;
       if (cf <= 0 || repeatModeRef.current === "one") return;
       if (isCrossfadingRef.current || !preloadedNextRef.current) return;
+      // requestAnimationFrame does not run while hidden, so the fade would never progress
+      if (document.visibilityState === "hidden") return;
       if (remainingSec > cf || remainingSec <= 0.25) return;
 
       const pre = preloadedNextRef.current;
@@ -2071,6 +2155,7 @@ export default function PulseApp() {
         const dur = audio.duration;
         if (Number.isFinite(dur) && dur > 5 && !audio.paused) {
           const remaining = dur - cur;
+          maybeExtendQueueWithRadio(cur);
           maybePreloadNextDeck(audio, cur);
           maybeStartCrossfade(audio, remaining);
         }
@@ -2094,6 +2179,8 @@ export default function PulseApp() {
       };
       const onPlaying = () => {
         if (isSilentUnlock() || !isActiveDeck()) return;
+        backgroundSkipsRef.current = 0;
+        if (lastFailureRef.current) lastFailureRef.current.playedSince = true;
         const active = currentTrackRef.current;
         if (playTapTimeRef.current !== null) {
           const elapsed = performance.now() - playTapTimeRef.current;
@@ -2150,17 +2237,10 @@ export default function PulseApp() {
           !active.id.startsWith("dz:") &&
           (typeof navigator === "undefined" || navigator.onLine !== false)
         ) {
-          const params = new URLSearchParams({
-            id: active.id,
-            source: active.source,
-            title: active.title,
-            artist: active.artist,
-          });
-          void fetch(`/api/music/related?${params.toString()}`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data: { tracks?: Track[] } | null) => {
+          void fetchRadioTracks(active)
+            .then((tracks) => {
               const existingIds = new Set(curQueue.map((t) => t.id));
-              const newTracks = (data?.tracks ?? []).filter(
+              const newTracks = tracks.filter(
                 (t) => t?.id && !existingIds.has(t.id)
               );
               if (newTracks.length > 0) {
@@ -2216,13 +2296,43 @@ export default function PulseApp() {
           setYtEmbedTrack(trackToEmbed);
           setIsPlaying(true);
         };
+        // Links expire during long pauses: continue from the same spot on the new link
+        // (kept across retries, because a replacement that also fails reports position 0).
+        const failed =
+          lastFailureRef.current?.id === active.id ? lastFailureRef.current : null;
+        const resumeAt =
+          audio.currentTime || (failed && !failed.playedSince ? failed.time : 0);
+        if (failed?.playedSince && Date.now() - failed.at > 30_000) {
+          // The last replacement worked, so this is a new expiry: allow a full recovery again
+          ytRetryStageRef.current[active.id] = 0;
+        }
+        lastFailureRef.current = {
+          id: active.id,
+          time: resumeAt,
+          at: Date.now(),
+          playedSince: false,
+        };
+        const playReplacement = (url: string) => {
+          audio.src = url;
+          if (resumeAt > 1) {
+            audio.addEventListener(
+              "loadedmetadata",
+              () => {
+                if (audio.src === new URL(url, location.href).href) {
+                  audio.currentTime = resumeAt;
+                }
+              },
+              { once: true }
+            );
+          }
+          return audio.play();
+        };
         const stage = ytRetryStageRef.current[active.id] ?? 0;
         if (stage < 1 && activeFallbackUrlRef.current) {
           ytRetryStageRef.current[active.id] = 1;
           const fallbackUrl = activeFallbackUrlRef.current;
           activeFallbackUrlRef.current = null;
-          audio.src = fallbackUrl;
-          void audio.play().catch((error: unknown) => {
+          void playReplacement(fallbackUrl).catch((error: unknown) => {
             reportPlayRejection(error, active.id);
           });
           return;
@@ -2236,14 +2346,18 @@ export default function PulseApp() {
             void fetchYouTubeRenderStreamUrl(active, saavnQualityRef.current).then(
               (renderUrl) => {
                 if (renderUrl && currentTrackRef.current?.id === active.id) {
-                  audio.src = renderUrl;
-                  void audio.play().catch((error: unknown) => {
+                  void playReplacement(renderUrl).catch((error: unknown) => {
+                    if (error instanceof DOMException && error.name === "AbortError") return;
+                    if (audio.error) return; // onError already handles this failure
                     reportPlayRejection(error, active.id);
+                    if (document.visibilityState === "hidden") return;
                     showToast("Playing in YouTube player: works only while the screen is on.");
                     stopForYtEmbed(active);
                   });
                   return;
                 }
+                if (currentTrackRef.current?.id !== active.id) return;
+                if (skipFailedTrackInBackground(queueRef.current, queueIndexRef.current)) return;
                 showToast("Playing in YouTube player: works only while the screen is on.");
                 stopForYtEmbed(active);
               }
@@ -2251,10 +2365,22 @@ export default function PulseApp() {
             return;
           }
 
+          if (skipFailedTrackInBackground(queueRef.current, queueIndexRef.current)) return;
           showToast("Playing in YouTube player: works only while the screen is on.");
           stopForYtEmbed(active);
         } else {
           evictCachedStreamUrl(active, saavnQualityRef.current);
+          const last = linkRefreshRef.current;
+          if (last?.id !== active.id || Date.now() - last.at > 60_000) {
+            linkRefreshRef.current = { id: active.id, at: Date.now() };
+            void loadAndPlayIndexRef.current(
+              queueRef.current,
+              queueIndexRef.current,
+              resumeAt
+            );
+            return;
+          }
+          if (skipFailedTrackInBackground(queueRef.current, queueIndexRef.current)) return;
           setIsPlaying(false);
           showToast(
             active.source === "saavn"
@@ -2299,6 +2425,7 @@ export default function PulseApp() {
     loadAndPlayIndex,
     reportPlayRejection,
     showToast,
+    skipFailedTrackInBackground,
   ]);
 
   // Restore last playback session paused on app open
