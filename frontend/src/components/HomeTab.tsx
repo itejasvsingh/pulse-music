@@ -161,7 +161,7 @@ function TopSongs({
             type="button"
             aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            className={`h-11 shrink-0 rounded-2xl px-4 text-[15px] font-medium transition active:scale-95 ${
+            className={`h-11 shrink-0 rounded-2xl px-4 text-[0.94rem] font-medium transition active:scale-95 ${
               tab === id ? "pulse-accent-btn" : "bg-zinc-200/70 dark:bg-zinc-900"
             }`}
           >

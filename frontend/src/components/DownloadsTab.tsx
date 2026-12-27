@@ -90,7 +90,7 @@ export function DownloadsTab({
         }
       >
         {atRisk && (
-          <p className="mt-4 rounded-2xl bg-amber-500/12 px-4 py-3 text-[15px] text-amber-900 dark:text-amber-200">
+          <p className="mt-4 rounded-2xl bg-amber-500/12 px-4 py-3 text-[0.94rem] text-amber-900 dark:text-amber-200">
             Safari may delete these after 7 days without opening Pulse. To keep them, tap Share, then Add to Home Screen.
           </p>
         )}

@@ -158,7 +158,7 @@ export function LibraryTab({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={`Search your ${section}`}
             placeholder={`Search your ${section}`}
-            className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400 [&::-webkit-search-cancel-button]:hidden"
+            className="min-w-0 flex-1 bg-transparent text-[1.06rem] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400 [&::-webkit-search-cancel-button]:hidden"
           />
           <button
             type="button"
@@ -187,7 +187,7 @@ export function LibraryTab({
               </span>
             )}
             <span className="absolute inset-x-4 bottom-3.5">
-              <span className="block text-[3.4rem] font-bold leading-none tracking-[-0.07em]">{likes.length}</span>
+              <span className="block text-[2.6rem] font-bold leading-none tracking-[-0.07em]">{likes.length}</span>
               <span className="mt-1.5 block text-xl font-semibold tracking-tight">Liked songs</span>
             </span>
           </button>
@@ -259,7 +259,7 @@ export function LibraryTab({
               type="button"
               aria-pressed={folderId === f.id}
               onClick={() => setFolderId(f.id)}
-              className={`h-11 shrink-0 rounded-2xl px-4 text-[15px] font-medium ${
+              className={`h-11 shrink-0 rounded-2xl px-4 text-[0.94rem] font-medium ${
                 folderId === f.id ? "pulse-accent-btn" : "bg-zinc-200/70 dark:bg-zinc-900"
               }`}
             >

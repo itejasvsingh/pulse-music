@@ -76,7 +76,7 @@ export function TastePicker({ initial, welcome, onDone, onSkip }: TastePickerPro
 
         {step === "languages" ? (
           <div className="min-h-0 flex-1 overflow-y-auto pb-6 pt-4">
-            <h1 className="text-balance text-[2.6rem] font-bold leading-[1.02] tracking-[-0.05em]">
+            <h1 className="text-balance text-[2.2rem] font-bold leading-[1.02] tracking-[-0.05em]">
               {welcome ? "Welcome to Pulse. What do you listen to?" : "What do you listen to?"}
             </h1>
             <p className="mt-3 text-base text-zinc-600 dark:text-zinc-300">Pick any languages. Home will start with their charts.</p>
@@ -89,7 +89,7 @@ export function TastePicker({ initial, welcome, onDone, onSkip }: TastePickerPro
                     type="button"
                     aria-pressed={on}
                     onClick={() => toggleLanguage(language.id)}
-                    className={`flex h-[3.25rem] items-center gap-2 rounded-[1.15rem] px-5 text-[17px] font-semibold tracking-tight transition active:scale-95 ${
+                    className={`flex h-[3.25rem] items-center gap-2 rounded-[1.15rem] px-5 text-[1.06rem] font-semibold tracking-tight transition active:scale-95 ${
                       on ? "pulse-accent-btn" : "bg-zinc-200/70 dark:bg-zinc-900"
                     }`}
                   >
@@ -102,7 +102,7 @@ export function TastePicker({ initial, welcome, onDone, onSkip }: TastePickerPro
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col pt-4">
-            <h1 className="shrink-0 text-[2.6rem] font-bold leading-[1.02] tracking-[-0.05em]">Who do you love?</h1>
+            <h1 className="shrink-0 text-[2.2rem] font-bold leading-[1.02] tracking-[-0.05em]">Who do you love?</h1>
             <div className="mt-5 flex h-14 shrink-0 items-center gap-3 rounded-[1.15rem] bg-zinc-200 px-4 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-foreground dark:bg-zinc-900">
               <Search className="h-5 w-5 shrink-0 text-zinc-500 dark:text-zinc-400" />
               <input
@@ -111,7 +111,7 @@ export function TastePicker({ initial, welcome, onDone, onSkip }: TastePickerPro
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search for an artist"
                 placeholder="Search for an artist"
-                className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
+                className="min-w-0 flex-1 bg-transparent text-[1.06rem] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
               />
             </div>
             <div className="mt-5 grid min-h-0 flex-1 grid-cols-3 content-start gap-x-3 gap-y-5 overflow-y-auto pb-6">
@@ -132,7 +132,7 @@ export function TastePicker({ initial, welcome, onDone, onSkip }: TastePickerPro
                         </span>
                       )}
                     </span>
-                    <span className="block truncate text-[15px] font-semibold tracking-tight">{artist.name}</span>
+                    <span className="block truncate text-[0.94rem] font-semibold tracking-tight">{artist.name}</span>
                   </button>
                 );
               })}

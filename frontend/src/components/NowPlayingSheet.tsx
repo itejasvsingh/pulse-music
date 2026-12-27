@@ -141,7 +141,7 @@ function SyncedLyricsList({
             ref={isActive ? activeLyricRef : undefined}
             type="button"
             onClick={() => onSeek(line.time)}
-            className={`block w-full py-1.5 text-left text-[1.7rem] font-bold leading-[1.18] tracking-[-0.035em] transition-colors duration-300 ${
+            className={`block w-full py-1.5 text-left text-[1.5rem] font-bold leading-[1.18] tracking-[-0.035em] transition-colors duration-300 ${
               isActive ? "text-white" : "text-white/40 hover:text-white/70"
             }`}
           >
@@ -248,10 +248,10 @@ function QueueReorderRow({
           <Cover src={item.image} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold tracking-tight text-white">{item.title}</p>
-          <p className="truncate text-[13px] text-white/70">{item.artist}</p>
+          <p className="truncate text-[0.94rem] font-semibold tracking-tight text-white">{item.title}</p>
+          <p className="truncate text-[0.84rem] text-white/70">{item.artist}</p>
         </div>
-        <span className="text-[13px] tabular-nums text-white/70">{formatDuration(item.duration)}</span>
+        <span className="text-[0.84rem] tabular-nums text-white/70">{formatDuration(item.duration)}</span>
       </button>
       {onRemoveFromQueue && !active && (
         <button
@@ -493,13 +493,13 @@ export function NowPlayingSheet({
     <div className="mx-auto w-full max-w-lg shrink-0 px-6 pb-3 pt-3 landscape:my-auto md:my-auto short:py-1">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="line-clamp-2 text-balance text-[1.9rem] short:line-clamp-1 short:text-2xl font-bold leading-[1.04] tracking-[-0.045em]">
+          <h2 className="line-clamp-2 text-balance text-[1.6rem] short:line-clamp-1 short:text-2xl font-bold leading-[1.04] tracking-[-0.045em]">
             {songTitle(currentTrack.title)}
           </h2>
           <button
             type="button"
             onClick={() => onNavigateToArtist?.(currentTrack.artist)}
-            className="flex max-w-full items-baseline gap-2 py-1.5 text-left text-[17px] short:py-0.5 short:text-base text-white/80"
+            className="flex max-w-full items-baseline gap-2 py-1.5 text-left text-[1.06rem] short:py-0.5 short:text-base text-white/80"
           >
             <span className="truncate">{currentTrack.artist}</span>
             <SourceTag source={currentTrack.source} />
@@ -534,7 +534,7 @@ export function NowPlayingSheet({
           aria-pressed={shuffle}
           className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${shuffle ? "bg-white/20 text-[#cfc4ff]" : "text-white/80"}`}
         >
-          <Shuffle className="h-[22px] w-[22px]" />
+          <Shuffle className="h-5 w-5" />
         </button>
         <button
           type="button"
@@ -591,9 +591,9 @@ export function NowPlayingSheet({
           className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${repeatMode !== "off" ? "bg-white/20 text-[#cfc4ff]" : "text-white/80"}`}
         >
           {repeatMode === "one" ? (
-            <Repeat1 className="h-[22px] w-[22px]" />
+            <Repeat1 className="h-5 w-5" />
           ) : (
-            <Repeat className="h-[22px] w-[22px]" />
+            <Repeat className="h-5 w-5" />
           )}
         </button>
       </div>
@@ -604,7 +604,7 @@ export function NowPlayingSheet({
           onClick={() => setActiveView((prev) => (prev === "lyrics" ? "player" : "lyrics"))}
           aria-label="Toggle lyrics"
           aria-pressed={activeView === "lyrics"}
-          className={`flex h-14 short:h-12 items-center gap-2 rounded-[1.25rem] px-4 text-[15px] font-semibold transition active:scale-95 ${
+          className={`flex h-14 short:h-12 items-center gap-2 rounded-[1.25rem] px-4 text-[0.94rem] font-semibold transition active:scale-95 ${
             activeView === "lyrics" ? "bg-white text-zinc-950" : "bg-white/12"
           }`}
         >
@@ -631,7 +631,7 @@ export function NowPlayingSheet({
             <span className={`block text-xs ${activeView === "queue" ? "text-zinc-600" : "text-white/75"}`}>
               Up next
             </span>
-            <span className="block truncate text-[15px] font-semibold tracking-tight">{upNextLabel}</span>
+            <span className="block truncate text-[0.94rem] font-semibold tracking-tight">{upNextLabel}</span>
           </span>
         </button>
         <button
@@ -642,11 +642,11 @@ export function NowPlayingSheet({
           className="flex h-14 short:h-12 w-14 items-center justify-center rounded-[1.25rem] bg-white/12 transition active:scale-95"
         >
           {isDownloading ? (
-            <Loader2 className="h-[22px] w-[22px] animate-spin" />
+            <Loader2 className="h-5 w-5 animate-spin" />
           ) : isDownloaded ? (
-            <CheckCircle2 className="h-[22px] w-[22px] text-emerald-300" />
+            <CheckCircle2 className="h-5 w-5 text-emerald-300" />
           ) : (
-            <ArrowDownToLine className="h-[22px] w-[22px]" />
+            <ArrowDownToLine className="h-5 w-5" />
           )}
         </button>
       </div>
@@ -729,11 +729,11 @@ export function NowPlayingSheet({
               <ChevronDown className="h-7 w-7" />
             </button>
             <button type="button" onClick={onNavigateToOrigin} className="min-w-0 px-2 py-1 text-center">
-              <span className="flex items-center justify-center gap-1 text-[13px] text-white/75">
+              <span className="flex items-center justify-center gap-1 text-[0.84rem] text-white/75">
                 {isOfflinePlayback && <WifiOff className="h-3.5 w-3.5" />}
                 {isOfflinePlayback ? "Playing offline from" : "Playing from"}
               </span>
-              <span className="block truncate text-[15px] font-semibold tracking-tight">{originLabel}</span>
+              <span className="block truncate text-[0.94rem] font-semibold tracking-tight">{originLabel}</span>
             </button>
             <button
               type="button"

@@ -139,7 +139,7 @@ export function SearchTab({
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Songs, artists, albums"
-            className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400 [&::-webkit-search-cancel-button]:hidden"
+            className="min-w-0 flex-1 bg-transparent text-[1.06rem] outline-none placeholder:text-zinc-500 dark:placeholder:text-zinc-400 [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
@@ -233,7 +233,7 @@ export function SearchTab({
                   key={language.id}
                   type="button"
                   onClick={() => onOpenLanguage(language.id)}
-                  className="h-11 rounded-2xl bg-zinc-200/70 px-4 text-[15px] font-medium transition active:scale-95 dark:bg-zinc-900"
+                  className="h-11 rounded-2xl bg-zinc-200/70 px-4 text-[0.94rem] font-medium transition active:scale-95 dark:bg-zinc-900"
                 >
                   {language.label}
                 </button>
@@ -359,12 +359,12 @@ function SearchResults({
           )}
           <div className="pointer-events-none absolute bottom-4 left-4 right-24">
             <p className="text-sm font-medium text-white/85">Artist</p>
-            <p className="line-clamp-2 text-balance text-[2.3rem] font-bold leading-[0.96] tracking-[-0.05em]">{card.name}</p>
+            <p className="line-clamp-2 text-balance text-[1.9rem] font-bold leading-[0.96] tracking-[-0.05em]">{card.name}</p>
             {artistSongs.length > 0 && (
               <button
                 type="button"
                 onClick={() => onPlayAll(artistSongs, 0)}
-                className="pointer-events-auto mt-3.5 inline-flex h-11 items-center gap-2 rounded-full bg-white pl-4 pr-5 text-[15px] font-semibold text-zinc-950 transition active:scale-95"
+                className="pointer-events-auto mt-3.5 inline-flex h-11 items-center gap-2 rounded-full bg-white pl-4 pr-5 text-[0.94rem] font-semibold text-zinc-950 transition active:scale-95"
               >
                 <Play className="h-[18px] w-[18px] fill-current" />
                 Play

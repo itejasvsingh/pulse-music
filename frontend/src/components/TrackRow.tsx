@@ -365,7 +365,7 @@ export const TrackRow = memo(function TrackRow({
         className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left"
       >
         {rank !== undefined && (
-          <span className="w-9 shrink-0 text-3xl font-bold tabular-nums tracking-[-0.07em]">{rank}</span>
+          <span className="w-8 shrink-0 text-2xl font-bold tabular-nums tracking-[-0.07em]">{rank}</span>
         )}
         <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[0.8rem] bg-zinc-200 dark:bg-zinc-800">
           {showArtwork ? (
@@ -458,7 +458,7 @@ export const TrackRow = memo(function TrackRow({
             transition={PULSE_SNAPPY_SPRING}
             className="inline-flex"
           >
-            <Heart className={`h-[22px] w-[22px] ${isLiked ? "fill-rose-500 text-rose-500" : ""}`} />
+            <Heart className={`h-5 w-5 ${isLiked ? "fill-rose-500 text-rose-500" : ""}`} />
           </motion.span>
         </button>
         <button
@@ -468,7 +468,7 @@ export const TrackRow = memo(function TrackRow({
           aria-haspopup="dialog"
           className={`flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 ${PULSE_PRESS_CLASS}`}
         >
-          <MoreVertical className="h-[22px] w-[22px]" />
+          <MoreVertical className="h-5 w-5" />
         </button>
       </div>
       </div>

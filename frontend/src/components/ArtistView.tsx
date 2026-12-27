@@ -76,7 +76,7 @@ export function ArtistView({ artistId, onBack, onSelectArtist, onSelectAlbum, on
           <ChevronLeft className="h-7 w-7" />
         </button>
         <div className="absolute inset-x-5 bottom-5">
-          <h1 className="line-clamp-2 text-balance text-[2.9rem] font-bold leading-[0.96] tracking-[-0.05em]">
+          <h1 className="line-clamp-2 text-balance text-[2.3rem] font-bold leading-[0.96] tracking-[-0.05em]">
             {detail?.artist.name}
           </h1>
           {songs.length > 0 && (

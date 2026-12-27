@@ -16,7 +16,7 @@ export function VirtualizedTrackList<T>({
   getKey,
   renderItem,
   threshold = 35,
-  estimateSize = 68,
+  estimateSize = 62,
 }: VirtualizedTrackListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);

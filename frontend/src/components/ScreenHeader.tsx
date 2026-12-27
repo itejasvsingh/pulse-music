@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 export function ScreenHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <header className="flex items-center justify-between pt-3">
-      <h1 className="text-[2.6rem] font-bold leading-none tracking-[-0.05em]">{title}</h1>
+      <h1 className="text-[2.1rem] font-bold leading-none tracking-[-0.05em]">{title}</h1>
       <div className="-mr-2 flex items-center">{children}</div>
     </header>
   );
@@ -16,7 +16,7 @@ export const ICON_BUTTON =
 export function SectionTitle({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="mb-2 flex min-h-11 items-center justify-between gap-3">
-      <h2 className="text-[1.35rem] font-semibold leading-tight tracking-[-0.025em]">{title}</h2>
+      <h2 className="text-[1.25rem] font-semibold leading-tight tracking-[-0.025em]">{title}</h2>
       {children}
     </div>
   );

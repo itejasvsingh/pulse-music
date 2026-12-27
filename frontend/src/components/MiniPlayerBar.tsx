@@ -188,10 +188,10 @@ export function MiniPlayerBar({
               )}
             </motion.div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+              <p className="truncate text-[0.94rem] font-semibold tracking-tight text-foreground">
                 {songTitle(track.title)}
               </p>
-              <p className="truncate text-[13px] text-zinc-500 dark:text-zinc-400">
+              <p className="truncate text-[0.84rem] text-zinc-500 dark:text-zinc-400">
                 {track.artist}
               </p>
             </div>

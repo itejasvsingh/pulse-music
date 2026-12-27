@@ -4173,7 +4173,7 @@ export default function PulseApp() {
                     <button
                       type="button"
                       onClick={handleInstallApp}
-                      className="flex min-h-13 flex-1 items-center gap-3 text-left text-[15px] font-medium"
+                      className="flex min-h-13 flex-1 items-center gap-3 text-left text-[0.94rem] font-medium"
                     >
                       <Download className="h-5 w-5 shrink-0" />
                       Add Pulse to your home screen
@@ -4303,7 +4303,7 @@ export default function PulseApp() {
             transition={PULSE_SNAPPY_SPRING}
             className={`${
               toast.actionLabel ? "pointer-events-auto" : "pointer-events-none"
-            } flex items-center gap-3 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-3 text-[15px] font-medium text-white dark:text-zinc-900 shadow-lg`}
+            } flex items-center gap-3 rounded-2xl bg-zinc-900 dark:bg-zinc-100 px-4 py-3 text-[0.94rem] font-medium text-white dark:text-zinc-900 shadow-lg`}
           >
             <span className="min-w-0 text-balance">{toast.message}</span>
             {toast.actionLabel && toast.onAction && (
@@ -4314,7 +4314,7 @@ export default function PulseApp() {
                   setToast(null);
                   fn?.();
                 }}
-                className="-my-1.5 min-h-11 shrink-0 rounded-xl px-2 text-[15px] font-semibold text-violet-300 dark:text-violet-700"
+                className="-my-1.5 min-h-11 shrink-0 rounded-xl px-2 text-[0.94rem] font-semibold text-violet-300 dark:text-violet-700"
               >
                 {toast.actionLabel}
               </button>

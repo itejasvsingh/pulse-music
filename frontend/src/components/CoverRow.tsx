@@ -25,7 +25,7 @@ export function CoverRow({ items, round = false }: { items: CoverRowItem[]; roun
           <span className={`mb-2 block overflow-hidden ${round ? "h-24 rounded-full" : "h-36 rounded-[1.15rem]"}`}>
             <Cover src={item.image} />
           </span>
-          <span className="block truncate text-[15px] font-semibold tracking-tight">{songTitle(item.title)}</span>
+          <span className="block truncate text-[0.94rem] font-semibold tracking-tight">{songTitle(item.title)}</span>
           {item.subtitle && (
             <span className="block truncate text-sm text-zinc-500 dark:text-zinc-400">{item.subtitle}</span>
           )}

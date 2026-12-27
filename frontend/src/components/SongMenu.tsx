@@ -69,7 +69,7 @@ export function SongMenu({
           danger ? "text-rose-300" : "text-white"
         }`}
       >
-        <Icon className="h-[22px] w-[22px] shrink-0" />
+        <Icon className="h-5 w-5 shrink-0" />
         <span className="truncate">{label}</span>
       </button>
     );
@@ -110,7 +110,7 @@ export function SongMenu({
         {item(Share2, "Share song card", onShare)}
         <div className="px-4 py-3">
           <p className="flex items-center gap-4 text-base font-medium">
-            <Moon className="h-[22px] w-[22px]" />
+            <Moon className="h-5 w-5" />
             Sleep timer
             {sleepLabel && <span className="ml-auto text-sm text-white/70">{sleepLabel}</span>}
           </p>

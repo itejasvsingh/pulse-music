@@ -93,7 +93,7 @@ export function SeekBar({
           className="absolute inset-0 h-full w-full cursor-pointer touch-none opacity-0"
         />
       </div>
-      <div className="-mt-0.5 flex justify-between text-[13px] tabular-nums text-white/75">
+      <div className="-mt-0.5 flex justify-between text-[0.84rem] tabular-nums text-white/75">
         <span className={scrubTime === null ? "" : "font-semibold text-white"}>{formatDuration(shown)}</span>
         <span>-{formatDuration(Math.max(0, effectiveDuration - shown))}</span>
       </div>

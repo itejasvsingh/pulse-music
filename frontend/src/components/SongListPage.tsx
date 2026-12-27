@@ -119,7 +119,7 @@ export function SongListPage({
               {loading ? <div className="h-full animate-pulse bg-zinc-200 dark:bg-zinc-800" /> : <CoverMosaic images={images} />}
             </div>
             <div className="min-w-0 flex-1 pb-1">
-              <h1 className="line-clamp-3 text-balance break-words text-[1.85rem] font-bold leading-[1.02] tracking-[-0.045em]">
+              <h1 className="line-clamp-3 text-balance break-words text-[1.6rem] font-bold leading-[1.02] tracking-[-0.045em]">
                 {title}
               </h1>
               <p className="mt-2 line-clamp-2 text-sm text-zinc-500 dark:text-zinc-400">{details.join(" · ")}</p>

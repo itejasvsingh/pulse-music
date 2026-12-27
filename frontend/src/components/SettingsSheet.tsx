@@ -78,7 +78,7 @@ function Settings({
 
   return (
     <div className="space-y-4 pb-2">
-      <h1 className="px-4 text-3xl font-bold tracking-[-0.045em]">Settings</h1>
+      <h1 className="px-4 text-2xl font-bold tracking-[-0.045em]">Settings</h1>
 
       <button
         type="button"
@@ -203,7 +203,7 @@ function Settings({
       {message && (
         <p
           role="status"
-          className={`mx-4 rounded-2xl px-4 py-3 text-[15px] ${
+          className={`mx-4 rounded-2xl px-4 py-3 text-[0.94rem] ${
             message.failed ? "bg-rose-500/12 text-rose-800 dark:text-rose-200" : "bg-emerald-500/12 text-emerald-800 dark:text-emerald-200"
           }`}
         >
@@ -238,7 +238,7 @@ function Choice<T extends string>({
             type="button"
             aria-pressed={value === id}
             onClick={() => onChange(id)}
-            className={`h-11 flex-1 rounded-xl text-[15px] font-semibold ${value === id ? "pulse-accent-btn" : "text-zinc-600 dark:text-zinc-300"}`}
+            className={`h-11 flex-1 rounded-xl text-[0.94rem] font-semibold ${value === id ? "pulse-accent-btn" : "text-zinc-600 dark:text-zinc-300"}`}
           >
             {name}
           </button>

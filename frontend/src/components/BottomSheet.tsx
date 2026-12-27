@@ -107,7 +107,7 @@ export function SheetItem({ icon: Icon, label, detail, danger = false, onSelect 
         danger ? "text-rose-600 dark:text-rose-400" : ""
       }`}
     >
-      <Icon className="h-[22px] w-[22px] shrink-0" />
+      <Icon className="h-5 w-5 shrink-0" />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>
         {detail && <span className="block text-sm font-normal text-zinc-500 dark:text-zinc-400">{detail}</span>}

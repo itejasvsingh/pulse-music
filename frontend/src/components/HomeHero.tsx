@@ -108,10 +108,10 @@ export function HomeHero({
       </ArtworkCarousel>
 
       <div ref={controlsRef} className="pointer-events-none relative -mt-28 px-5 short:-mt-20">
-        <h1 className="line-clamp-2 text-balance text-[2.9rem] short:text-3xl font-bold leading-[0.98] tracking-[-0.05em] [text-shadow:0_1px_18px_rgb(20_18_31/0.6)]">
+        <h1 className="line-clamp-2 text-balance text-[2.3rem] short:text-2xl font-bold leading-[0.98] tracking-[-0.05em] [text-shadow:0_1px_18px_rgb(20_18_31/0.6)]">
           {songTitle(track.title)}
         </h1>
-        <p className="mt-2 flex items-baseline gap-2 text-[17px] text-white/85">
+        <p className="mt-2 flex items-baseline gap-2 text-[1.06rem] text-white/85">
           <span className="truncate">{track.artist}</span>
           <SourceTag source={track.source} />
         </p>

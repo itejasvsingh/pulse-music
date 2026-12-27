@@ -38,6 +38,18 @@ html.dark {
   --font-mono: var(--font-geist-mono);
 }
 
+/* Sizes everything at once: text, buttons and spacing are all in rem */
+html {
+  font-size: 90%;
+}
+
+/* iPhones zoom the page in when a field's text is smaller than this */
+input:not([type="range"]),
+textarea,
+select {
+  font-size: 16px !important;
+}
+
 html,
 body {
   background: var(--background);
@@ -120,7 +132,7 @@ html.dark .pulse-liquid-glass {
 /* Skip off-screen layout/paint for long track lists */
 .pulse-row-offscreen {
   content-visibility: auto;
-  contain-intrinsic-size: auto 68px;
+  contain-intrinsic-size: auto 62px;
 }
 
 /* Largest square that fits its box, so the cover never pushes the controls off short screens */
