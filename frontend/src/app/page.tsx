@@ -47,7 +47,7 @@ import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useStayAwake } from "@/hooks/useStayAwake";
 import { allowStayingAwake } from "@/lib/keep-awake";
 import { startReport } from "@/lib/lock-screen-report";
-import { showOnLockScreen } from "@/lib/lock-screen";
+import { showOnLockScreen, showPlaybackState } from "@/lib/lock-screen";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
 import { useSearch } from "@/hooks/useSearch";
@@ -1298,9 +1298,7 @@ export default function PulseApp() {
           el.volume = 1;
         }
       }
-      if ("mediaSession" in navigator) {
-        navigator.mediaSession.playbackState = "playing";
-      }
+      showPlaybackState("playing");
       if (playTapTimeRef.current === null) {
         playTapTimeRef.current = performance.now();
       }
@@ -1790,9 +1788,7 @@ export default function PulseApp() {
       activeAudio.volume = 1;
       activeAudio.src = pre.url;
       activeAudio.playbackRate = playbackRateRef.current;
-      if ("mediaSession" in navigator) {
-        navigator.mediaSession.playbackState = "playing";
-      }
+      showPlaybackState("playing");
       activeAudio.play().catch((error: unknown) => {
         reportPlayRejection(error, pre.track.id);
       });
@@ -2236,9 +2232,7 @@ export default function PulseApp() {
         if (isSilentUnlock() || !isActiveDeck()) return;
         backgroundSkipsRef.current = 0;
         // Set here as well as after rendering, which phones can put off while locked
-        if ("mediaSession" in navigator) {
-          navigator.mediaSession.playbackState = "playing";
-        }
+        showPlaybackState("playing");
         if (lastFailureRef.current) lastFailureRef.current.playedSince = true;
         const active = currentTrackRef.current;
         if (playTapTimeRef.current !== null) {
@@ -2259,7 +2253,7 @@ export default function PulseApp() {
         const atEnd = audio.ended || (audio.duration > 0 && audio.duration - audio.currentTime < 0.4);
         if (atEnd && !userPausedRef.current) return;
         if (!userPausedRef.current) wasInterruptedRef.current = true;
-        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+        showPlaybackState("paused");
         setIsPlaying(false);
       };
       const onEnded = () => {

@@ -12,12 +12,13 @@ import { isAppleMobile } from "./platform";
  *   music (audioSession.type), which makes its sounds get the buttons, but not those of such a frame.
  * - iOS lets the bar be dragged only when the sound that started last can jump, and this one can't.
  *   So an empty track, which can, starts right after it. Being muted, it never gets the buttons.
+ *   It is in that frame too, or iOS would take its start and stop for the song's.
  */
 let context: AudioContext | null = null;
 let emptyTrack: HTMLAudioElement | null = null;
 let songPaused = false;
 
-// Lasts 64 minutes at this speed, longer than Pulse stays awake: repeating it moves the song's bar
+// Lasts 64 minutes at this speed, longer than Pulse stays awake
 const EMPTY_SECONDS = 240;
 const EMPTY_SPEED = 1 / 16;
 const EMPTY_RATE = 8000;
@@ -43,44 +44,35 @@ function emptySound(): Blob {
   return new Blob([header, new Uint8Array(size).fill(128)], { type: "audio/wav" });
 }
 
-/** iOS takes the empty track's start and stop for the song's, so say again what the song does. */
-function songIs(state: MediaSessionPlaybackState): void {
-  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state;
+type FrameWindow = Window & typeof globalThis;
+let frameWindow: FrameWindow | null = null;
+
+function getFrame(): FrameWindow {
+  if (!frameWindow) {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.allow = "microphone 'none'";
+    document.body.append(frame);
+    frameWindow = frame.contentWindow as FrameWindow;
+  }
+  return frameWindow;
 }
 
 async function startEmptyTrack(): Promise<void> {
   if (!emptyTrack) {
-    emptyTrack = new Audio(URL.createObjectURL(emptySound()));
+    emptyTrack = new (getFrame().Audio)(URL.createObjectURL(emptySound()));
     emptyTrack.muted = true;
   }
   emptyTrack.currentTime = 0;
   emptyTrack.defaultPlaybackRate = EMPTY_SPEED;
   emptyTrack.playbackRate = EMPTY_SPEED;
   await emptyTrack.play();
-  if (songPaused) {
-    songIs("paused");
-    note("empty track: running");
-  } else {
-    stopEmptyTrack();
-  }
-}
-
-function stopEmptyTrack(): void {
-  if (!emptyTrack || emptyTrack.paused) return;
-  const state = navigator.mediaSession?.playbackState;
-  emptyTrack.addEventListener("pause", () => songIs(songPaused ? "paused" : state), { once: true });
-  emptyTrack.pause();
-  songIs(state);
+  if (songPaused) note("empty track: running");
+  else emptyTrack.pause();
 }
 
 function createContext(): AudioContext {
-  const frame = document.createElement("iframe");
-  frame.hidden = true;
-  frame.allow = "microphone 'none'";
-  frame.title = "";
-  document.body.append(frame);
-  const FrameAudioContext = (frame.contentWindow as (Window & typeof globalThis) | null)?.AudioContext;
-  const created = new (FrameAudioContext ?? AudioContext)();
+  const created = new (getFrame().AudioContext)();
   const source = created.createConstantSource();
   const volume = created.createGain();
   volume.gain.value = 0.00001;
@@ -117,6 +109,6 @@ function startAwakeSound(): Promise<void> | undefined {
 
 export function letSleep(): void {
   songPaused = false;
-  stopEmptyTrack();
+  emptyTrack?.pause();
   context?.suspend().catch((error: unknown) => note(`awake sound won't stop: ${error}`));
 }

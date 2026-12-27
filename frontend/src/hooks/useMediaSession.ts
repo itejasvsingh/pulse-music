@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import { noteButton } from "@/lib/lock-screen-report";
-import { showOnLockScreen } from "@/lib/lock-screen";
+import { showOnLockScreen, showPlaybackState } from "@/lib/lock-screen";
 import { getMediaSessionArtworkUrl } from "@/lib/offline";
 import type { Track } from "@/lib/types";
 
@@ -198,7 +198,7 @@ export function useMediaSession({
     if (!("mediaSession" in navigator)) return;
     if (!currentTrack) {
       navigator.mediaSession.metadata = null;
-      navigator.mediaSession.playbackState = "none";
+      showPlaybackState("none");
       return;
     }
 
@@ -253,7 +253,7 @@ export function useMediaSession({
     // A locked phone may draw this late, when the next song is already playing: ask the player itself
     const audio = audioRef.current;
     const playing = isPlaying || Boolean(!ytEmbedTrack && audio?.src && !audio.paused);
-    navigator.mediaSession.playbackState = currentTrackRef.current ? (playing ? "playing" : "paused") : "none";
+    showPlaybackState(currentTrackRef.current ? (playing ? "playing" : "paused") : "none");
   }, [audioRef, currentTrack, currentTrackRef, isPlaying, ytEmbedTrack]);
 
   const handlersRef = useRef({
@@ -324,7 +324,7 @@ export function useMediaSession({
       } catch {
         // Ignore on browsers without AudioSession API
       }
-      navigator.mediaSession.playbackState = "playing";
+      showPlaybackState("playing");
       if (h.ytEmbedTrack) {
         h.sendYtCommand("playVideo");
         setIsPlaying(true);
@@ -365,7 +365,7 @@ export function useMediaSession({
       const h = handlersRef.current;
       userPausedRef.current = true;
       wasInterruptedRef.current = false;
-      navigator.mediaSession.playbackState = "paused";
+      showPlaybackState("paused");
       if (h.ytEmbedTrack) {
         h.sendYtCommand("pauseVideo");
         setIsPlaying(false);
