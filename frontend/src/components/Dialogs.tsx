@@ -67,12 +67,14 @@ interface ConfirmSheetProps {
   title: string;
   text: string;
   confirmLabel: string;
+  cancelLabel?: string;
+  /** Red, for things that can't be undone. */
+  danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-/** For things that can't be undone. */
-export function ConfirmSheet({ open, title, text, confirmLabel, onConfirm, onClose }: ConfirmSheetProps) {
+export function ConfirmSheet({ open, title, text, confirmLabel, cancelLabel = "Keep", danger = true, onConfirm, onClose }: ConfirmSheetProps) {
   return (
     <BottomSheet open={open} onClose={onClose} label={title}>
       <div className="space-y-4 px-3 pb-2">
@@ -82,7 +84,7 @@ export function ConfirmSheet({ open, title, text, confirmLabel, onConfirm, onClo
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className={`${BUTTON} bg-zinc-100 dark:bg-zinc-800`}>
-            Keep
+            {cancelLabel}
           </button>
           <button
             type="button"
@@ -90,7 +92,7 @@ export function ConfirmSheet({ open, title, text, confirmLabel, onConfirm, onClo
               onClose();
               onConfirm();
             }}
-            className={`${BUTTON} bg-rose-600 text-white`}
+            className={`${BUTTON} ${danger ? "bg-rose-600 text-white" : "pulse-accent-btn"}`}
           >
             {confirmLabel}
           </button>

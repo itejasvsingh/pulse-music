@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Loader2, Music2, Pause, Play, SkipForward } from "lucide-react";
+import { Loader2, Music2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { DOCK_CARD } from "@/components/BottomBar";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
@@ -30,7 +30,7 @@ function MiniPlayerProgressBar({
     duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
 
   return (
-    <div className="mx-4 h-0.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+    <div className="mx-5 mb-1 h-0.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
       <div
         className="h-full bg-[var(--accent-primary)] transition-[width] duration-200"
         style={{ width: `${progressPct}%` }}
@@ -48,7 +48,9 @@ interface MiniPlayerBarProps {
   duration?: number;
   onOpenNowPlaying: () => void;
   onTogglePlay: () => void;
-  onPrev?: () => void;
+  onPrev: () => void;
+  /** Always the previous song, where the button first restarts the current one. */
+  onSwipePrev: () => void;
   onNext: () => void;
 }
 
@@ -62,6 +64,7 @@ export function MiniPlayerBar({
   onOpenNowPlaying,
   onTogglePlay,
   onPrev,
+  onSwipePrev,
   onNext,
 }: MiniPlayerBarProps) {
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function MiniPlayerBar({
       if (dx <= -45) {
         onNext();
       } else if (dx >= 45) {
-        onPrev?.();
+        onSwipePrev();
       }
     }
   };
@@ -195,6 +198,14 @@ export function MiniPlayerBar({
           </button>
 
           <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Previous track"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-foreground transition hover:bg-zinc-900/8 dark:hover:bg-white/12 active:scale-95"
+            >
+              <SkipBack className="h-5 w-5 fill-current" />
+            </button>
             <button
               type="button"
               onClick={onTogglePlay}

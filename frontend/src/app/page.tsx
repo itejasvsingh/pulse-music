@@ -39,6 +39,7 @@ import {
 } from "@/hooks/useMediaSession";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { loadChart, refreshHome } from "@/hooks/useHomeFeed";
+import { useDownloadUpgrades } from "@/hooks/useDownloadUpgrades";
 import { useMixes } from "@/hooks/useMixes";
 import { useNativePlayer } from "@/hooks/useNativePlayer";
 import { trackEvent } from "@/lib/analytics";
@@ -143,6 +144,7 @@ import { languageLabel } from "@/lib/languages";
 import { summarizePlaylist, type PlaylistSummary } from "@/lib/library-groups";
 import { getNativePlayer } from "@/lib/native-player";
 import { isAppleMobile, isInstalled } from "@/lib/platform";
+import { formatBytes } from "@/lib/format";
 import { setSavedCovers } from "@/lib/saved-covers";
 import { getOpenSheets, subscribeToSheets } from "@/lib/sheet-stack";
 import { readTaste, saveTaste, type TastePreferences } from "@/lib/taste";
@@ -918,6 +920,8 @@ export default function PulseApp() {
     missingManifestTracks,
     showToast,
   });
+
+  const upgrades = useDownloadUpgrades({ downloads: offlineRecords, currentTrackRef, showToast });
 
   useEffect(() => {
     if (!toast) return;
@@ -4377,7 +4381,8 @@ export default function PulseApp() {
               setNowPlayingOpen(true);
             }}
             onTogglePlay={handleTogglePlay}
-            onPrev={handleSwipePrev}
+            onPrev={handlePrev}
+            onSwipePrev={handleSwipePrev}
             onNext={handleNext}
           />
         )}
@@ -4607,6 +4612,17 @@ export default function PulseApp() {
           if (deletingPlaylist) void handleDeletePlaylist(deletingPlaylist.id);
         }}
         onClose={() => setDeletingPlaylist(null)}
+      />
+
+      <ConfirmSheet
+        open={upgrades.question !== null && !nowPlayingOpen && openSheets.length <= 1}
+        title={`Better sound for ${upgrades.question?.count === 1 ? "1 download" : `${upgrades.question?.count ?? 0} downloads`}?`}
+        text={`Replaces them with 320 kbps versions while Pulse is open. About ${formatBytes(upgrades.question?.bytes ?? 0)}, so best on Wi‑Fi.`}
+        confirmLabel="Upgrade"
+        cancelLabel="Not now"
+        danger={false}
+        onConfirm={upgrades.accept}
+        onClose={upgrades.close}
       />
 
       {/* AI Prompted Playlist Modal */}

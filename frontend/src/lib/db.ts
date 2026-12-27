@@ -64,6 +64,8 @@ export interface OfflineMetaRecord {
   duration: number;
   sizeBytes: number;
   downloadedAt: number;
+  /** Saavn has nothing better than what is saved. */
+  bestAudio?: boolean;
 }
 
 export interface PlaybackSessionRecord {

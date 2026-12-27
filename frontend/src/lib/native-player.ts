@@ -132,15 +132,19 @@ export class NativePlayer {
     for (const id of ids) {
       if (have.has(id)) continue;
       const blob = await read(id);
-      if (!blob) continue;
-      let ok = (await this.request("offline-begin", { id })).ok;
-      for (let start = 0; ok && start < blob.size; start += CHUNK_BYTES) {
-        const data = await toBase64(blob.slice(start, start + CHUNK_BYTES));
-        ok = (await this.request("offline-chunk", { id, data })).ok;
-      }
-      // An unfinished copy is ignored by the app and started again next time
-      if (ok) await this.request("offline-finish", { id });
+      if (blob) await this.copyDownload(id, blob);
     }
+  }
+
+  /** Gives the app its own copy of a song. An earlier copy is used until this one is complete. */
+  async copyDownload(id: string, blob: Blob) {
+    let ok = (await this.request("offline-begin", { id })).ok;
+    for (let start = 0; ok && start < blob.size; start += CHUNK_BYTES) {
+      const data = await toBase64(blob.slice(start, start + CHUNK_BYTES));
+      ok = (await this.request("offline-chunk", { id, data })).ok;
+    }
+    // An unfinished copy is ignored by the app and started again next time
+    if (ok) await this.request("offline-finish", { id });
   }
 
   async saveFile(name: string, blob: Blob) {

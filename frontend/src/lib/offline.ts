@@ -7,7 +7,8 @@ import {
   setCachedOfflineArtworkObjectUrl,
 } from "./artwork-cache";
 import { runWithQuotaGuard } from "./offline-quota";
-import { db } from "./db";
+import { db, type OfflineMetaRecord } from "./db";
+import { getNativePlayer } from "./native-player";
 import type { LyricsPayload } from "./lyrics";
 import {
   selectStreamCacheEvictions,
@@ -399,6 +400,43 @@ export async function getOfflineArtworkUrl(
     return setCachedOfflineArtworkObjectUrl(trackId, offline.artworkBlob);
   }
   return fallbackUrl;
+}
+
+/**
+ * Replaces the sound of a downloaded Saavn song by the 320 kbps one. False when there is none.
+ * The old copy stays until the new one is complete.
+ */
+export async function upgradeDownload(song: OfflineMetaRecord, signal: AbortSignal): Promise<boolean> {
+  const link = await fetch(`/api/music/stream?id=${encodeURIComponent(song.id)}&source=saavn&mode=download`, { signal });
+  if (!link.ok) throw new Error(`Stream lookup failed (${link.status})`);
+  const { url, directUrl } = (await link.json()) as { url: string; directUrl?: string };
+  if (!/_320\.\w+/.test(decodeURIComponent(directUrl ?? url))) {
+    await db.offlineMeta.update(song.id, { bestAudio: true });
+    return false;
+  }
+  const response = await fetchSaavnAudioWithFallback(url, directUrl, fetch, signal);
+  const type = response.headers.get("content-type") ?? "";
+  if (type && !/^(audio\/|application\/octet-stream)/i.test(type)) throw new Error(`Not a song: ${type}`);
+  const data = await response.arrayBuffer();
+  const expected = Number(response.headers.get("content-length")) || 0;
+  if (data.byteLength < 10_000 || (expected > 0 && data.byteLength !== expected)) throw new Error("Incomplete download");
+  signal.throwIfAborted();
+
+  const audioBlob = new Blob([data], { type: type.startsWith("audio/") ? type : "audio/mp4" });
+  // First, so that being stopped in between only means doing this song again
+  await getNativePlayer()?.copyDownload(song.id, audioBlob);
+  let replaced = false;
+  await runWithQuotaGuard(() =>
+    db.transaction("rw", db.offlineDownloads, db.offlineMeta, async () => {
+      const saved = await db.offlineDownloads.get(song.id);
+      if (!saved) return; // Deleted meanwhile
+      const sizeBytes = audioBlob.size + (saved.artworkBlob?.size ?? 0);
+      await db.offlineDownloads.update(song.id, { audioBlob, sizeBytes });
+      await db.offlineMeta.update(song.id, { sizeBytes, bestAudio: true });
+      replaced = true;
+    })
+  );
+  return replaced;
 }
 
 /** Gives downloads that were saved without their cover one, for when there is no connection. */

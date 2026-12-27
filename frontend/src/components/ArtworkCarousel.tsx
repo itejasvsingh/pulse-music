@@ -164,7 +164,7 @@ export function ArtworkCarousel({
 
   return (
     <div
-      className={`relative w-full overflow-hidden ${className}`}
+      className={`relative w-full overflow-x-clip ${className}`}
       data-no-sheet-drag
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}

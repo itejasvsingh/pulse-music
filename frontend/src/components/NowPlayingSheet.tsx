@@ -693,8 +693,9 @@ export function NowPlayingSheet({
           }}
           className="dark fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#14121f] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white shadow-[var(--shadow-sheet)]"
         >
-          {/* The cover's own colours. A tiny blurred image scaled up costs far less than a full-size blur. */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          {/* The cover's own colours. A tiny blurred image scaled up costs far less than a full-size blur.
+              On a layer of its own: Safari left dark lines where it redrew parts of the blur behind the time. */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden will-change-transform">
             {artworkSrc && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
