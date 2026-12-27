@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2",
-  "url": "https://github.com/itejasvsingh/pulse-music/releases/download/android-v1.2/pulse-1.2.apk",
-  "sha256": "1d9b8bbc6b6e6d98268ee83a6011177f32b603d5854ea11a00ca37b4cb098625",
-  "size": 4330701,
-  "notes": "Test update. Nothing else has changed."
+  "versionCode": 5,
+  "versionName": "1.3",
+  "url": "https://github.com/itejasvsingh/pulse-music/releases/download/android-v1.3/pulse-1.3.apk",
+  "sha256": "54ba88154dc69c407e0695af7f7cc221dfdd48e2a6c56dd8637cd7f910f1b69b",
+  "size": 4332401,
+  "notes": "New look to match the redesigned Pulse, and a Check for updates button in Settings."
 }
