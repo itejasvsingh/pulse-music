@@ -4,7 +4,7 @@ import { Heart, Loader2, Pause, Play, SkipForward, User } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { ArtworkCarousel } from "@/components/ArtworkCarousel";
 import { Cover } from "@/components/Cover";
-import { WaveformScrubber } from "@/components/WaveformScrubber";
+import { SeekBar } from "@/components/SeekBar";
 import { largeArtwork } from "@/lib/artwork-url";
 import { SourceTag } from "@/components/SourceTag";
 import { songTitle } from "@/lib/format";
@@ -117,9 +117,8 @@ export function HomeHero({
         </p>
         {loaded && (
           <div className="pointer-events-auto mt-3">
-            <WaveformScrubber
+            <SeekBar
               key={track.id}
-              trackId={track.id}
               initialTime={currentTime}
               effectiveDuration={duration || track.duration}
               subscribePlaybackTime={subscribePlaybackTime}

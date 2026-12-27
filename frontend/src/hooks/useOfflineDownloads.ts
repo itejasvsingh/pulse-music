@@ -16,11 +16,10 @@ import {
 } from "@/lib/offline";
 import { enqueueOutboxOperation } from "@/lib/offline-outbox";
 import { formatBytes } from "@/lib/format";
-import type { SaavnQuality, Track } from "@/lib/types";
+import type { Track } from "@/lib/types";
 
 interface UseOfflineDownloadsOptions {
   user: User | null;
-  saavnQuality: SaavnQuality;
   offlineIdSet: Set<string>;
   offlineIdSetRef: React.MutableRefObject<Set<string>>;
   missingManifestTracks: Track[];
@@ -29,7 +28,6 @@ interface UseOfflineDownloadsOptions {
 
 export function useOfflineDownloads({
   user,
-  saavnQuality,
   offlineIdSet,
   offlineIdSetRef,
   missingManifestTracks,
@@ -74,7 +72,6 @@ export function useOfflineDownloads({
           setDownloadProgress((prev) => ({ ...prev, [next.id]: pct }));
         },
         controller.signal,
-        saavnQuality,
         (status) => {
           setDownloadStatus((prev) => {
             if (!status) {
@@ -126,7 +123,7 @@ export function useOfflineDownloads({
           pumpDownloadQueueRef.current();
         });
     }
-  }, [saavnQuality, showToast, user]);
+  }, [showToast, user]);
 
   useEffect(() => {
     pumpDownloadQueueRef.current = pumpDownloadQueue;
@@ -179,8 +176,7 @@ export function useOfflineDownloads({
               (pct) => {
                 setDownloadProgress((prev) => ({ ...prev, [t.id]: pct }));
               },
-              sig,
-              saavnQuality
+              sig
             );
             if (user) {
               await upsertCloudDownloadManifest(user.uid, t).catch(() => {});
@@ -216,7 +212,7 @@ export function useOfflineDownloads({
         setBulkProgress(null);
       }
     },
-    [offlineIdSetRef, saavnQuality, showToast, user]
+    [offlineIdSetRef, showToast, user]
   );
 
   const handleCancelDownload = useCallback(

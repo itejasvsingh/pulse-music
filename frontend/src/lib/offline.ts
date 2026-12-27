@@ -18,7 +18,7 @@ import {
   fetchSaavnAudioWithFallback,
   selectStreamUrls,
 } from "./saavn-stream";
-import type { DeezerTrack, SaavnQuality, Track } from "./types";
+import type { DeezerTrack, Track } from "./types";
 
 export async function fetchTrackLyrics(track: Track): Promise<LyricsPayload> {
   const cached = await db.lyricsCache.get(track.id).catch(() => undefined);
@@ -178,10 +178,10 @@ const SESSION_CACHE_PREFIX = "pulse_stream_v1:";
 const streamUrlCache = new Map<string, StreamCacheEntry>();
 const inflightStreamRequests = new Map<string, Promise<StreamCacheEntry>>();
 
-function buildStreamCacheKey(track: Track, quality: SaavnQuality): string {
+function buildStreamCacheKey(track: Track): string {
   return track.source === "youtube"
     ? `yt:${track.id}`
-    : `${track.source}:${track.id}:${quality}`;
+    : `${track.source}:${track.id}`;
 }
 
 function getCachedClientStream(key: string): StreamCacheEntry | null {
@@ -223,17 +223,15 @@ function setCachedClientStream(key: string, entry: StreamCacheEntry): void {
 }
 
 export function hasCachedStreamUrl(
-  track: Track,
-  quality: SaavnQuality = "160kbps"
+  track: Track
 ): boolean {
-  return getCachedClientStream(buildStreamCacheKey(track, quality)) !== null;
+  return getCachedClientStream(buildStreamCacheKey(track)) !== null;
 }
 
 export function evictCachedStreamUrl(
-  track: Track,
-  quality: SaavnQuality = "160kbps"
+  track: Track
 ): void {
-  const key = buildStreamCacheKey(track, quality);
+  const key = buildStreamCacheKey(track);
   streamUrlCache.delete(key);
   if (typeof window !== "undefined") {
     try {
@@ -245,10 +243,9 @@ export function evictCachedStreamUrl(
 }
 
 async function fetchStreamEntryCached(
-  track: Track,
-  quality: SaavnQuality
+  track: Track
 ): Promise<StreamCacheEntry> {
-  const key = buildStreamCacheKey(track, quality);
+  const key = buildStreamCacheKey(track);
   const cached = getCachedClientStream(key);
   if (cached) return cached;
 
@@ -256,7 +253,7 @@ async function fetchStreamEntryCached(
   if (existing) return existing;
 
   const promise = (async (): Promise<StreamCacheEntry> => {
-    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&mode=stream&sign=1`;
+    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=stream&sign=1`;
     const res = await fetch(streamEndpoint);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -297,13 +294,12 @@ async function fetchStreamEntryCached(
 }
 
 export async function fetchYouTubeRenderStreamUrl(
-  track: Track,
-  quality: SaavnQuality = "160kbps"
+  track: Track
 ): Promise<string | null> {
   if (track.source !== "youtube") return null;
   try {
     const res = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=stream&provider=render&sign=1`
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=stream&provider=render&sign=1`
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string };
@@ -430,8 +426,7 @@ export async function getMediaSessionArtworkUrl(
 }
 
 export async function resolvePlayableAudio(
-  track: Track,
-  quality: SaavnQuality = "160kbps"
+  track: Track
 ): Promise<ResolvedAudio> {
   const offline = await getOfflineDownload(track.id);
   if (offline?.audioBlob) {
@@ -463,7 +458,7 @@ export async function resolvePlayableAudio(
     };
   }
 
-  const entry = await fetchStreamEntryCached(track, quality);
+  const entry = await fetchStreamEntryCached(track);
   return {
     url: entry.url,
     fallbackUrl: entry.fallbackUrl,
@@ -522,7 +517,6 @@ export async function downloadTrackForOffline(
   track: Track,
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
-  quality: SaavnQuality = "160kbps",
   onStatus?: (status: string) => void
 ): Promise<{ usedSaavnFallback: boolean }> {
   await requestPersistentStorage();
@@ -553,7 +547,7 @@ export async function downloadTrackForOffline(
       onStatus?.("Preparing download...");
     console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
     const signRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1`,
       { signal }
     );
     if (!signRes.ok) {
@@ -704,7 +698,7 @@ export async function downloadTrackForOffline(
     if (!winner && signJson.source === "rapidapi") {
       console.warn(`[Pulse Download] Render relay failed, falling back to Render yt-dlp`);
       const renderSignRes = await fetch(
-        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&quality=${quality}&mode=download&sign=1&provider=render`,
+        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1&provider=render`,
         { signal }
       );
       if (renderSignRes.ok) {
@@ -731,14 +725,11 @@ export async function downloadTrackForOffline(
     audioRes = winner.res;
     cleanupTimeout = winner.cleanup;
   } else {
-    const savedStreamUrl =
-      quality === "320kbps"
-        ? track.streamUrl320 || track.streamUrl
-        : track.streamUrl160 || track.streamUrl;
+    const savedStreamUrl = track.streamUrl320 || track.streamUrl;
     let remoteUrl: string | undefined;
     let fallbackUrl: string | undefined;
     const streamRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&quality=${quality}&mode=download`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=download`,
       { signal }
     );
     if (streamRes.ok) {

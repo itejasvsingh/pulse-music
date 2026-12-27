@@ -1,4 +1,4 @@
-import type { RepeatMode, SaavnQuality, Track } from "./types";
+import type { RepeatMode, Track } from "./types";
 
 /**
  * Talks to the Android app, which plays the music itself so it keeps going while the phone is
@@ -39,7 +39,6 @@ export interface NativeOptions {
   shuffle: boolean;
   rate: number;
   radio: boolean;
-  quality: SaavnQuality;
   sleep: NativeSleepTimer;
 }
 

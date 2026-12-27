@@ -133,7 +133,6 @@ import type {
   PlayHistoryEvent,
   PlaylistFolder,
   RepeatMode,
-  SaavnQuality,
   ThemeMode,
   Track,
 } from "@/lib/types";
@@ -318,7 +317,6 @@ export default function PulseApp() {
   const [duration, setDuration] = useState(0);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
-  const [saavnQuality, setSaavnQuality] = useState<SaavnQuality>("160kbps");
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [showA2hsHint, setShowA2hsHint] = useState<boolean>(false);
@@ -384,7 +382,6 @@ export default function PulseApp() {
   const ytRetryStageRef = useRef<Record<string, number>>({});
   const restoredResumePosRef = useRef<number>(0);
   const offlineIdSetRef = useRef<Set<string>>(new Set());
-  const saavnQualityRef = useRef<SaavnQuality>(saavnQuality);
   const sleepTimerRef = useRef<SleepTimerState>(null);
   const playbackRateRef = useRef<number>(1);
   const autoPlayRadioRef = useRef<boolean>(autoPlayRadio);
@@ -515,7 +512,6 @@ export default function PulseApp() {
     currentTrackRef.current = currentTrack;
     offlineIdSetRef.current = offlineIdSet;
     offlineRecordsRef.current = offlineRecords;
-    saavnQualityRef.current = saavnQuality;
     sleepTimerRef.current = sleepTimer;
     playbackRateRef.current = playbackRate;
     autoPlayRadioRef.current = autoPlayRadio;
@@ -527,7 +523,6 @@ export default function PulseApp() {
     currentTrack,
     offlineIdSet,
     offlineRecords,
-    saavnQuality,
     sleepTimer,
     playbackRate,
     autoPlayRadio,
@@ -907,7 +902,6 @@ export default function PulseApp() {
     handleCleanupOrphanedDownloads,
   } = useOfflineDownloads({
     user,
-    saavnQuality,
     offlineIdSet,
     offlineIdSetRef,
     missingManifestTracks,
@@ -1321,7 +1315,7 @@ export default function PulseApp() {
           }
         }
 
-        const resolved = await resolvePlayableAudio(track, saavnQuality);
+        const resolved = await resolvePlayableAudio(track);
         if (reqId !== playReqSeqRef.current) {
           resolved.cleanup();
           return;
@@ -1435,7 +1429,7 @@ export default function PulseApp() {
         }
       }
     },
-    [cancelPreloadAndCrossfade, findOfflineMatchForDeezer, reportPlayRejection, saavnQuality, showToast, skipFailedTrackInBackground]
+    [cancelPreloadAndCrossfade, findOfflineMatchForDeezer, reportPlayRejection, showToast, skipFailedTrackInBackground]
   );
 
   useEffect(() => {
@@ -1981,7 +1975,7 @@ export default function PulseApp() {
       if (!standbyEl || standbyEl === curAudio) return;
 
       preloadingIndexRef.current = nextIdx;
-      void resolvePlayableAudio(nextTrack, saavnQualityRef.current)
+      void resolvePlayableAudio(nextTrack)
         .then((resolved) => {
           if (
             preloadingIndexRef.current !== nextIdx ||
@@ -2321,11 +2315,11 @@ export default function PulseApp() {
         }
 
         if (active.source === "youtube") {
-          evictCachedStreamUrl(active, saavnQualityRef.current);
+          evictCachedStreamUrl(active);
 
           if (stage < 2) {
             ytRetryStageRef.current[active.id] = 2;
-            void fetchYouTubeRenderStreamUrl(active, saavnQualityRef.current).then(
+            void fetchYouTubeRenderStreamUrl(active).then(
               (renderUrl) => {
                 if (renderUrl && currentTrackRef.current?.id === active.id) {
                   void playReplacement(renderUrl).catch((error: unknown) => {
@@ -2351,7 +2345,7 @@ export default function PulseApp() {
           showToast("Playing in YouTube player: works only while the screen is on.");
           stopForYtEmbed(active);
         } else {
-          evictCachedStreamUrl(active, saavnQualityRef.current);
+          evictCachedStreamUrl(active);
           const last = linkRefreshRef.current;
           if (last?.id !== active.id || Date.now() - last.at > 60_000) {
             linkRefreshRef.current = { id: active.id, at: Date.now() };
@@ -2429,7 +2423,6 @@ export default function PulseApp() {
         setQueueIndex(session.queueIndex);
         setShuffle(session.shuffle);
         setRepeatMode(session.repeatMode);
-        setSaavnQuality(session.saavnQuality || "160kbps");
         setCurrentTime(session.position || 0);
 
         const track = session.queue[session.queueIndex];
@@ -2452,10 +2445,7 @@ export default function PulseApp() {
                 restoredResumePosRef.current = session.position || 0;
               }
             } else {
-              const resolved = await resolvePlayableAudio(
-                track,
-                session.saavnQuality || "160kbps"
-              );
+              const resolved = await resolvePlayableAudio(track);
               if (cancelled) {
                 resolved.cleanup();
                 return;
@@ -2798,7 +2788,6 @@ export default function PulseApp() {
           position: currentTimeRef.current,
           shuffle,
           repeatMode,
-          saavnQuality,
           updatedAt: Date.now(),
         })
         .catch(() => {});
@@ -2818,7 +2807,7 @@ export default function PulseApp() {
       window.removeEventListener("pagehide", persistSession);
       document.removeEventListener("visibilitychange", onHidden);
     };
-  }, [queue, queueIndex, shuffle, repeatMode, saavnQuality, isPlaying]);
+  }, [queue, queueIndex, shuffle, repeatMode, isPlaying]);
 
   // Cleanup object URLs on unmount
   useEffect(() => {
@@ -2843,7 +2832,6 @@ export default function PulseApp() {
       shuffle,
       rate: playbackRate,
       radio: autoPlayRadio,
-      quality: saavnQuality,
       sleep: sleepTimer,
     },
     downloadedIds: offlineIdSet,
@@ -3216,7 +3204,6 @@ export default function PulseApp() {
       likes,
       playlists: exportPlaylists,
       downloadsManifest,
-      settings: { saavnQuality },
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -3235,7 +3222,7 @@ export default function PulseApp() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  }, [saavnQuality, user]);
+  }, [user]);
 
   const handleImportLibrary = useCallback(
     async (file: File): Promise<string> => {
@@ -3253,7 +3240,6 @@ export default function PulseApp() {
         likes?: unknown;
         playlists?: unknown;
         downloadsManifest?: unknown;
-        settings?: { saavnQuality?: unknown };
       };
       const isValidTrack = (t: unknown): t is Track =>
         typeof t === "object" &&
@@ -3282,13 +3268,6 @@ export default function PulseApp() {
           createdAt: typeof p.createdAt === "number" ? p.createdAt : Date.now(),
           tracks: Array.isArray(p.tracks) ? p.tracks.filter(isValidTrack) : [],
         }));
-
-      if (
-        obj.settings?.saavnQuality === "160kbps" ||
-        obj.settings?.saavnQuality === "320kbps"
-      ) {
-        setSaavnQuality(obj.settings.saavnQuality);
-      }
 
       if (user) {
         const { importedLikes, importedPlaylists } = await importCloudLibrary(
@@ -4577,8 +4556,6 @@ export default function PulseApp() {
         onOpenTaste={() => setTastePicker("settings")}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
-        quality={saavnQuality}
-        onChangeQuality={setSaavnQuality}
         gaplessEnabled={gaplessEnabled}
         onChangeGaplessEnabled={setGaplessEnabled}
         crossfadeSeconds={crossfadeSeconds}

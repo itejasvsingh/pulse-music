@@ -33,7 +33,7 @@ interface UseNativePlayerOptions {
  */
 export function useNativePlayer(props: UseNativePlayerOptions) {
   const { queue, queueIndex, downloadedIds } = props;
-  const { repeat, shuffle, rate, radio, quality, sleep } = props.options;
+  const { repeat, shuffle, rate, radio, sleep } = props.options;
   const latest = useRef(props);
   useEffect(() => {
     latest.current = props;
@@ -104,8 +104,8 @@ export function useNativePlayer(props: UseNativePlayerOptions) {
 
   useEffect(() => {
     if (!ready) return;
-    getNativePlayer()?.setOptions({ repeat, shuffle, rate, radio, quality, sleep });
-  }, [ready, repeat, shuffle, rate, radio, quality, sleep]);
+    getNativePlayer()?.setOptions({ repeat, shuffle, rate, radio, sleep });
+  }, [ready, repeat, shuffle, rate, radio, sleep]);
 
   // One copy at a time: a change during a copy is picked up by the next run
   const copying = useRef<Promise<void>>(Promise.resolve());

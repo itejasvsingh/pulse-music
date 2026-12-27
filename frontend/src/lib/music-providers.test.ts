@@ -87,7 +87,7 @@ test("getSaavnStream rewrites official Saavn media URLs to the AAC CDN", async (
       throw new Error(`Unexpected Saavn request: ${url}`);
     };
 
-    const streamUrl = await getSaavnStream("saavn-track-id", "320kbps");
+    const streamUrl = await getSaavnStream("saavn-track-id");
 
     assert.equal(
       streamUrl,

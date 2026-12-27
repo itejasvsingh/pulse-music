@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolvePlayableAudio } from "@/lib/offline";
-import { SaavnQuality } from "@/lib/types";
 import { useOfflineStore } from "@/stores";
 
 interface OfflinePlaybackResult {
@@ -15,7 +14,6 @@ interface OfflinePlaybackResult {
 
 interface UseOfflinePlaybackOptions {
   track: { id: string; source: "saavn" | "youtube"; title: string; artist: string; album: string; image: string; duration: number } | null;
-  saavnQuality: SaavnQuality;
   onProgress?: (progress: number) => void;
   onStatusChange?: (status: "pending" | "downloading" | "completed" | "failed") => void;
 }
@@ -28,7 +26,7 @@ interface UseOfflinePlaybackOptions {
 export function useOfflinePlayback(
   options: UseOfflinePlaybackOptions
 ): OfflinePlaybackResult {
-  const { track, saavnQuality, onProgress, onStatusChange } = options;
+  const { track, onProgress, onStatusChange } = options;
   const [src, setSrc] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -63,7 +61,7 @@ export function useOfflinePlayback(
     setError(null);
 
     try {
-      const result = await resolvePlayableAudio(trackRef.current, saavnQuality);
+      const result = await resolvePlayableAudio(trackRef.current);
 
       if (!mountedRef.current) return;
 
@@ -91,7 +89,7 @@ export function useOfflinePlayback(
         setLoading(false);
       }
     }
-  }, [onProgress, onStatusChange, setDownloadProgress, saavnQuality]);
+  }, [onProgress, onStatusChange, setDownloadProgress]);
 
   useEffect(() => {
     load();

@@ -6,7 +6,7 @@ import { BottomSheet, SheetItem } from "@/components/BottomSheet";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { formatBytes } from "@/lib/format";
 import { getNativePlayer } from "@/lib/native-player";
-import type { SaavnQuality, ThemeMode } from "@/lib/types";
+import type { ThemeMode } from "@/lib/types";
 
 interface SettingsSheetProps {
   open: boolean;
@@ -17,8 +17,6 @@ interface SettingsSheetProps {
   onOpenTaste: () => void;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
-  quality: SaavnQuality;
-  onChangeQuality: (quality: SaavnQuality) => void;
   gaplessEnabled: boolean;
   onChangeGaplessEnabled: (enabled: boolean) => void;
   crossfadeSeconds: number;
@@ -48,8 +46,6 @@ function Settings({
   onOpenTaste,
   themeMode,
   onChangeThemeMode,
-  quality,
-  onChangeQuality,
   gaplessEnabled,
   onChangeGaplessEnabled,
   crossfadeSeconds,
@@ -125,16 +121,6 @@ function Settings({
             ["dark", "Dark"],
           ]}
           onChange={onChangeThemeMode}
-        />
-        <Choice
-          label="Sound quality"
-          detail="High quality uses about twice the data"
-          value={quality}
-          options={[
-            ["160kbps", "Data saver"],
-            ["320kbps", "High"],
-          ]}
-          onChange={onChangeQuality}
         />
         {/* The Android app's own player has no gaps and no crossfade */}
         {!native && (

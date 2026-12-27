@@ -73,7 +73,6 @@ export interface PlaybackSessionRecord {
   position: number;
   shuffle: boolean;
   repeatMode: "off" | "all" | "one";
-  saavnQuality: "160kbps" | "320kbps";
   updatedAt: number;
 }
 

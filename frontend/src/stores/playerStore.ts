@@ -14,7 +14,6 @@ interface PlayerState {
   duration: number;
   shuffle: boolean;
   repeatMode: RepeatMode;
-  saavnQuality: "160kbps" | "320kbps";
   playbackRate: number;
   sleepTimer: SleepTimerState;
   autoPlayRadio: boolean;
@@ -42,7 +41,6 @@ interface PlayerActions {
   setAutoPlayRadio: (enabled: boolean) => void;
   setShuffle: (shuffle: boolean) => void;
   setRepeatMode: (mode: RepeatMode) => void;
-  setSaavnQuality: (quality: "160kbps" | "320kbps") => void;
   setEqPreset: (preset: EqPresetId) => void;
   setAudioRef: (ref: HTMLAudioElement | null) => void;
   setAudioARef: (ref: HTMLAudioElement | null) => void;
@@ -63,7 +61,6 @@ const initialState: PlayerState = {
   duration: 0,
   shuffle: false,
   repeatMode: "off",
-  saavnQuality: "160kbps",
   playbackRate: 1,
   sleepTimer: null,
   autoPlayRadio: true,
@@ -109,7 +106,6 @@ export const usePlayerStore = create<PlayerState & PlayerActions>()(
     setAutoPlayRadio: (autoPlayRadio) => set({ autoPlayRadio }),
     setShuffle: (shuffle) => set({ shuffle }),
     setRepeatMode: (repeatMode) => set({ repeatMode }),
-    setSaavnQuality: (saavnQuality) => set({ saavnQuality }),
     setEqPreset: (eqPreset) => set({ eqPreset }),
     setAudioRef: (audioRef) => set({ audioRef }),
     setAudioARef: (audioARef) => set({ audioARef }),

@@ -28,7 +28,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkCarousel } from "@/components/ArtworkCarousel";
 import { SongMenu } from "@/components/SongMenu";
-import { WaveformScrubber } from "@/components/WaveformScrubber";
+import { SeekBar } from "@/components/SeekBar";
 import { useOfflineArtworkUrl } from "@/hooks/useOfflineArtwork";
 import { type EqPresetId } from "@/lib/audio-eq";
 import { SourceTag } from "@/components/SourceTag";
@@ -524,9 +524,8 @@ export function NowPlayingSheet({
       </div>
 
       <div className="mt-1">
-        <WaveformScrubber
+        <SeekBar
           key={currentTrack.id}
-          trackId={currentTrack.id}
           initialTime={currentTime}
           effectiveDuration={effectiveDuration}
           subscribePlaybackTime={subscribePlaybackTime}

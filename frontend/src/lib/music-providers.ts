@@ -58,18 +58,9 @@ function pickSaavnImage(image: SaavnSong["image"]): string {
   return "";
 }
 
-function pickSaavnDownloadUrl(
-  urls: SaavnSong["downloadUrl"],
-  preferredQuality: "160kbps" | "320kbps" = "160kbps"
-): string | undefined {
+/** The best one there is. */
+function pickSaavnDownloadUrl(urls: SaavnSong["downloadUrl"]): string | undefined {
   if (!Array.isArray(urls) || urls.length === 0) return undefined;
-  if (preferredQuality === "160kbps") {
-    return (
-      urls.find((u) => u.quality === "160kbps")?.url ??
-      urls.find((u) => u.quality === "320kbps")?.url ??
-      urls[urls.length - 1]?.url
-    );
-  }
   return (
     urls.find((u) => u.quality === "320kbps")?.url ??
     urls.find((u) => u.quality === "160kbps")?.url ??
@@ -90,8 +81,7 @@ export function mapSaavnSong(song: SaavnSong): Track | null {
   const album = decodeHtml(song.album?.name || "Single");
   const duration = Number(song.duration) || 0;
 
-  const streamUrl160 = pickSaavnDownloadUrl(song.downloadUrl, "160kbps");
-  const streamUrl320 = pickSaavnDownloadUrl(song.downloadUrl, "320kbps");
+  const streamUrl320 = pickSaavnDownloadUrl(song.downloadUrl);
 
   return {
     id: song.id,
@@ -101,8 +91,7 @@ export function mapSaavnSong(song: SaavnSong): Track | null {
     album,
     image: pickSaavnImage(song.image),
     duration,
-    streamUrl: streamUrl160 ?? streamUrl320,
-    streamUrl160,
+    streamUrl: streamUrl320,
     streamUrl320,
   };
 }
@@ -223,10 +212,7 @@ export async function searchSaavn(
   return tracks;
 }
 
-export async function getSaavnStream(
-  id: string,
-  quality: "160kbps" | "320kbps" = "160kbps"
-): Promise<string> {
+export async function getSaavnStream(id: string): Promise<string> {
   try {
     const detailsRes = await fetch(
       `${JIOSAAVN_OFFICIAL_API}?__call=song.getDetails&cc=in&_marker=0&_format=json&pids=${encodeURIComponent(id)}`,
@@ -245,9 +231,9 @@ export async function getSaavnStream(
       const encUrl = song?.encrypted_media_url;
       if (encUrl) {
         const bitrate =
-          quality === "320kbps" && String(song?.["320kbps"]) === "true"
+          String(song?.["320kbps"]) === "true"
             ? 320
-            : 128;
+            : 128; // Saavn answers this with 160 kbps, the most these songs have
         const authRes = await fetch(
           `${JIOSAAVN_OFFICIAL_API}?__call=song.generateAuthToken&url=${encodeURIComponent(encUrl)}&bitrate=${bitrate}&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
           {
@@ -283,7 +269,7 @@ export async function getSaavnStream(
   const song: SaavnSong | undefined = Array.isArray(json?.data)
     ? json.data[0]
     : json?.data;
-  const url = pickSaavnDownloadUrl(song?.downloadUrl, quality);
+  const url = pickSaavnDownloadUrl(song?.downloadUrl);
   if (!url) {
     throw new Error("No playable Saavn audio URL found");
   }
@@ -396,7 +382,7 @@ export async function findStrictSaavnTrack(
 
   for (const c of candidates) {
     if (!isStrictTrackMatch(c, title, artist, durationSeconds)) continue;
-    if (c.streamUrl160 || c.streamUrl) return c;
+    if (c.streamUrl320 || c.streamUrl) return c;
   }
   return null;
 }
@@ -404,16 +390,11 @@ export async function findStrictSaavnTrack(
 export async function findStrictSaavnMatch(
   title: string,
   artist: string,
-  durationSeconds: number,
-  quality: "160kbps" | "320kbps" = "160kbps"
+  durationSeconds: number
 ): Promise<string | null> {
   const c = await findStrictSaavnTrack(title, artist, durationSeconds);
   if (!c) return null;
-  return (
-    (quality === "320kbps"
-      ? c.streamUrl320 || c.streamUrl
-      : c.streamUrl160 || c.streamUrl) || null
-  );
+  return c.streamUrl320 || c.streamUrl || null;
 }
 
 export async function findStrictYouTubeTrack(
