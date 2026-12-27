@@ -45,7 +45,7 @@ import { useNativePlayer } from "@/hooks/useNativePlayer";
 import { trackEvent } from "@/lib/analytics";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useStayAwake } from "@/hooks/useStayAwake";
-import { stayAwake } from "@/lib/keep-awake";
+import { allowStayingAwake } from "@/lib/keep-awake";
 import { startReport } from "@/lib/lock-screen-report";
 import { showOnLockScreen } from "@/lib/lock-screen";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
@@ -1170,7 +1170,7 @@ export default function PulseApp() {
 
   const unlockAudio = useCallback(() => {
     if (getNativePlayer()) return;
-    stayAwake();
+    allowStayingAwake();
     // The second player is only for blending songs
     const players = crossfadeSecondsRef.current > 0 ? [audioARef.current, audioBRef.current] : [audioARef.current];
     for (const el of players) {
@@ -1691,7 +1691,7 @@ export default function PulseApp() {
       return;
     }
     if (audio.paused) {
-      stayAwake();
+      allowStayingAwake();
       userPausedRef.current = false;
       wasInterruptedRef.current = false;
       if (!audio.src) {

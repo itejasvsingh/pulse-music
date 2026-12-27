@@ -12,13 +12,17 @@ export function useStayAwake(audioRef: RefObject<HTMLAudioElement | null>) {
   useEffect(() => {
     if (!isAppleMobile()) return;
     let pausedAt = 0;
-    const onPlay = (event: Event) => {
-      if (event.target !== audioRef.current) return;
+    const isSong = (audio: EventTarget | null) =>
+      audio !== null && audio === audioRef.current && !audioRef.current.currentSrc.startsWith("data:");
+    const onPlaying = (event: Event) => {
+      if (!isSong(event.target)) return;
       pausedAt = 0;
-      stayAwake();
+      letSleep();
     };
     const onPause = (event: Event) => {
-      if (event.target === audioRef.current) pausedAt = Date.now();
+      if (!isSong(event.target)) return;
+      pausedAt = Date.now();
+      stayAwake();
     };
     // Checked now and then, as long timers are not reliable on a locked phone
     const timer = setInterval(() => {
@@ -26,11 +30,11 @@ export function useStayAwake(audioRef: RefObject<HTMLAudioElement | null>) {
       pausedAt = 0;
       letSleep();
     }, 15_000);
-    document.addEventListener("play", onPlay, true);
+    document.addEventListener("playing", onPlaying, true);
     document.addEventListener("pause", onPause, true);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("play", onPlay, true);
+      document.removeEventListener("playing", onPlaying, true);
       document.removeEventListener("pause", onPause, true);
     };
   }, [audioRef]);
