@@ -1,12 +1,14 @@
 "use client";
 
-import { ArrowDownToLine, BrushCleaning, ChevronDown, ChevronRight, CircleUser, Download, Loader2, RefreshCw, Sparkles, Upload } from "lucide-react";
+import { ArrowDownToLine, BrushCleaning, ChevronDown, ClipboardList, ChevronRight, CircleUser, Download, Loader2, RefreshCw, Sparkles, Upload } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { BottomSheet, SheetItem } from "@/components/BottomSheet";
 import type { BulkDownloadProgress } from "@/lib/bulkDownload";
 import { formatBytes } from "@/lib/format";
 import { getDownloadQuality, setDownloadQuality, subscribeToDownloadQuality } from "@/lib/download-quality";
+import { lockScreenReport } from "@/lib/lock-screen-report";
 import { getNativePlayer } from "@/lib/native-player";
+import { isAppleMobile } from "@/lib/platform";
 import type { ThemeMode } from "@/lib/types";
 
 interface SettingsSheetProps {
@@ -193,6 +195,19 @@ function Settings({
                 if (file) void run(() => onImportLibrary(file), "That file couldn’t be read");
               }}
             />
+            {isAppleMobile() && (
+              <SheetItem
+                icon={ClipboardList}
+                label="Copy lock screen report"
+                detail={`Version ${process.env.NEXT_PUBLIC_VERSION}. Has no song names.`}
+                onSelect={() =>
+                  void run(
+                    async () => (await navigator.clipboard.writeText(lockScreenReport()), "Copied. Paste it where you need it."),
+                    "It couldn’t be copied"
+                  )
+                }
+              />
+            )}
             {native?.appVersion && (
               <SheetItem icon={RefreshCw} label="Check for updates" detail={`Pulse for Android ${native.appVersion}`} onSelect={() => native.checkForUpdate()} />
             )}

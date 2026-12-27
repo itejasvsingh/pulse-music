@@ -1,3 +1,4 @@
+import { note } from "./lock-screen-report";
 import { isAppleMobile } from "./platform";
 
 /**
@@ -18,6 +19,8 @@ export function stayAwake(): void {
       volume.gain.value = 0.00001;
       source.connect(volume).connect(context.destination);
       source.start();
+      const started = context;
+      started.onstatechange = () => note(`awake sound: ${started.state}`);
     }
     if (context.state !== "running") void context.resume().catch(() => {});
   } catch (error) {

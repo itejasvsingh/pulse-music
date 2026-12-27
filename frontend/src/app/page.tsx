@@ -46,6 +46,7 @@ import { trackEvent } from "@/lib/analytics";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useStayAwake } from "@/hooks/useStayAwake";
 import { stayAwake } from "@/lib/keep-awake";
+import { startReport } from "@/lib/lock-screen-report";
 import { showOnLockScreen } from "@/lib/lock-screen";
 import { useSaveForOffline } from "@/hooks/useSaveForOffline";
 import { useOfflineDownloads } from "@/hooks/useOfflineDownloads";
@@ -2901,6 +2902,7 @@ export default function PulseApp() {
   }, []);
 
   useStayAwake(audioRef);
+  useEffect(() => startReport(() => audioRef.current), []);
 
   useAudioInterruptionResume({
     audioRef,

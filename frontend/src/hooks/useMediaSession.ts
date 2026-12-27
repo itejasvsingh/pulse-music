@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { noteButton } from "@/lib/lock-screen-report";
 import { showOnLockScreen } from "@/lib/lock-screen";
 import { getMediaSessionArtworkUrl } from "@/lib/offline";
 import type { Track } from "@/lib/types";
@@ -296,7 +297,14 @@ export function useMediaSession({
       handler: MediaSessionActionHandler | null
     ) => {
       try {
-        navigator.mediaSession.setActionHandler(action, handler);
+        navigator.mediaSession.setActionHandler(
+          action,
+          handler &&
+            ((details) => {
+              noteButton(action, () => audioRef.current);
+              handler(details);
+            })
+        );
       } catch {
         // Ignore unsupported MediaSession actions on older mobile browsers
       }
