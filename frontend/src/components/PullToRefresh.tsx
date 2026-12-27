@@ -38,7 +38,7 @@ export function PullToRefresh({ enabled, onRefresh }: PullToRefreshProps) {
     const onStart = (event: TouchEvent) => {
       const target = event.target as Element | null;
       if (event.touches.length !== 1) return reset();
-      const onPage = target?.closest("main") && !target.closest("[role=dialog], [role=slider], input, .overflow-x-auto");
+      const onPage = target?.closest("main") && !target.closest("[role=dialog], [role=slider], input");
       start = window.scrollY <= 0 && onPage ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
     };
     const onMove = (event: TouchEvent) => {

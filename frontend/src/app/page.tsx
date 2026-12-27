@@ -1016,9 +1016,12 @@ export default function PulseApp() {
 
   // Subscribe to Firebase Auth
   useEffect(() => {
+    let uid: string | null = null;
     return subscribeAuth((fbUser) => {
       setUser(fbUser);
-      setSelectedPlaylistId(null);
+      // The answer comes a moment after the app opens: don't close a playlist opened meanwhile
+      if ((fbUser?.uid ?? null) !== uid) setSelectedPlaylistId(null);
+      uid = fbUser?.uid ?? null;
       if (!authPromptCheckedRef.current) {
         authPromptCheckedRef.current = true;
         if (!fbUser && typeof window !== "undefined") {

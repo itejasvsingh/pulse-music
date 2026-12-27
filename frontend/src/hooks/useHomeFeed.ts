@@ -27,8 +27,11 @@ export function useHomeVersion(): number {
 let shared: DiscoverHomeFeed | null = null;
 let loading: Promise<DiscoverHomeFeed> | null = null;
 
-function loadFeed(): Promise<DiscoverHomeFeed> {
-  loading ??= fetch("/api/home")
+/** Past the copy the service worker keeps for opening quickly. */
+const FRESH: RequestInit = { cache: "reload" };
+
+function loadFeed(init?: RequestInit): Promise<DiscoverHomeFeed> {
+  loading ??= fetch("/api/home", init)
     .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
     .then((feed: DiscoverHomeFeed) => {
       shared = feed;
@@ -72,14 +75,21 @@ export interface Chart {
 }
 
 const charts = new Map<string, Promise<Chart>>();
+const chartKey = (id: string) => `chart-v1:${id}`;
 
 /** A Top 50: "all" for India, or a language. */
-export function loadChart(id: string): Promise<Chart> {
+export function loadChart(id: string, init?: RequestInit): Promise<Chart> {
   let chart = charts.get(id);
   if (!chart) {
-    chart = fetch(`/api/music/trending?tab=${encodeURIComponent(id)}`)
+    chart = fetch(`/api/music/trending?tab=${encodeURIComponent(id)}`, init)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((data: Partial<Chart>) => ({ tracks: data.tracks ?? [], albums: data.albums ?? [] }));
+      .then((data: Partial<Chart>) => {
+        const loaded = { tracks: data.tracks ?? [], albums: data.albums ?? [] };
+        if (loaded.tracks.length > 0) {
+          void db.homeCache.put({ key: chartKey(id), data: loaded, updatedAt: Date.now() }).catch(() => {});
+        }
+        return loaded;
+      });
     charts.set(id, chart);
     chart.catch(() => charts.delete(id));
   }
@@ -95,6 +105,14 @@ export function useChart(id: string): { chart: Chart | null; failed: boolean } {
   const refreshes = useHomeVersion();
   useEffect(() => {
     let cancelled = false;
+    // The last one at once, then today's
+    void db.homeCache
+      .get(chartKey(id))
+      .then((saved) => {
+        if (cancelled || !saved?.data) return;
+        setState((s) => (s.id === id && s.chart ? s : { id, chart: saved.data as Chart, failed: false }));
+      })
+      .catch(() => {});
     loadChart(id).then(
       (chart) => !cancelled && setState({ id, chart, failed: false }),
       // A failed refresh leaves the chart that is already there
@@ -150,8 +168,8 @@ export async function refreshHome(): Promise<void> {
   loading = null;
   charts.clear();
   popularArtists.clear();
-  const feed = loadFeed();
-  const work = Promise.allSettled(shown.map(loadChart));
+  const feed = loadFeed(FRESH);
+  const work = Promise.allSettled(shown.map((id) => loadChart(id, FRESH)));
   version += 1;
   listeners.forEach((listener) => listener());
   await feed;

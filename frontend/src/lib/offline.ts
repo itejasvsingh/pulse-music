@@ -244,6 +244,11 @@ export function evictCachedStreamUrl(
   }
 }
 
+/** Lets the server look for the same song elsewhere when YouTube refuses. */
+function songParams({ title, artist, duration }: Track): string {
+  return `&${new URLSearchParams({ title, artist, duration: String(duration) })}`;
+}
+
 async function fetchStreamEntryCached(
   track: Track
 ): Promise<StreamCacheEntry> {
@@ -255,7 +260,7 @@ async function fetchStreamEntryCached(
   if (existing) return existing;
 
   const promise = (async (): Promise<StreamCacheEntry> => {
-    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=stream&sign=1`;
+    const streamEndpoint = `/api/music/stream?id=${encodeURIComponent(track.id)}&source=${track.source}&mode=stream&sign=1${track.source === "youtube" ? songParams(track) : ""}`;
     const res = await fetch(streamEndpoint);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -301,7 +306,7 @@ export async function fetchYouTubeRenderStreamUrl(
   if (track.source !== "youtube") return null;
   try {
     const res = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=stream&provider=render&sign=1`
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=stream&provider=render&sign=1${songParams(track)}`
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string };
@@ -597,7 +602,7 @@ export async function downloadTrackForOffline(
       onStatus?.("Preparing download...");
     console.log(`[Pulse Download] stage=signing id=${track.id} t=0ms`);
     const signRes = await fetch(
-      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1`,
+      `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1${songParams(track)}`,
       { signal }
     );
     if (!signRes.ok) {
@@ -748,7 +753,7 @@ export async function downloadTrackForOffline(
     if (!winner && signJson.source === "rapidapi") {
       console.warn(`[Pulse Download] Render relay failed, falling back to Render yt-dlp`);
       const renderSignRes = await fetch(
-        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1&provider=render`,
+        `/api/music/stream?id=${encodeURIComponent(track.id)}&source=youtube&mode=download&sign=1&provider=render${songParams(track)}`,
         { signal }
       );
       if (renderSignRes.ok) {

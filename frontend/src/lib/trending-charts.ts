@@ -56,7 +56,7 @@ const JIOSAAVN_HEADERS = {
 };
 
 export const TRENDING_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const RESOLUTION_BATCH_SIZE = 6;
+const RESOLUTION_BATCH_SIZE = 12;
 
 const tabCache = new Map<
   TrendingTab,
@@ -386,22 +386,20 @@ export async function resolveEntriesInBatches(
       entry.duration ?? 0
     ).catch(() => null)
 ): Promise<Array<{ entry: ChartEntry; track: Track }>> {
-  const resolved: Array<{ entry: ChartEntry; track: Track }> = [];
-  for (let i = 0; i < entries.length; i += batchSize) {
-    const batch = entries.slice(i, i + batchSize);
-    const batchResults = await Promise.all(
-      batch.map(async (entry) => {
-        const saavnTrack = await resolveEntryToSaavnTrack(entry, searchFn);
-        if (saavnTrack) return { entry, track: saavnTrack };
-        const ytTrack = await ytFallbackFn(entry);
-        return ytTrack ? { entry, track: ytTrack } : null;
-      })
-    );
-    for (const item of batchResults) {
-      if (item) resolved.push(item);
+  const found: Array<Track | null> = new Array(entries.length).fill(null);
+  let next = 0;
+  // Always `batchSize` at work, so one slow song doesn't hold up the others
+  const worker = async () => {
+    while (next < entries.length) {
+      const i = next++;
+      found[i] = (await resolveEntryToSaavnTrack(entries[i], searchFn)) ?? (await ytFallbackFn(entries[i]));
     }
-  }
-  return resolved;
+  };
+  await Promise.all(Array.from({ length: Math.min(batchSize, entries.length) }, worker));
+  return entries.flatMap((entry, i) => {
+    const track = found[i];
+    return track ? [{ entry, track }] : [];
+  });
 }
 
 export interface RankedChartTrack {

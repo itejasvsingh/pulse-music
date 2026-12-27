@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSaavnStream } from "@/lib/music-providers";
+import { findSongForYouTube } from "@/lib/youtube-backup";
 import {
   isRapidApiConfigured,
   resolveViaRapidApi,
@@ -88,6 +89,19 @@ export async function GET(request: NextRequest) {
         rapidWarning =
           err instanceof Error ? err.message : "RapidAPI resolution failed";
       }
+    }
+
+    try {
+      const title = searchParams.get("title")?.trim();
+      const known = title
+        ? { title, artist: searchParams.get("artist") ?? "", duration: Number(searchParams.get("duration")) || 0 }
+        : null;
+      const directUrl = await findSongForYouTube(id, known);
+      if (directUrl) {
+        return NextResponse.json({ id, source: "saavn", mode, url: buildVercelRelayUrl(directUrl), directUrl });
+      }
+    } catch (error) {
+      console.warn(`Looking for ${id} on Saavn failed`, error);
     }
 
     if (!backendUrl || !secret) {

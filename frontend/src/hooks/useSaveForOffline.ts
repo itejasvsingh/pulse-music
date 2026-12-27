@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { loadFirebase } from "@/lib/firebase";
 
 /**
  * The service worker only keeps files it sees being loaded. On the first visit it takes over after
@@ -12,20 +13,22 @@ export function useSaveForOffline() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
 
-    const save = () => {
+    const save = async () => {
+      // Loaded after the screen appears, so it may not be in the list yet
+      await loadFirebase().catch(() => {});
       const files = performance
         .getEntriesByType("resource")
         .map((entry) => entry.name)
         .filter((url) => url.startsWith(`${location.origin}/_next/static/`));
       // One file that fails must not stop the others
-      void Promise.allSettled([...new Set(files)].map((url) => fetch(url)));
+      await Promise.allSettled([...new Set(files)].map((url) => fetch(url)));
     };
 
     void navigator.serviceWorker.ready.then(() => {
       if (cancelled) return;
       // Soon, as the connection can go at any time; the browser already has these files
       timer = setTimeout(() => {
-        if (navigator.onLine) save();
+        if (navigator.onLine) void save();
       }, 1000);
     });
     return () => {

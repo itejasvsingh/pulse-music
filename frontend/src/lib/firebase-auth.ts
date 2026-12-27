@@ -12,7 +12,8 @@ import {
   type User,
 } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import { ensureFirebase, firebaseConfig } from "./firebase-core";
+import { ensureFirebase } from "./firebase-core";
+import { extractPhoneFromSyntheticEmail, firebaseConfig, friendlyAuthError } from "./firebase-shared";
 
 let lastLoggedAuthUid: string | null = null;
 
@@ -71,26 +72,6 @@ export async function sendAccountPasswordReset(email: string): Promise<void> {
   } catch (err) {
     throw new Error(friendlyAuthError(err));
   }
-}
-
-export function extractPhoneFromSyntheticEmail(
-  email: string | null | undefined
-): string | null {
-  if (!email) return null;
-  const match = /^phone_(\d+)@phone\.pulse\.app$/i.exec(email.trim());
-  return match ? match[1] : null;
-}
-
-export function formatUserIdentifier(
-  user: Pick<User, "email" | "phoneNumber"> | null,
-  profile?: { email?: string | null; phoneNumber?: string | null } | null
-): string {
-  if (!user) return "Pulse account";
-  const syntheticPhone = extractPhoneFromSyntheticEmail(user.email);
-  const realEmail = (syntheticPhone ? null : user.email) || profile?.email || null;
-  const realPhone =
-    user.phoneNumber || profile?.phoneNumber || syntheticPhone || null;
-  return realEmail || realPhone || "Pulse account";
 }
 
 async function upsertUserProfile(
@@ -443,50 +424,5 @@ export async function linkAccountCredentials(params: {
     hasPin: Boolean(params.pin),
     hasPassword: Boolean(params.password),
   };
-}
-
-export function friendlyAuthError(err: unknown): string {
-  const code =
-    typeof err === "object" && err !== null && "code" in err
-      ? String((err as { code: unknown }).code)
-      : "";
-  const message =
-    err instanceof Error
-      ? err.message
-      : typeof err === "object" && err !== null && "message" in err
-        ? String((err as { message: unknown }).message)
-        : String(err || "Unknown authentication error");
-
-  switch (code) {
-    case "auth/operation-not-allowed":
-      if (!/link|verif|credential/i.test(message)) {
-        return "Email/Password sign-in is disabled in Firebase Console.";
-      }
-      console.error("[Pulse Auth Error]", code, message);
-      return `${code}: ${message}`;
-    case "auth/credential-already-in-use":
-    case "auth/email-already-in-use":
-      return "This email is already linked to another account. Sign in with that email or use a different address.";
-    case "auth/unauthorized-domain":
-      return "This domain is not authorized in Firebase Auth settings.";
-    case "auth/weak-password":
-      return "Password/PIN is too weak (use at least 6 characters).";
-    case "auth/requires-recent-login":
-      return "For security, please sign out and sign back in, then try linking your email again.";
-    case "auth/wrong-password":
-    case "auth/invalid-credential":
-      return `Incorrect email/mobile or PIN/password (${code}).`;
-    case "auth/user-not-found":
-      return `No account found with that email or mobile number (${code}).`;
-    case "auth/invalid-email":
-      return `Please enter a valid email address or mobile number (${code}).`;
-    case "auth/too-many-requests":
-      return `Too many attempts — please wait a moment and try again (${code}).`;
-    case "auth/network-request-failed":
-      return `Network error — check your internet connection (${code}).`;
-    default:
-      console.error("[Pulse Auth Error]", code || "NO_CODE", message);
-      return code ? `${code}: ${message}` : message;
-  }
 }
 

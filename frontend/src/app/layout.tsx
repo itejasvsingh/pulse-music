@@ -55,6 +55,11 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        {/* Covers and songs come from here */}
+        <link rel="preconnect" href="https://c.saavncdn.com" />
+        <link rel="preconnect" href="https://aac.saavncdn.com" crossOrigin="" />
+      </head>
       <body className="min-h-full bg-background text-foreground font-sans">
         <SwRegister />
         <WebVitals />

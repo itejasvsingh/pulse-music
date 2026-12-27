@@ -120,7 +120,8 @@ self.addEventListener("fetch", (event) => {
                 }
               )
           );
-        return cached || networkFetch;
+        // "reload" is someone pulling down to refresh
+        return (request.cache !== "reload" && cached) || networkFetch;
       })
     );
     return;
